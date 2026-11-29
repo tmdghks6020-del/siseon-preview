@@ -21,7 +21,10 @@ async function post(row: any) {
   const createMedia = async (endpoint: string, params: URLSearchParams, label: string) => {
     const response = await fetch(endpoint, { method: 'POST', body: params, signal: AbortSignal.timeout(12000) });
     const result = await response.json();
-    if (!response.ok || !result.id) throw new Error(label + ' · ' + (result.error?.message || response.status));
+    if (!response.ok || !result.id) {
+      const code = [result.error?.code, result.error?.error_subcode].filter(Number.isInteger).join('/');
+      throw new Error(label + ' · ' + (result.error?.message || response.status) + (code ? ' · Meta ' + code : ''));
+    }
     return String(result.id);
   };
   const waitForInstagramMedia = async (id: string, token: string) => {
@@ -48,6 +51,21 @@ async function post(row: any) {
     const token = linked.accessToken || Deno.env.get('THREADS_ACCESS_TOKEN'); const userId = linked.accountId || Deno.env.get('META_THREADS_USER_ID');
     if (!token || !userId) throw new Error('Threads 토큰 또는 사용자 ID가 설정되지 않았습니다.');
     const api = 'https://graph.threads.net/v1.0';
+    const waitForThreadsMedia = async (id: string, label: string) => {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 1500));
+        const response = await fetch(`${api}/${id}?fields=status`, {
+          headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(6500)
+        });
+        const state = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(label + ' 상태 조회 실패 · HTTP ' + response.status);
+        if (state.status === 'FINISHED') return;
+        if (state.status === 'ERROR' || state.status === 'EXPIRED') {
+          throw new Error(label + ' 처리 실패 · ' + state.status);
+        }
+      }
+      throw new Error(label + ' 준비 시간 초과');
+    };
     const title = plain(data.title).slice(0, 85);
     const link = '투표 참여하기\n' + url;
     const budget = Math.max(0, 500 - title.length - link.length - 4);
@@ -72,6 +90,7 @@ async function post(row: any) {
           access_token: token, media_type: 'IMAGE', image_url, is_carousel_item: 'true'
         }), `Threads 카드 ${index + 1}장 준비 실패`));
       }
+      await Promise.all(children.map((id, index) => waitForThreadsMedia(id, `Threads 카드 ${index + 1}`)));
       threadParams.set('media_type', 'CAROUSEL');
       threadParams.set('children', children.join(','));
     } else if (hasImage) {
@@ -79,22 +98,7 @@ async function post(row: any) {
       if (title) threadParams.set('alt_text', title);
     }
     const containerId = await createMedia(`${api}/${userId}/threads`, threadParams, 'Threads 게시물 준비 실패');
-    if (hasImage || cards.length) {
-      for (let attempt = 0; attempt < 6; attempt++) {
-        if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 1500));
-        const response = await fetch(`${api}/${containerId}?fields=status,error_message`, {
-          headers:{authorization:`Bearer ${token}`}, signal:AbortSignal.timeout(6500)
-        });
-        const state = await response.json().catch(() => ({}));
-        if (!response.ok || !state.status) {
-          await new Promise(resolve => setTimeout(resolve, 2000));
-          break;
-        }
-        if (state.status === 'FINISHED') break;
-        if (state.status === 'ERROR' || state.status === 'EXPIRED') throw new Error('Threads 카드 처리 실패 · ' + state.status);
-        if (attempt === 5) throw new Error('Threads 카드 준비 시간 초과');
-      }
-    }
+    if (hasImage || cards.length) await waitForThreadsMedia(containerId, 'Threads 게시물');
     const publish = await fetch(`${api}/${userId}/threads_publish`, {
       method:'POST', body:new URLSearchParams({access_token:token, creation_id:containerId}),
       signal:AbortSignal.timeout(12000)
