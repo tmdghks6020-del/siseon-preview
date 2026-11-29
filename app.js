@@ -1758,7 +1758,7 @@ function renderReviewQueue() {
   const pendingMarkup = visibleDrafts.map((draft) => {
     const batch = draft.batchId ? editorialState.pending.filter((item) => item.batchId === draft.batchId) : [];
     const batchPosition = batch.findIndex((item) => item.id === draft.id) + 1;
-    const batchLabel = batch.length ? `이번 생성 후보 ${batch.length}개 중 ${batchPosition}번` : 'AI 검토 안건';
+    const batchLabel = draft.dataSignals?.generationMode === 'manual' ? '운영자 직접 작성 · 검토 필요' : batch.length ? `이번 생성 후보 ${batch.length}개 중 ${batchPosition}번` : 'AI 검토 안건';
     const recency = draft.trendingReason ? `<small>주제 선정 이유 · ${escapeAdminHtml(draft.trendingReason)}</small>` : '';
     const selectedField = (draft.dataSignals?.manualReviewRequired ? '<small>관리자 직접 승인 필요 · 자동 승인 제외</small>' : '') + (draft.selectedField ? `<small>후보 생성 분야 · ${escapeAdminHtml(draft.selectedField)}</small>` : '');
     const reviewNote = [draft.dataSignals?.aiProvider ? `생성 AI: ${draft.dataSignals.aiProvider} · ${draft.dataSignals.aiModel || ''}` : '', draft.dataSignals?.editorialReview].filter(Boolean).join('\n');
@@ -1905,6 +1905,40 @@ document.querySelector('#generateTopicCandidatesButton')?.addEventListener('clic
     renderReviewQueue();
   } catch (error) {
     status.textContent = `생성에 실패했습니다: ${error.message}`;
+  } finally { button.disabled = false; }
+});
+
+document.querySelector('#registerManualTopicButton')?.addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const status = document.querySelector('#topicGenerationStatus');
+  const api = window.SISEON_TOPIC_ADMIN;
+  const title = document.querySelector('#manualTopicTitle').value.trim();
+  const intro = document.querySelector('#manualTopicIntro').value.trim();
+  const facts = document.querySelector('#manualTopicFacts').value.split('\n').map(value => value.trim()).filter(Boolean);
+  const voteOptions = document.querySelector('#manualTopicOptions').value.split('\n').map(value => value.normalize('NFC').trim()).filter(Boolean);
+  const forText = document.querySelector('#manualTopicFor').value.trim();
+  const againstText = document.querySelector('#manualTopicAgainst').value.trim();
+  const category = document.querySelector('#topicGenerationField').value;
+  const required = [['안건 제목', title], ['배경과 질문', intro], ['찬성 관점', forText], ['반대 관점', againstText]];
+  const missing = required.find(([, value]) => !value);
+  if (missing || category === '전체 분야' || facts.length < 2 || facts.length > 3 || voteOptions.length < 2 || voteOptions.length > 5) {
+    status.textContent = missing ? missing[0] + '을 입력해 주세요.' : category === '전체 분야' ? '직접 입력 안건의 분야를 선택해 주세요.' : facts.length < 2 || facts.length > 3 ? '사실 또는 가정 조건을 2~3개 입력해 주세요.' : '투표 선택지는 2~5개 입력해 주세요.';
+    return;
+  }
+  if (!api?.createManual) { status.textContent = '직접 입력 저장 기능을 불러오지 못했습니다. 페이지를 새로고침해 주세요.'; return; }
+  button.disabled = true;
+  status.textContent = '직접 작성한 주제 카드를 검토 대기 목록에 등록하고 있습니다…';
+  try {
+    await api.createManual({ category, title, intro, facts, voteOptions, forText, againstText });
+    document.querySelector('#manualTopicTitle').value = '';
+    document.querySelector('#manualTopicIntro').value = '';
+    document.querySelector('#manualTopicFacts').value = '';
+    document.querySelector('#manualTopicOptions').value = '';
+    document.querySelector('#manualTopicFor').value = '';
+    document.querySelector('#manualTopicAgainst').value = '';
+    status.textContent = '주제 카드 초안을 Supabase 검토 대기 목록에 등록했습니다. 승인 전에는 공개되지 않습니다.';
+  } catch (error) {
+    status.textContent = '직접 입력 초안 등록에 실패했습니다: ' + error.message;
   } finally { button.disabled = false; }
 });
 
@@ -2911,6 +2945,7 @@ document.querySelector('#addVoteOptionButton').addEventListener('click',()=>{
 });
 document.querySelector('#topicGenerationMode').addEventListener('change',event=>{
   const material = event.target.value === 'material';
+  const manual = event.target.value === 'manual';
   const news = ['news','community'].includes(event.target.value);
   discoveredNews = [];
   selectedTopicNews.clear();
@@ -2922,7 +2957,10 @@ document.querySelector('#topicGenerationMode').addEventListener('change',event=>
   document.querySelector('#topicRssSteps').classList.toggle('hidden', !news);
   document.querySelector('#discoverTopicNews').classList.toggle('hidden', !news);
   document.querySelector('#topicSourceInputs').classList.toggle('hidden',!material);
-  document.querySelector('#topicGenerationStatus').textContent=event.target.value==='fun' ? '뉴스 출처 없이 재미 투표를 만듭니다. 가상 표시를 붙이고 관리자가 직접 승인합니다.' : material ? '참고 링크와 핵심 내용을 입력하세요. 원문 자동 수집은 하지 않습니다. 관리자가 직접 확인 후 승인합니다.' : event.target.value === 'community' ? '디시인사이드 실시간 베스트에서 토론 소재를 수집하고 선택하세요.' : '공개 RSS에서 최근 보도를 찾고 주제를 선택하세요. 정치·재판·증시 주제는 관리자가 직접 승인합니다.';
+  document.querySelector('#topicManualInputs').classList.toggle('hidden',!manual);
+  document.querySelector('#topicAiGenerationInputs').classList.toggle('hidden',manual);
+  document.querySelector('#topicGenerationKeywordLabel').classList.toggle('hidden',manual);
+  document.querySelector('#topicGenerationStatus').textContent = manual ? '주제 카드 내용을 직접 입력하고 검토 대기 목록에 등록하세요.' : material ? '참고 자료를 입력하세요.' : event.target.value === 'community' ? '디시인사이드 실시간 베스트에서 토론 소재를 수집하고 선택하세요.' : '공개 RSS에서 최근 보도를 찾고 주제를 선택하세요. 정치·재판·증시 주제는 관리자 검토 대상입니다.';
 });
 
 
