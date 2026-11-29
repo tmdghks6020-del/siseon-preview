@@ -964,6 +964,45 @@ async function handle(request: Request) {
       const result = await generateTopics(body, actor.id);
       return respond({ ok: true, ...result });
     }
+    if (action === 'topics-create-manual') {
+      const category = clean(body.category, 60);
+      const title = clean(body.title, 240);
+      const intro = clean(body.intro, 3000);
+      const facts = Array.isArray(body.facts) ? body.facts.map((fact: unknown) => clean(fact, 1400)).filter(Boolean) : [];
+      const voteOptions = validateVoteOptions(body.voteOptions);
+      const forText = clean(body.forText, 1400);
+      const againstText = clean(body.againstText, 1400);
+      if (!topicFields.includes(category)) throw new Error('분야를 하나 선택해 주세요.');
+      if (!title || !intro || !forText || !againstText) throw new Error('안건 제목, 배경, 찬성·반대 관점을 모두 입력해 주세요.');
+      if (facts.length < 2 || facts.length > 3) throw new Error('사실 또는 가정 조건은 2~3개가 필요합니다.');
+      if (voteOptions.length > 5) throw new Error('직접 입력 선택지는 2~5개가 필요합니다.');
+      const now = new Date().toISOString();
+      const row = {
+        batch_id: 'manual-' + crypto.randomUUID(), category, title, intro,
+        trending_reason: '운영자가 직접 입력한 안건', facts,
+        source: null, source_date: null, source_url: null,
+        for_text: forText, against_text: againstText, search_keywords: [],
+        data_signals: {
+          generationMode: 'manual', manualReviewRequired: true,
+          source: '운영자 직접 작성', imageKeywords: [],
+          guidelineVersion: TOPIC_GUIDELINES_VERSION,
+          editorialReview: '운영자가 직접 작성한 안건입니다. 공개 전 사실·표현·선택지의 균형을 확인하세요.'
+        },
+        vote_options: voteOptions, status: 'pending', created_by: actor.id,
+        created_at: now, updated_at: now
+      };
+      const { data, error } = await service.from('topic_candidates').insert(row).select('*').single();
+      if (error || !data) throw error || new Error('직접 입력 안건을 저장하지 못했습니다.');
+      const { error: auditError } = await service.from('content_audit').insert({
+        action: 'topic_candidate_created_manually', content_id: data.id, actor: actor.id,
+        details: { category, title, generation_mode: 'manual' }
+      });
+      if (auditError) {
+        await service.from('topic_candidates').delete().eq('id', data.id).eq('status', 'pending');
+        throw auditError;
+      }
+      return respond({ ok: true, candidate: data });
+    }
     if (action === 'topics-save') {
       const { data: current, error: lookupError } = await service.from('topic_candidates')
         .select('data_signals').eq('id', body.id).eq('status', 'pending').maybeSingle();
