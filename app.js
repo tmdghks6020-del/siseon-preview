@@ -32,7 +32,7 @@ const authConfig = window.SISEON_SUPABASE_CONFIG;
 const memberAuth = window.supabase?.createClient && authConfig?.url && authConfig?.publishableKey
   ? window.supabase.createClient(authConfig.url, authConfig.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
   : null;
-const trafficChannels = {direct:'직접 방문 / 출처 미확인',google:'Google',naver:'네이버',daum:'다음',facebook:'Facebook',instagram:'Instagram',threads:'Threads',kakao:'카카오톡·카카오',other:'기타 유입'};
+const trafficChannels = {direct:'직접 방문 / 출처 미확인',google:'Google',naver:'네이버',daum:'다음',facebook:'Facebook',instagram:'Instagram',kakao:'카카오톡·카카오',other:'기타 유입'};
 function visitChannel() {
   const campaign = new URLSearchParams(location.search).get('utm_source')?.trim().toLowerCase();
   if (campaign && Object.hasOwn(trafficChannels, campaign)) return campaign;
@@ -46,7 +46,7 @@ function visitChannel() {
     if (referrer.origin === location.origin) return 'direct';
     const host = referrer.hostname.toLowerCase();
     if (/(^|\.)google\.[a-z.]+$/.test(host)) return 'google';
-    const domains = {naver:['naver.com','naver.me'],daum:['daum.net'],facebook:['facebook.com','fb.com'],instagram:['instagram.com'],threads:['threads.net','threads.com'],kakao:['kakao.com','kakaocorp.com']};
+    const domains = {naver:['naver.com','naver.me'],daum:['daum.net'],facebook:['facebook.com','fb.com'],instagram:['instagram.com'],kakao:['kakao.com','kakaocorp.com']};
     return Object.keys(domains).find(channel => domains[channel].some(domain => host === domain || host.endsWith('.' + domain))) || 'other';
   } catch { return 'direct'; }
 }
