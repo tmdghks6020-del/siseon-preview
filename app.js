@@ -342,7 +342,12 @@ if (localStorage.getItem(demoCleanupVersionKey) !== '2026-11-24-cleanup-1') {
 function loadEditorialState() {
   try {
     const stored = JSON.parse(localStorage.getItem(editorialStorageKey) || 'null');
-    if (stored) return { pending: [], history: [], approved: [], archived: [], ...stored };
+    if (stored) {
+      const state = { pending: [], history: [], approved: [], archived: [], ...stored };
+      state.history = (Array.isArray(state.history) ? state.history : []).filter((entry) => entry.status !== '미선택');
+      localStorage.setItem(editorialStorageKey, JSON.stringify(state));
+      return state;
+    }
   } catch (error) {
     console.warn('편성 시연 기록을 불러오지 못했습니다.', error);
   }
@@ -1024,7 +1029,12 @@ async function refreshAdminOperations() {
   ]);
   const failed=queries.find(x=>x.error);if(failed)throw failed.error;
   const [members,reports,inquiries,partners,notices,talk,suggestions,posts,audit,siteState]=queries.map(x=>x.data||[]);
-  if(siteState?.payload)Object.assign(editorialState,siteState.payload);
+  if(siteState?.payload) {
+    Object.assign(editorialState,siteState.payload);
+    const savedHistory = Array.isArray(editorialState.history) ? editorialState.history : [];
+    editorialState.history = savedHistory.filter((entry) => entry.status !== '미선택');
+    if (editorialState.history.length !== savedHistory.length) saveEditorialState();
+  }
   memberTotalCount=members.length;
   const targetMap=new Map([...talk.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}]),...posts.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}])]);
   adminOperations.members=members.map(x=>({id:x.user_id,nickname:x.nickname,authRef:x.user_id,joined:new Date(x.created_at).toLocaleDateString('ko-KR'),status:({active:'정상',warned:'주의',suspended:'7일 정지',deleted:'탈퇴'})[x.status]||'정상',role:x.trust_level==='trusted'?'신뢰 회원':'일반 회원',reports:reports.filter(r=>targetMap.get(r.target_id)?.owner===x.user_id).length}));
@@ -1706,7 +1716,7 @@ function updateAdminPreview() {
 
 function renderEditorialHistory() {
   const container = document.querySelector('#editorialHistory');
-  const records = [...editorialState.history].reverse();
+  const records = [...editorialState.history].filter((record) => record.status !== '미선택').reverse();
   container.replaceChildren();
   if (!records.length) {
     const empty = document.createElement('p'); empty.className = 'history-empty'; empty.textContent = '아직 승인하거나 반려한 기록이 없습니다.'; container.append(empty); return;
@@ -2394,8 +2404,7 @@ document.querySelector('#approveDraftButton').addEventListener('click', async (e
     return;
   }
   const batchAlternatives = draft.batchId ? editorialState.pending.filter((item) => item.batchId === draft.batchId && item.id !== draft.id) : [];
-  const siblingNote = batchAlternatives.length ? ` 같은 배포의 나머지 후보 ${batchAlternatives.length}개는 미선택 처리됩니다.` : '';
-  if (!window.confirm(`이 안건을 승인해 Supabase 안건 기록에 등록할까요? 승인이 끝나면 승인 상태로 공개 안건 목록에 등록됩니다. 같은 묶음의 나머지 후보는 미선택 처리됩니다.${siblingNote}`)) {
+  if (!window.confirm(`이 안건을 승인해 Supabase 안건 기록에 등록할까요? 같은 생성 묶음에서 선택되지 않은 후보는 별도 이력 없이 삭제됩니다.`)) {
     document.querySelector('#draftStatus').textContent = '승인이 취소됐습니다.';
     return;
   }
@@ -2416,7 +2425,7 @@ document.querySelector('#approveDraftButton').addEventListener('click', async (e
   }
   editorialState.history.push({ status: '승인 · 공개 예약', draftId: draft.id, title: draft.title, category: draft.category, at: new Date().toISOString(), scheduledFor });
   editorialState.pending = editorialState.pending.filter((item) => item.id !== draft.id && (!draft.batchId || item.batchId !== draft.batchId));
-  batchAlternatives.forEach((alternative) => editorialState.history.push({ status: '미선택', draftId: alternative.id, title: alternative.title, category: alternative.category, at: new Date().toISOString(), selectedTitle: draft.title }));
+
   activeDraftId = editorialState.pending[0]?.id || null;
   saveEditorialState();
   document.querySelector('#draftStatus').textContent = scheduledFor
