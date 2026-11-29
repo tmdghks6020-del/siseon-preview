@@ -327,6 +327,11 @@ async function init() {
         return mapped;
       },
       async discover(keyword, topicField, mode) { return call('topics-discover', { keyword, topicField, mode }); },
+      async createManual(payload) {
+        const result = await call('topics-create-manual', payload);
+        await this.list();
+        return result;
+      },
       async generate(payload) {
         const result = await call('topics-generate', payload);
         const candidates = await this.list();
