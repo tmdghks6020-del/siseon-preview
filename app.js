@@ -2122,7 +2122,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     (naverOnly ? Promise.resolve([]) : automation.getIntegrations()).then((rows) => {
       const statuses = new Map(rows.map((row) => [row.provider, row]));
       const providers = [
-        ['instagram','인스타그램'], ['threads','Threads'], ['facebook','Facebook']
+        ['instagram','인스타그램'], ['facebook','Facebook']
       ];
       const options = providers.map(([key,label]) => {
         const row = statuses.get(key); const active = row?.status === 'connected';
