@@ -95,7 +95,7 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
     let result;
     try {
       result=await requestAi(provider,config.credentials,task,options.fetcher);
-      try { options.validate?.(result.parsed); } catch {throw new AiFailure(`${provider}: 필수 콘텐츠 항목 누락`,502);}
+      try { options.validate?.(result.parsed); } catch (error) { throw new AiFailure(`${provider}: ${error instanceof Error ? error.message : '생성 결과 검증 실패'}`,502); }
     } catch(error) {
       const failure=error instanceof AiFailure?error:new AiFailure(`${provider}: 생성 실패`,502);
       if(failure.terminal) throw failure;
