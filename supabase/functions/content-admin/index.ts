@@ -685,7 +685,7 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
   }
   const headlineBrief = headlines.slice(0, 32).map((article, index) => ({id:index+1,...article}));
   const modeInstruction = mode === 'fun'
-    ? '재미·가상 상황 투표다. 뉴스나 출처가 없어도 생성한다. 제목은 [가상 사례]로 시작하고 첫 문장은 가상 상황임을 밝힌다. facts에는 확인된 사실 대신 [가정]으로 시작하는 상황 조건 2~3개를 넣는다. 실제 인물·기업의 사건이나 현재 시세를 만들어내지 않는다. headlineRefs는 빈 배열이어도 된다. 한 질문에 서로 다른 선택지 2~10개로 답할 수 있게 쓴다.'
+    ? '재미·가상 상황 투표다. 뉴스나 출처가 없어도 생성한다. 제목은 [가상 사례]로 시작하고 첫 문장은 가상 상황임을 밝힌다. facts에는 확인된 사실 대신 [가정]으로 시작하는 상황 조건 2~3개를 넣는다. 실제 인물·기업의 사건이나 현재 시세를 만들어내지 않는다. headlineRefs는 빈 배열이어도 된다. 한 질문에 맞는 선택지를 2~5개로 구성하고, 필요 없는 선택지는 추가하지 않는다.'
     : mode === 'community'
     ? '커뮤니티 글은 관심 소재일 뿐 사실·여론의 증거가 아니다. 원문의 표현, 닉네임, 댓글을 복제하지 말고 독립적인 질문으로 각색한다. 의혹·실명 비난은 제외한다. 검증할 수 없는 사건은 인물·기업을 제거한 가상 사례로 전환하고 제목과 본문에 가상을 표시한다. facts에서 가정은 [가정], 미검증 주장은 [확인 필요]로 구분한다.'
     : mode === 'material'
@@ -710,21 +710,24 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
 - 재미 모드는 headlineRefs를 빈 배열로 둔다. 다른 모드는 제공 자료의 번호를 headlineRefs에 1~5개 넣는다. 가능하면 서로 다른 언론사의 기사 2~5개를 고르고, 제목·매체·날짜·URL은 목록의 메타데이터를 그대로 사용한다. 같은 통신사 원문을 받아쓴 기사는 중복 보도로 보고 publisher 다양성에 포함하지 않는다. 기사 수는 사실이나 여론의 근거가 아니다.
 - 사실 확인용 원자료(primarySources)는 입력 목록 안에서 직접 확인 가능한 법령·공공기관·공식 통계·연구 자료가 있을 때만 URL을 넣는다. 관련 원자료를 찾지 못하면 빈 배열로 두고 editorialReview에 미확인 항목을 적는다. 언론 기사 URL을 원자료라고 표시하지 않는다. 임의 URL을 만들지 않는다.
 - imageKeywords에는 제목·배경·선택지에서 사진으로 표현할 수 있는 핵심 피사체 2~5개를 짧은 한국어 명사구로 작성한다. 비교 안건은 비교할 양쪽 피사체를 모두 포함한다.
-- 정치·선거·공약의 중립적 비교와 정책 토론도 허용한다. 특정 후보 지지·반대 선동이나 투표 절차를 추측하지 않는다. voteOptions에 질문에 맞는 2~10개의 중립적인 선택지를 작성한다.
+- 정치·선거·공약의 중립적 비교와 정책 토론도 허용한다. 특정 후보 지지·반대 선동이나 투표 절차를 추측하지 않는다. voteOptions에 질문에 맞는 2~5개의 중립적인 선택지를 작성한다. 선택지 수는 쟁점에 맞게 정하고, 반드시 2개로 고정하지 않는다.
 - 인물 비방, 확인되지 않은 루머, 개인 의료·법률 조언, 개인 맞춤 매수·매도 권유는 제외한다. 증시·손실 대응의 원칙을 토론할 수 있다. 수익률에는 기준일·기간·매수가 대비인지 여부가 필요하며, 자료가 없는 -38% 같은 수치는 가정으로만 사용한다.
 - 같은 사건의 반복 질문은 피하고, 기존 공개 제목과 중복하지 않는다: ${JSON.stringify(existingTitles)}
 - 생성 방식 지침이 우선한다. 재미 투표는 가정 조건을 2~3개 작성하고, 다른 방식은 확인된 사실 또는 확인 필요 항목을 2~3개 작성한다. 후보별 출처 이름·날짜·URL은 headlineRefs의 첫 기사를 서버가 입력 메타데이터에서 채우므로 JSON에서 만들지 않는다. 확인 불가능한 정보와 숫자는 제외한다.
 - 시사 모드에서는 앞의 결정 주체에 따른 질문 기준을 우선 적용한다. 다른 모드의 제목은 독자가 그 상황에 처했다면 무엇을 할지 묻는 한 문장으로 쓴다. 제목에 상황과 선택의 갈림길을 함께 담는다. 예: 퇴근 후 상사 카톡, 지금 답할까 내일 답할까? 사회 이슈는 생활 속 선택으로 풀되, 가정이나 불확실한 내용을 사실처럼 제시하지 않는다. 배경은 intro에 쉬운 말로 2~3문장 안에 정리한다.
-- AI 후보는 행동이 구체적으로 드러나는 선택지 두 개를 낸다. forText는 첫 번째, againstText는 두 번째 선택을 지지하는 이유다. 각 필드에 '- '로 시작하는 짧은 이유 2개를 줄바꿈으로 나누고, 양쪽에 비슷한 길이와 구체성을 적용한다. 상대를 비하하지 않고 선택마다 중요하게 보는 가치를 설명한다.
+- AI 후보는 행동이 구체적으로 드러나는 선택지를 2~5개 낸다. 질문이 찬반형이면 두 개로, 선택형이면 필요한 만큼 구성한다. forText는 첫 번째, againstText는 두 번째 선택을 지지하는 이유다. 각 필드에 '- '로 시작하는 짧은 이유 2개를 줄바꿈으로 나누고, 양쪽에 비슷한 길이와 구체성을 적용한다. 상대를 비하하지 않고 선택마다 중요하게 보는 가치를 설명한다.
 - 찬성·반대는 항목 수, 구체성, 길이를 비슷하게 맞춘다. 한쪽을 약하게 만들거나 AI가 결론을 정하지 않는다. 전문용어는 쉬운 말로 풀어 쓴다.
 - trendingReason에는 지금 다룰 이유 또는 재미의 요소와 선택의 고민을 적는다. 뉴스가 아닌 소재를 현재 뉴스라고 쓰지 않는다.
 
 다음 형식의 JSON 객체만 반환한다. candidates는 1개 이상 5개 이하다:
-{"candidates":[{"category":"분야","title":"짧고 구체적인 토론 질문형 제목","intro":"쟁점 배경을 1~2문장으로 소개하고, 다음 문장에서 토론할 질문을 분명히 적는다.","trendingReason":"생성 시점 주요 기사와 연결된 주목 근거","facts":["확인된 사실"],"forText":"- 찬성 논거 하나를 설명한다.\n- 다른 찬성 논거를 설명한다.","againstText":"- 반대 논거 하나를 설명한다.\n- 다른 반대 논거를 설명한다.","imageKeywords":["피사체 1","피사체 2"],"voteOptions":["구체적인 행동 A","구체적인 행동 B"],"headlineRefs":[1,2],"primarySources":[{"title":"자료 제목","publisher":"기관·저널","url":"입력 자료나 실제 검색 인용에서 확인한 HTTPS URL","supports":"확인할 사실 또는 논거"}]}]}`;
+{"candidates":[{"category":"분야","title":"짧고 구체적인 토론 질문형 제목","intro":"쟁점 배경을 1~2문장으로 소개하고, 다음 문장에서 토론할 질문을 분명히 적는다.","trendingReason":"생성 시점 주요 기사와 연결된 주목 근거","isHypothetical":false,"editorialReview":"흥미·생활 관련성·의견이 갈리는 이유·불확실성·제목 편향 검토","facts":["확인된 사실 1","확인된 사실 2"],"forText":"- 찬성 논거 하나를 설명한다.\n- 다른 찬성 논거를 설명한다.","againstText":"- 반대 논거 하나를 설명한다.\n- 다른 반대 논거를 설명한다.","imageKeywords":["피사체 1","피사체 2"],"voteOptions":["구체적인 행동 A","구체적인 행동 B","상황에 따라 다르다"],"headlineRefs":[1,2],"primarySources":[{"title":"자료 제목","publisher":"기관·저널","url":"입력 자료나 실제 검색 인용에서 확인한 HTTPS URL","supports":"확인할 사실 또는 논거"}]}]}`;
   const generation = await runAi({prompt, instructions: `${TOPIC_GUIDELINES}\n추가 반환 항목: 각 candidates 항목에 isHypothetical(boolean), editorialReview(string)를 반드시 포함한다.`,search:mode === 'news' || mode === 'material',maxTokens:10000}, (value:any)=>{
     if(!Array.isArray(value.candidates) || (mode !== 'news' && value.candidates.length<1) || value.candidates.length>5) throw new Error('후보 개수 오류');
     for(const item of value.candidates) {
-      if (!Array.isArray(item.voteOptions) || item.voteOptions.length !== 2) throw new Error('AI 후보에는 구체적인 선택지가 두 개 필요합니다.');
+      if (!Array.isArray(item.voteOptions)) throw new Error('AI 후보의 선택지를 배열로 생성하지 못했습니다.');
+      const options = validateVoteOptions(item.voteOptions);
+      if (options.length > 5) throw new Error('AI 후보의 선택지는 2~5개여야 합니다.');
+      item.voteOptions = options;
       if(!item.title || !item.forText || !item.againstText || !item.editorialReview || !Array.isArray(item.facts) || item.facts.length<2) throw new Error('필수 항목 누락');
     }
   });
