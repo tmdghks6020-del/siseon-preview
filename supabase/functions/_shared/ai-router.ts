@@ -13,10 +13,38 @@ export class AiFailure extends Error {
   }
 }
 export function parseObject(text: string) {
-  const stripped = text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
-  const value = JSON.parse(stripped);
-  if (!value || typeof value!=='object' || Array.isArray(value)) throw new Error('JSON 객체가 아닙니다.');
-  return value;
+  // Models may add a Markdown fence or a short preamble around valid JSON.
+  const source = String(text ?? '').trim().replace(/^\uFEFF/, '').replace(/<think>[\s\S]*?<\/think>/gi, '');
+  for (let start = source.indexOf('{'); start >= 0; start = source.indexOf('{', start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < source.length; i++) {
+      const char = source[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === '"') inString = false;
+        continue;
+      }
+      if (char === '"') inString = true;
+      else if (char === '{') depth++;
+      else if (char === '}') {
+        depth--;
+        if (depth === 0) {
+          const candidate = source.slice(start, i + 1);
+          for (const json of [candidate, candidate.replace(/,\s*([}\]])/g, '$1')]) {
+            try {
+              const value = JSON.parse(json);
+              if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+            } catch { /* Try the next candidate. */ }
+          }
+          break;
+        }
+      }
+    }
+  }
+  throw new Error('JSON 객체가 아닙니다.');
 }
 export async function requestAi(provider: Provider, credentials: Credentials,
   task: { prompt: string; instructions?: string; search?: boolean; maxTokens?: number; timeoutMs?: number }, fetcher: typeof fetch=fetch) {
@@ -67,7 +95,12 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       citations=chunks.flatMap((x:any)=>x.annotations||[]).filter((x:any)=>x.type==='url_citation').map((x:any)=>x.url);
     } else if(provider==='groq' || provider==='openrouter' || provider==='exaone') {
       if(data?.choices?.[0]?.finish_reason==='content_filter') throw new AiFailure('제공자가 콘텐츠 생성을 거절했습니다.',422,60,true);
-      text=data?.choices?.[0]?.message?.content || '';
+      const content=data?.choices?.[0]?.message?.content;
+      text=typeof content==='string'
+        ? content
+        : Array.isArray(content)
+          ? content.map((part:any) => typeof part==='string' ? part : typeof part?.text==='string' ? part.text : '').filter(Boolean).join('\n')
+          : '';
     } else {
       const response=data?.result?.response;
       if(response && typeof response==='object' && !Array.isArray(response)) text=JSON.stringify(response);
