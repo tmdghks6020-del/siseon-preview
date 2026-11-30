@@ -1119,7 +1119,7 @@ async function handle(request: Request) {
         naver_edit: { models: textModels },
         image_generate: { models: {
           openai: 'configured image model',
-          gemini: 'gemini-2.5-flash-image',
+          gemini: 'gemini-3.1-flash-lite-image',
           exaone: 'unsupported',
           groq: 'unsupported',
           openrouter: 'google/gemini-2.5-flash-image',
@@ -1227,7 +1227,7 @@ async function handle(request: Request) {
           const prompt = role==='topic_selection'
             ? '아래의 제공 자료만 검토해 토론 주제 후보를 최대 3개 만드세요. 자료에 없는 사실을 추가하지 말고, 각 질문에 누가 무엇을 결정하는지 드러내며 양측의 합리적 선택을 균형 있게 표현하세요. 최신 뉴스 검색은 하지 않습니다. JSON 객체만 반환: {"topics":[{"sourceTitle":"자료의 핵심","question":"나라면/어떤 기준을 적용할까 형식 질문","decisionMaker":"결정하는 사람","choiceA":"선택 A","choiceB":"선택 B","reason":"쟁점 요약"}]}\n자료: '+testInput
             : role==='social_draft'
-              ? '주제에 맞춰 Facebook, Instagram, Threads 초안을 각각 쓰세요. 플랫폼별 말투를 구분하고, 배경과 양쪽 이유를 간결하게 제시한 뒤 독자가 나라면 어떻게 할지 묻습니다. 미확인 사실은 만들지 않습니다. JSON 객체만 반환: {"facebook":"...","instagram":"...","threads":"..."}\n소재: '+testInput
+              ? 'Facebook과 Instagram 초안만 각각 작성하세요. Threads는 포함하지 않습니다. 각 플랫폼 말투를 구분하고, 배경과 양쪽 이유를 간결하게 제시한 뒤 독자가 나라면 어떻게 할지 묻습니다. 미확인 사실을 만들지 않습니다. JSON 객체만 반환: {"facebook":"...","instagram":"..."}\n소재: '+testInput
               : '아래 네이버 블로그 초안을 더 자연스럽고 읽기 쉽게 최종 편집하세요. 제목, 도입, 구체적 소제목과 문단으로 구성하고, 입력되지 않은 사실·수치를 만들지 않습니다. JSON 객체만 반환: {"title":"...","body":"...","editorNotes":"..."}\n초안: '+testInput;
           if(provider==='gemini'){
             const secret=await integrationSecret('gemini'); if(!secret.apiKey) throw new Error('Gemini API 키가 저장되어 있지 않습니다.');
