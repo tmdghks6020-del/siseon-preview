@@ -15,7 +15,7 @@ function targetUrl(row: any) {
 async function post(row: any) {
   const url = targetUrl(row); const data = row.content || {};
   const cards = Array.isArray(data.imageUrls) && data.imageUrls.length > 1 ? data.imageUrls : [];
-  if (['threads', 'instagram'].includes(row.platform) && cards.some((item: unknown) => typeof item !== 'string' || !/^https:\/\//i.test(item))) {
+  if (row.platform === 'instagram' && cards.some((item: unknown) => typeof item !== 'string' || !/^https:\/\//i.test(item))) {
     throw new Error('카드 묶음의 모든 이미지에 공개 HTTPS 주소가 필요합니다.');
   }
   const createMedia = async (endpoint: string, params: URLSearchParams, label: string) => {
@@ -47,70 +47,6 @@ async function post(row: any) {
   if (integrationError) throw integrationError;
   let linked: Record<string, string> = {};
   try { linked = JSON.parse(saved || '{}'); } catch { throw new Error(`${row.platform} 연동 정보 형식이 올바르지 않습니다.`); }
-  if (row.platform === 'threads') {
-    const token = linked.accessToken || Deno.env.get('THREADS_ACCESS_TOKEN'); const userId = linked.accountId || Deno.env.get('META_THREADS_USER_ID');
-    if (!token || !userId) throw new Error('Threads 토큰 또는 사용자 ID가 설정되지 않았습니다.');
-    const api = 'https://graph.threads.net/v1.0';
-    const waitForThreadsMedia = async (id: string, label: string) => {
-      for (let attempt = 0; attempt < 6; attempt++) {
-        if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 1500));
-        const response = await fetch(`${api}/${id}?fields=status`, {
-          headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(6500)
-        });
-        const state = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(label + ' 상태 조회 실패 · HTTP ' + response.status);
-        if (state.status === 'FINISHED') return;
-        if (state.status === 'ERROR' || state.status === 'EXPIRED') {
-          throw new Error(label + ' 처리 실패 · ' + state.status);
-        }
-      }
-      throw new Error(label + ' 준비 시간 초과');
-    };
-    const title = plain(data.title).slice(0, 85);
-    const link = '투표 참여하기\n' + url;
-    const budget = Math.max(0, 500 - title.length - link.length - 4);
-    let threadBody = plain(data.body);
-    if (!threadBody.includes('\n\n')) {
-      threadBody = (threadBody.match(/[^.!?。！？]+[.!?。！？]+(?=\s|$)|.+$/gs) || [threadBody])
-        .map(sentence => sentence.trim()).filter(Boolean).join('\n\n');
-    }
-    if (threadBody.length > budget) {
-      const clipped = threadBody.slice(0, Math.max(0, budget - 1));
-      const lastParagraph = clipped.lastIndexOf('\n\n');
-      threadBody = lastParagraph >= budget * 0.6 ? clipped.slice(0, lastParagraph) : clipped.trimEnd() + '…';
-    }
-    const threadText = [title, budget ? threadBody : '', link].filter(Boolean).join('\n\n');
-    const imageUrl = clean(data.imageUrl, 1500);
-    const hasImage = /^https:\/\//i.test(imageUrl);
-    const threadParams = new URLSearchParams({ access_token: token, media_type: hasImage ? 'IMAGE' : 'TEXT', text: threadText });
-    if (cards.length) {
-      const children = [];
-      for (const [index, image_url] of cards.entries()) {
-        children.push(await createMedia(`${api}/${userId}/threads`, new URLSearchParams({
-          access_token: token, media_type: 'IMAGE', image_url, is_carousel_item: 'true'
-        }), `Threads 카드 ${index + 1}장 준비 실패`));
-      }
-      await Promise.all(children.map((id, index) => waitForThreadsMedia(id, `Threads 카드 ${index + 1}`)));
-      threadParams.set('media_type', 'CAROUSEL');
-      threadParams.set('children', children.join(','));
-    } else if (hasImage) {
-      threadParams.set('image_url', imageUrl);
-      if (title) threadParams.set('alt_text', title);
-    }
-    const containerId = await createMedia(`${api}/${userId}/threads`, threadParams, 'Threads 게시물 준비 실패');
-    if (hasImage || cards.length) await waitForThreadsMedia(containerId, 'Threads 게시물');
-    const publish = await fetch(`${api}/${userId}/threads_publish`, {
-      method:'POST', body:new URLSearchParams({access_token:token, creation_id:containerId}),
-      signal:AbortSignal.timeout(12000)
-    });
-    const result = await publish.json();
-    if (!publish.ok || !result.id) {
-      const code = [result.error?.code, result.error?.error_subcode].filter(Number.isInteger).join('/');
-      throw new Error('Threads 최종 발행 실패 · ' + (result.error?.message || publish.status) + (code ? ' · Meta ' + code : ''));
-    }
-    let permalink = ''; try { const lookup = await fetch(`${api}/${result.id}?fields=permalink&access_token=${encodeURIComponent(token)}`); const meta = await lookup.json(); permalink = lookup.ok ? meta.permalink || '' : ''; } catch { }
-    return { id: result.id, url: permalink };
-  }
   const token = linked.accessToken || Deno.env.get('META_ACCESS_TOKEN'); if (!token) throw new Error('Meta 액세스 토큰이 설정되지 않았습니다.');
   let endpoint = ''; const body = new URLSearchParams({ access_token: token });
   if (row.platform === 'facebook') {
