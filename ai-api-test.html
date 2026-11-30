@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123d33">
+  <title>시선 · AI API 역할별 테스트</title>
+  <script src="./supabase-config.js"></script>
+  <script type="module">
+    import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+    const cfg = window.SISEON_SUPABASE_CONFIG;
+    const $ = (s, r=document) => r.querySelector(s);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    let supabase;
+    let integrations = [];
+    const apiStatus = $('#apiStatus');
+    const loginPanel = $('#loginPanel');
+    const testPanel = $('#testPanel');
+    const authNote = $('#authNote');
+
+    function setAuthNote(text, bad=false) { authNote.textContent = text; authNote.className = bad ? 'error' : 'muted'; }
+    async function invoke(action, payload={}) {
+      const { data, error } = await supabase.functions.invoke('content-admin', { body: { ...payload, action } });
+      if (error) {
+        let message = error.message || '요청에 실패했습니다.';
+        try { const detail = await error.context?.json(); if (detail?.error) message = detail.error; } catch {}
+        throw new Error(message);
+      }
+      return data || {};
+    }
+    function providerState(provider) {
+      const row = integrations.find(x => x.provider === provider);
+      if (!row) return '<span class="state off">연결 정보 없음</span>';
+      if (row.enabled === false) return '<span class="state off">비활성</span>';
+      return row.status === 'connected'
+        ? '<span class="state on">연결됨</span>'
+        : row.status === 'error'
+          ? '<span class="state err">마지막 연결 오류</span>'
+          : '<span class="state off">미연결</span>';
+    }
+    function refreshStates() {
+      document.querySelectorAll('[data-provider-state]').forEach(el => { el.innerHTML = providerState(el.dataset.providerState); });
+    }
+    async function loadAdminData() {
+      const result = await invoke('integrations-list');
+      integrations = result.integrations || [];
+      refreshStates();
+      loginPanel.hidden = true;
+      testPanel.hidden = false;
+      setAuthNote('관리자 권한 확인 완료 · 테스트 결과와 생성물은 저장되지 않습니다.');
+    }
+    async function checkSession() {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) {
+        loginPanel.hidden = false;
+        testPanel.hidden = true;
+        setAuthNote('시선 관리자 계정으로 로그인해 주세요.');
+        return;
+      }
+      try { await loadAdminData(); }
+      catch (e) {
+        loginPanel.hidden = false;
+        testPanel.hidden = true;
+        setAuthNote(e.message || '관리자 권한을 확인하지 못했습니다.', true);
+      }
+    }
+    if (!cfg?.url || !cfg?.publishableKey) {
+      setAuthNote('Supabase 설정을 불러오지 못했습니다.', true);
+    } else {
+      supabase = createClient(cfg.url, cfg.publishableKey);
+      checkSession();
+      supabase.auth.onAuthStateChange((_event, session) => {
+        if (session) loadAdminData().catch(e => setAuthNote(e.message, true));
+        else { loginPanel.hidden = false; testPanel.hidden = true; }
+      });
+    }
+    $('#loginForm').addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = $('button[type=submit]', event.currentTarget);
+      button.disabled = true; setAuthNote('로그인 확인 중…');
+      const { error } = await supabase.auth.signInWithPassword({
+        email: $('#email').value.trim(), password: $('#password').value
+      });
+      button.disabled = false;
+      if (error) setAuthNote(error.message || '로그인하지 못했습니다.', true);
+    });
+    $('#logout').addEventListener('click', async () => { await supabase.auth.signOut(); });
+    $('#reloadStatus').addEventListener('click', async () => {
+      try { await loadAdminData(); } catch(e) { setAuthNote(e.message, true); }
+    });
+
+    function showResult(button, result, error) {
+      const card = button.closest('.test-card');
+      const box = $('.result', card);
+      box.classList.add('visible');
+      if (error) {
+        box.innerHTML = '<div class="result-head fail">실패</div><p>' + esc(error) + '</p>';
+        return;
+      }
+      const pass = result?.ok === true;
+      let markup = '<div class="result-head ' + (pass ? 'pass' : 'fail') + '">' + (pass ? '응답 성공' : '실패') + '</div>';
+      if (result?.model) markup += '<p class="meta">모델 <code>' + esc(result.model) + '</code> · ' + (Number(result.elapsedMs || 0)/1000).toFixed(1) + '초</p>';
+      if (result?.error) markup += '<p>' + esc(result.error) + '</p>';
+      if (result?.output !== undefined) {
+        markup += '<pre>' + esc(typeof result.output === 'string' ? result.output : JSON.stringify(result.output, null, 2)) + '</pre>';
+      }
+      if (result?.image) markup += '<img class="generated-image" alt="임시 생성 이미지" src="' + result.image + '"><p class="muted">임시 미리보기 · 저장되지 않음</p>';
+      box.innerHTML = markup;
+    }
+    document.addEventListener('click', async event => {
+      const button = event.target.closest('[data-run-test]');
+      if (!button) return;
+      const role = button.dataset.role;
+      const provider = button.dataset.provider;
+      const card = button.closest('.test-card');
+      const input = $('[data-test-input]', card)?.value?.trim() || '';
+      let imageData = '';
+      let mimeType = '';
+      if (role === 'image_review') {
+        const file = $('[data-image-file]', card)?.files?.[0];
+        if (!file) { showResult(button, null, '검수할 이미지를 먼저 선택해 주세요.'); return; }
+        if (file.size > 4.8 * 1024 * 1024) { showResult(button, null, '이미지는 4.8MB 이하로 선택해 주세요.'); return; }
+        mimeType = file.type;
+        imageData = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+          reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했습니다.'));
+          reader.readAsDataURL(file);
+        });
+      }
+      button.disabled = true;
+      const original = button.textContent;
+      button.textContent = '요청 중…';
+      try {
+        const result = await invoke('api-role-test', { role, provider, input, imageData, mimeType });
+        showResult(button, result);
+      } catch (error) { showResult(button, null, error.message || '요청에 실패했습니다.'); }
+      finally { button.disabled = false; button.textContent = original; }
+    });
+  </script>
+  <style>
+    :root{color-scheme:light;--ink:#18372f;--green:#0e4b3c;--pale:#eef5f0;--line:#d8e5dc;--muted:#60736b;--red:#a23c37}
+    *{box-sizing:border-box}body{margin:0;background:#f5f7f4;color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+    main{max-width:1100px;margin:0 auto;padding:28px 20px 64px}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px}
+    h1{font-size:clamp(24px,4vw,34px);line-height:1.2;margin:0}.subtitle{color:var(--muted);margin:.55rem 0 0}
+    a,button{font:inherit}a.back{color:var(--green);font-weight:700;text-decoration:none;border:1px solid var(--line);border-radius:10px;padding:9px 13px;background:#fff}
+    .notice,.auth,.group,.test-card{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 3px 14px #16352b0a}
+    .notice{padding:14px 17px;margin:18px 0 24px}.notice strong{display:block}.notice p{margin:.3rem 0;color:var(--muted)}
+    .auth{padding:20px;margin-bottom:24px}.auth form{display:flex;gap:10px;flex-wrap:wrap}.auth input{flex:1;min-width:220px}
+    input,textarea{font:inherit;color:var(--ink);background:white;border:1px solid #cbd9d0;border-radius:9px;padding:11px 12px;width:100%}
+    button{cursor:pointer}.primary{background:var(--green);color:#fff;border:0;border-radius:10px;padding:11px 17px;font-weight:700}.secondary{background:white;color:var(--green);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-weight:650}
+    button:disabled{opacity:.55;cursor:wait}.group{padding:20px;margin:22px 0}.group h2{font-size:21px;margin:0 0 4px}.group-intro{color:var(--muted);margin:0 0 16px}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.test-card{padding:17px;border-radius:13px;box-shadow:none}
+    .card-head{display:flex;justify-content:space-between;gap:10px;align-items:start}.card-head h3{margin:0;font-size:17px}.model{font-size:13px;color:var(--muted);margin:3px 0 12px}
+    .state{font-size:12px;padding:3px 8px;border-radius:99px;white-space:nowrap}.state.on{background:#e6f5eb;color:#17633a}.state.off{background:#eef1ef;color:#56645e}.state.err{background:#fff0ec;color:#9b3c2f}
+    .test-card textarea{min-height:86px;resize:vertical}.test-card input[type=file]{padding:8px;margin:4px 0 10px}.run-row{display:flex;align-items:center;gap:12px;margin-top:11px}
+    .result{display:none;margin-top:15px;padding:13px;background:#f6f8f6;border:1px solid var(--line);border-radius:10px;overflow:hidden}.result.visible{display:block}.result-head{font-weight:800}.result-head.pass{color:#187342}.result-head.fail{color:var(--red)}
+    .result pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:460px;overflow:auto;margin:8px 0 0;font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace}
+    .meta,.muted{color:var(--muted);font-size:13px}.meta{margin:.25rem 0}.error{color:var(--red)}.generated-image{display:block;width:min(100%,520px);height:auto;border-radius:10px;margin-top:10px}
+    code{background:#eaf0eb;padding:2px 4px;border-radius:4px}.foot{color:var(--muted);font-size:13px;margin:30px 0 0}
+    @media(max-width:720px){main{padding:18px 13px 48px}.top{align-items:flex-start}.grid{grid-template-columns:1fr}.group{padding:15px}.test-card{padding:14px}.auth form{display:grid}.auth input{min-width:0}}
+  </style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div><h1>AI API 역할별 테스트</h1><p class="subtitle">운영 라우팅을 바꾸기 전에 각 연결을 역할별 고정 모델로 비교합니다.</p></div>
+    <a class="back" href="./index.html">관리자 페이지</a>
+  </header>
+  <section class="notice">
+    <strong>테스트 전에 확인해 주세요</strong>
+    <p>각 버튼은 해당 공급자에 실제 요청을 한 번 보냅니다. 결과는 페이지에만 표시하고 사이트 게시물·테스트 기록·연결 상태에는 저장하지 않습니다. OpenAI 이미지 생성은 API 크레딧을 사용합니다. 뉴스 선택 테스트의 입력은 예시 자료이며 웹 검색이나 최신 기사 수집은 하지 않습니다.</p>
+    <p id="authNote" class="muted" aria-live="polite">로그인 상태 확인 중…</p>
+  </section>
+  <section id="loginPanel" class="auth" hidden>
+    <h2>관리자 로그인</h2><p class="muted">일반 관리자 페이지와 같은 시선 계정을 사용합니다.</p>
+    <form id="loginForm"><input id="email" type="email" autocomplete="username" placeholder="이메일" required><input id="password" type="password" autocomplete="current-password" placeholder="비밀번호" required><button class="primary" type="submit">로그인</button></form>
+  </section>
+  <section id="testPanel" hidden>
+    <div class="run-row"><strong>연결 상태는 마지막 저장된 결과입니다.</strong><button id="reloadStatus" class="secondary" type="button">상태 새로고침</button><button id="logout" class="secondary" type="button">로그아웃</button></div>
+
+    <section class="group">
+      <h2>1. 시사 소재 선별</h2><p class="group-intro">Groq를 우선 비교하고 OpenRouter를 예비 모델로 확인합니다.</p>
+      <div class="grid">
+        <article class="test-card"><div class="card-head"><h3>Groq</h3><span data-provider-state="groq"></span></div><p class="model">고정 모델 · <code>openai/gpt-oss-120b</code></p>
+          <label>테스트 자료<textarea data-test-input>퇴근 시간 이후 상사가 메신저로 업무 요청을 보냈다는 직장인 경험담이 여러 커뮤니티에서 논의되고 있습니다. 다음 날 답해도 되는지, 즉시 응답해야 하는지 의견이 나뉩니다.</textarea></label>
+          <div class="run-row"><button class="primary" data-run-test data-role="topic_selection" data-provider="groq">Groq로 테스트</button></div><div class="result"></div>
+        </article>
+        <article class="test-card"><div class="card-head"><h3>OpenRouter</h3><span data-provider-state="openrouter"></span></div><p class="model">고정 무료 모델 · <code>google/gemma-4-31b-it:free</code></p>
+          <label>테스트 자료<textarea data-test-input>퇴근 시간 이후 상사가 메신저로 업무 요청을 보냈다는 직장인 경험담이 여러 커뮤니티에서 논의되고 있습니다. 다음 날 답해도 되는지, 즉시 응답해야 하는지 의견이 나뉩니다.</textarea></label>
+          <div class="run-row"><button class="primary" data-run-test data-role="topic_selection" data-provider="openrouter">OpenRouter로 테스트</button></div><div class="result"></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>2. 안건·SNS 초안 작성</h2><p class="group-intro">같은 소재를 Gemini와 EXAONE에 보내 결과를 나란히 확인합니다. 출력은 저장되지 않습니다.</p>
+      <div class="grid">
+        <article class="test-card"><div class="card-head"><h3>Gemini 2.5 Flash</h3><span data-provider-state="gemini"></span></div><p class="model">고정 모델 · <code>gemini-2.5-flash</code></p><label>테스트 소재<input data-test-input value="퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?"></label><div class="run-row"><button class="primary" data-run-test data-role="social_draft" data-provider="gemini">Gemini로 테스트</button></div><div class="result"></div></article>
+        <article class="test-card"><div class="card-head"><h3>EXAONE 2.5</h3><span data-provider-state="exaone"></span></div><p class="model">고정 모델 · <code>k-exaone_v2.5</code></p><label>테스트 소재<input data-test-input value="퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?"></label><div class="run-row"><button class="primary" data-run-test data-role="social_draft" data-provider="exaone">EXAONE으로 테스트</button></div><div class="result"></div></article>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>3. 네이버 블로그 최종 편집</h2><p class="group-intro">짧은 초안의 문장 흐름과 사실 보존을 비교합니다.</p>
+      <div class="grid">
+        <article class="test-card"><div class="card-head"><h3>Gemini 2.5 Flash</h3><span data-provider-state="gemini"></span></div><p class="model">고정 모델 · <code>gemini-2.5-flash</code></p><label>편집할 소재<input data-test-input value="퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까? 직장마다 응답 기대가 다르고, 근무시간 밖 연락을 어디까지 허용할지가 쟁점이다."></label><div class="run-row"><button class="primary" data-run-test data-role="naver_edit" data-provider="gemini">Gemini로 테스트</button></div><div class="result"></div></article>
+        <article class="test-card"><div class="card-head"><h3>EXAONE 2.5</h3><span data-provider-state="exaone"></span></div><p class="model">고정 모델 · <code>k-exaone_v2.5</code></p><label>편집할 소재<input data-test-input value="퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까? 직장마다 응답 기대가 다르고, 근무시간 밖 연락을 어디까지 허용할지가 쟁점이다."></label><div class="run-row"><button class="primary" data-run-test data-role="naver_edit" data-provider="exaone">EXAONE으로 테스트</button></div><div class="result"></div></article>
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>4. 사진 생성</h2><p class="group-intro">OpenAI만 직접 호출합니다. 자동 대체 공급자는 사용하지 않습니다.</p>
+      <article class="test-card"><div class="card-head"><h3>OpenAI 이미지 생성</h3><span data-provider-state="openai"></span></div><p class="model">서버의 저비용 이미지 모델 설정 · 1024×1024 · 낮은 품질 설정</p>
+        <label>이미지 소재<input data-test-input value="퇴근 뒤 상사에게 온 업무 메시지를 확인하고 답장 시점을 고민하는 직장인의 현실적인 책상 장면"></label>
+        <p class="muted">실제 이미지 생성 요청으로 크레딧이 차감될 수 있습니다. 글자·숫자·로고 없이 사실적으로 표현합니다.</p>
+        <div class="run-row"><button class="primary" data-run-test data-role="image_generate" data-provider="openai">OpenAI 이미지 생성 테스트</button></div><div class="result"></div>
+      </article>
+    </section>
+
+    <section class="group">
+      <h2>5. 사진 검수</h2><p class="group-intro">Gemini 2.5 Flash가 선택한 사진이 주제와 맞는지, 이미지 속 글자·로고·오해 요소가 있는지 점검합니다.</p>
+      <article class="test-card"><div class="card-head"><h3>Gemini 2.5 Flash</h3><span data-provider-state="gemini"></span></div><p class="model">고정 모델 · <code>gemini-2.5-flash</code></p>
+        <label>검수 기준 안건<input data-test-input value="퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?"></label>
+        <label>검수할 사진<input type="file" data-image-file accept="image/png,image/jpeg,image/webp"></label>
+        <div class="run-row"><button class="primary" data-run-test data-role="image_review" data-provider="gemini">Gemini 사진 검수</button><span class="muted">PNG · JPEG · WebP, 최대 4.8MB</span></div><div class="result"></div>
+      </article>
+    </section>
+  </section>
+  <p class="foot">테스트 완료 후 모델 응답 품질과 오류를 확인한 다음 별도 작업에서 운영 라우팅을 변경합니다.</p>
+</main>
+</body>
+</html>
