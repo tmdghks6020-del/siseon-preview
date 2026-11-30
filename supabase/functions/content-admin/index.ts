@@ -1103,6 +1103,151 @@ async function handle(request: Request) {
       if (error) throw error;
       return respond({ integrations: data || [] });
     }
+    if (action === 'api-role-test') {
+      const role = clean(body.role, 40);
+      const provider = clean(body.provider, 40);
+      const providers = ['openai','gemini','exaone','groq','openrouter','cloudflare'];
+      const textModels: Record<string,string> = {
+        openai: 'gpt-6-luna',
+        gemini: 'gemini-2.5-flash',
+        exaone: 'k-exaone_v2.5',
+        groq: 'openai/gpt-oss-120b',
+        openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+        cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+      };
+      const roleConfig: Record<string, { models: Record<string,string> }> = {
+        topic_selection: { models: textModels },
+        social_draft: { models: textModels },
+        naver_edit: { models: textModels },
+        image_generate: { models: {
+          openai: 'configured image model',
+          gemini: 'gemini-2.5-flash-image',
+          exaone: 'unsupported',
+          groq: 'unsupported',
+          openrouter: 'google/gemini-2.5-flash-image',
+          cloudflare: '@cf/black-forest-labs/flux-1-schnell'
+        } },
+        image_review: { models: {
+          openai: 'gpt-6-luna',
+          gemini: 'gemini-2.5-flash',
+          exaone: 'unsupported',
+          groq: 'qwen/qwen3.8-27b',
+          openrouter: 'nvidia/nemotron-3.5-super-vl:free',
+          cloudflare: '@cf/meta/llama-3.2-11b-vision-instruct'
+        } }
+      };
+      const config = roleConfig[role];
+      if (!config || !providers.includes(provider) || !config.models[provider]) return fail('허용되지 않은 역할 또는 공급자입니다.');
+      let model = config.models[provider];
+      const startedAt = Date.now();
+      const input = clean(body.input, role === 'image_review' ? 2000 : 5000);
+      const testInput = input || '퇴근 후 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?';
+      const shortOutput = (data:any) => {
+        const chunks=(data?.output||[]).flatMap((x:any)=>x.content||[]);
+        return chunks.filter((x:any)=>x.type==='output_text').map((x:any)=>x.text).join('\n').trim();
+      };
+      const readJson = async (response:Response, label:string) => {
+        const data=await response.json().catch(()=>null);
+        if(!response.ok || data?.success===false || data?.error) throw new Error(label+' (HTTP '+response.status+')');
+        return data;
+      };
+      const getImage = (mimeType:string, b64:string) => {
+        if(typeof b64!=='string' || !b64 || b64.length>14000000) throw new Error('이미지 응답이 비어 있거나 크기 제한을 넘었습니다.');
+        return 'data:'+mimeType+';base64,'+b64;
+      };
+      try {
+        let output: unknown;
+        let image: string | undefined;
+        if (role === 'image_generate') {
+          if (provider === 'exaone' || provider === 'groq') {
+            throw new Error(provider.toUpperCase()+' 테스트 모델은 텍스트 생성 모델이라 사진 생성 API를 제공하지 않습니다.');
+          }
+          const prompt='Create one realistic, fact-based editorial photograph. Subject: '+testInput+'. Show only details reasonably implied by the subject, in natural photographic colors and believable everyday context. No text, letters, numbers, logos, watermarks, labels, or brand-identifiable product designs.';
+          if (provider === 'openai') {
+            const payload=openAiImagePayload(prompt);
+            model=payload.model;
+            const secret=await integrationSecret('openai');
+            if(!secret.apiKey) throw new Error('OpenAI API 키가 저장되어 있지 않습니다.');
+            const response=await fetch('https://api.openai.com/v1/images/generations',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+secret.apiKey},body:JSON.stringify(payload),signal:AbortSignal.timeout(90000)});
+            const result=await readJson(response,'OpenAI 이미지 생성 실패');
+            image=getImage('image/png',result?.data?.[0]?.b64_json);
+            output={note:'이 페이지에 임시 표시되며 저장되지 않습니다.'};
+          } else if (provider === 'gemini') {
+            const secret=await integrationSecret('gemini');
+            if(!secret.apiKey) throw new Error('Gemini API 키가 저장되어 있지 않습니다.');
+            const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':secret.apiKey},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseModalities:['TEXT','IMAGE'],imageConfig:{aspectRatio:'1:1'}}}),signal:AbortSignal.timeout(90000)});
+            const result=await readJson(response,'Gemini 이미지 생성 실패');
+            const part=(result?.candidates?.[0]?.content?.parts||[]).find((x:any)=>x.inlineData?.data);
+            if(!part) throw new Error('Gemini 이미지 응답이 없습니다.');
+            image=getImage(part.inlineData.mimeType||'image/png',part.inlineData.data);
+            output={note:'이 페이지에 임시 표시되며 저장되지 않습니다.'};
+          } else if (provider === 'openrouter') {
+            const loaded=await loadAi('openrouter');
+            if(!loaded.credentials?.apiKey) throw new Error('OpenRouter API 키가 없거나 연결이 비활성화되어 있습니다.');
+            const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+loaded.credentials.apiKey},body:JSON.stringify({model,modalities:['image','text'],messages:[{role:'user',content:prompt}]}),signal:AbortSignal.timeout(90000)});
+            const result=await readJson(response,'OpenRouter 이미지 생성 실패');
+            const url=result?.choices?.[0]?.message?.images?.[0]?.image_url?.url;
+            const match=/^data:(image\/(?:png|jpeg|webp));base64,([\s\S]+)$/i.exec(url||'');
+            if(!match) throw new Error('OpenRouter가 이미지 대신 텍스트를 반환했습니다. 모델 이미지 출력 지원을 확인해 주세요.');
+            image=getImage(match[1],match[2]); output={note:'이 페이지에 임시 표시되며 저장되지 않습니다.'};
+          } else {
+            const loaded=await loadAi('cloudflare');
+            if(!loaded.credentials?.apiKey) throw new Error('Cloudflare API 토큰이 없거나 연결이 비활성화되어 있습니다.');
+            if(!/^[a-f0-9]{32}$/i.test(loaded.credentials.accountId||'')) throw new Error('Cloudflare Account ID를 확인해 주세요.');
+            const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+loaded.credentials.accountId+'/ai/run/'+model,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+loaded.credentials.apiKey},body:JSON.stringify({prompt:prompt.slice(0,2048),steps:4}),signal:AbortSignal.timeout(90000)});
+            const result=await readJson(response,'Cloudflare 이미지 생성 실패');
+            const raw=result?.result?.image;
+            image=getImage('image/png',raw);
+            output={note:'이 페이지에 임시 표시되며 저장되지 않습니다.'};
+          }
+        } else if (role === 'image_review') {
+          if (provider === 'exaone') throw new Error('EXAONE 2.5는 텍스트 전용 모델이라 사진 입력 검수를 지원하지 않습니다.');
+          const imageData=clean(body.imageData,7000000), mimeType=clean(body.mimeType,40);
+          if(!imageData||!['image/png','image/jpeg','image/webp'].includes(mimeType)) throw new Error('PNG, JPEG 또는 WebP 이미지를 선택해 주세요.');
+          if(imageData.length>6500000) throw new Error('이미지는 4.8MB 이하로 선택해 주세요.');
+          const reviewPrompt='한국어로 이미지가 아래 안건과 시각적으로 관련되는지, 이미지 속 글자·숫자·로고 또는 오해를 부르는 요소가 있는지, 사실처럼 오인될 위험이 있는지를 짧고 구체적으로 검토하세요. 확인되지 않은 사실은 추론하지 마세요. 안건: '+testInput;
+          const dataUrl='data:'+mimeType+';base64,'+imageData;
+          if(provider==='gemini'){
+            const secret=await integrationSecret('gemini'); if(!secret.apiKey) throw new Error('Gemini API 키가 저장되어 있지 않습니다.');
+            const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':secret.apiKey},body:JSON.stringify({contents:[{parts:[{text:reviewPrompt},{inlineData:{mimeType,data:imageData}}]}],generationConfig:{maxOutputTokens:500,temperature:0.2}}),signal:AbortSignal.timeout(60000)});
+            const result=await readJson(response,'Gemini 사진 검수 실패'); output=(result?.candidates?.[0]?.content?.parts||[]).filter((x:any)=>typeof x.text==='string').map((x:any)=>x.text).join('\n').trim();
+          } else if(provider==='openai'){
+            const secret=await integrationSecret('openai'); if(!secret.apiKey) throw new Error('OpenAI API 키가 저장되어 있지 않습니다.');
+            const response=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+secret.apiKey},body:JSON.stringify({model,instructions:'한국어 이미지 검수자입니다. 제공된 이미지와 안건의 관련성, 이미지 속 문자·숫자·로고, 사실 오해 가능성을 검토합니다.',input:[{role:'user',content:[{type:'input_text',text:reviewPrompt},{type:'input_image',image_url:dataUrl}]}],max_output_tokens:500}),signal:AbortSignal.timeout(60000)});
+            const result=await readJson(response,'OpenAI 사진 검수 실패'); output=shortOutput(result);
+          } else if(provider==='groq'||provider==='openrouter'){
+            const loaded=await loadAi(provider as Provider); if(!loaded.credentials?.apiKey) throw new Error(provider.toUpperCase()+' API 키가 없거나 연결이 비활성화되어 있습니다.');
+            const response=await fetch(provider==='groq'?'https://api.groq.com/openai/v1/chat/completions':'https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+loaded.credentials.apiKey},body:JSON.stringify({model,messages:[{role:'user',content:[{type:'text',text:reviewPrompt},{type:'image_url',image_url:{url:dataUrl}}]}],max_tokens:700}),signal:AbortSignal.timeout(60000)});
+            const result=await readJson(response,provider.toUpperCase()+' 사진 검수 실패'); output=result?.choices?.[0]?.message?.content||'응답이 비어 있습니다.';
+          } else {
+            const loaded=await loadAi('cloudflare'); if(!loaded.credentials?.apiKey) throw new Error('Cloudflare API 토큰이 없거나 연결이 비활성화되어 있습니다.');
+            const response=await fetch('https://api.cloudflare.com/client/v4/accounts/'+loaded.credentials.accountId+'/ai/run/'+model,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+loaded.credentials.apiKey},body:JSON.stringify({messages:[{role:'user',content:reviewPrompt}],image:imageData,max_tokens:700}),signal:AbortSignal.timeout(60000)});
+            const result=await readJson(response,'Cloudflare 사진 검수 실패'); output=result?.result?.response||result?.result||'응답이 비어 있습니다.';
+          }
+          if(!output) throw new Error('사진 검수 응답이 비어 있습니다.');
+        } else {
+          const prompt = role==='topic_selection'
+            ? '아래의 제공 자료만 검토해 토론 주제 후보를 최대 3개 만드세요. 자료에 없는 사실을 추가하지 말고, 각 질문에 누가 무엇을 결정하는지 드러내며 양측의 합리적 선택을 균형 있게 표현하세요. 최신 뉴스 검색은 하지 않습니다. JSON 객체만 반환: {"topics":[{"sourceTitle":"자료의 핵심","question":"나라면/어떤 기준을 적용할까 형식 질문","decisionMaker":"결정하는 사람","choiceA":"선택 A","choiceB":"선택 B","reason":"쟁점 요약"}]}\n자료: '+testInput
+            : role==='social_draft'
+              ? '주제에 맞춰 Facebook, Instagram, Threads 초안을 각각 쓰세요. 플랫폼별 말투를 구분하고, 배경과 양쪽 이유를 간결하게 제시한 뒤 독자가 나라면 어떻게 할지 묻습니다. 미확인 사실은 만들지 않습니다. JSON 객체만 반환: {"facebook":"...","instagram":"...","threads":"..."}\n소재: '+testInput
+              : '아래 네이버 블로그 초안을 더 자연스럽고 읽기 쉽게 최종 편집하세요. 제목, 도입, 구체적 소제목과 문단으로 구성하고, 입력되지 않은 사실·수치를 만들지 않습니다. JSON 객체만 반환: {"title":"...","body":"...","editorNotes":"..."}\n초안: '+testInput;
+          if(provider==='gemini'){
+            const secret=await integrationSecret('gemini'); if(!secret.apiKey) throw new Error('Gemini API 키가 저장되어 있지 않습니다.');
+            const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':secret.apiKey},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:role==='topic_selection'?1000:1500,temperature:0.4}}),signal:AbortSignal.timeout(60000)});
+            const result=await readJson(response,'Gemini 요청 실패'); const text=(result?.candidates?.[0]?.content?.parts||[]).filter((x:any)=>typeof x.text==='string').map((x:any)=>x.text).join('\n').trim();
+            if(!text) throw new Error('Gemini 응답이 비어 있습니다.'); try{output=JSON.parse(text)}catch{output=text}
+          } else {
+            const loaded=await loadAi(provider as Provider); if(!loaded.credentials?.apiKey) throw new Error(provider.toUpperCase()+' API 키가 없거나 연결이 비활성화되어 있습니다.');
+            const result=await requestAi(provider as Provider,{...loaded.credentials,model},{prompt,maxTokens:role==='topic_selection'?1000:1500,timeoutMs:60000}); output=result.parsed;
+          }
+        }
+        return respond({ok:true,role,provider,model,elapsedMs:Date.now()-startedAt,output,...(image?{image}:{})});
+      } catch(error) {
+        const message=clean((error as Error)?.message||'테스트 요청에 실패했습니다.',300).replace(/(?:Bearer\s+)?[A-Za-z0-9_-]{40,}/g,'[숨김]');
+        console.error('api role test failed',role,provider,message);
+        return respond({ok:false,role,provider,model,elapsedMs:Date.now()-startedAt,error:message},200);
+      }
+    }
     if(action==='ai-fallback-test') {
       const result=await runAi({prompt:'Return exactly {"ok":true}.',maxTokens:1024,timeoutMs:15000},value=>{if(value.ok!==true)throw new Error('테스트 응답 오류');});
       return respond({ok:true,provider:result.provider,model:result.model,attempts:result.attempts});
