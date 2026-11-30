@@ -204,6 +204,9 @@ async function renderApiSettings() {
     const socialProviders = ['facebook', 'instagram'];
     target.innerHTML = `
       <section class="integration-group">
+        <div class="integration-card"><div class="integration-card-head"><div><h3>역할별 API 테스트</h3></div><span class="integration-state manual">운영 경로 미변경</span></div><p>안건 선별·SNS/네이버 문안·이미지 생성·사진 검수를 역할별 고정 모델로 시험합니다. 실제 요청 결과만 화면에 표시합니다.</p><a href="./ai-api-test.html" class="primary-button" style="display:inline-block;text-decoration:none">테스트 페이지 열기 →</a></div>
+      </section>
+      <section class="integration-group">
         <div class="integration-group-heading"><div><h2>AI 서비스</h2><p>안건·홍보 문구와 이미지 생성에 사용합니다.</p></div><span class="integration-summary">${summary(aiProviders)}</span></div>
         <div class="integration-card">
           <h3>자동 전환 순서</h3>
