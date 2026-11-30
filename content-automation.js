@@ -140,6 +140,8 @@ function renderContent(item) {
   const imagePreview = draftCards.length === 3
     ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:10px">' + draftCards.map((url,index) => `<figure style="margin:0"><img class="content-image-preview" src="${esc(url)}" alt="${['메인 상황','배경','선택 질문'][index]}"><figcaption>${['메인 상황','배경','선택 질문'][index]}</figcaption></figure>`).join('') + '</div>'
     : ['instagram','facebook'].includes(item.platform) && imageUrl ? `<img class="content-image-preview" src="${esc(imageUrl)}" alt="홍보 이미지 시안" loading="lazy">` : '';
+  const review = item.content?.imageReview;
+  const reviewSummary = review?.summary ? `<details class="admin-image-review"><summary>사진 검수 결과 · ${esc(review.provider || '')} ${esc(review.model || '')}</summary><p>${esc(review.summary)}</p></details>` : '';
   const preview = item.platform === 'naver_blog' ? naverBlogPreview(item.content || {}, draftCards) : imagePreview + '<strong>' + esc(item.content?.title || '') + '</strong>' + naverParagraph(item.content?.body || item.content?.intro || '');
   const publishedLink = item.externalPostUrl && !removed ? `<p><a href="${esc(item.externalPostUrl)}" target="_blank" rel="noopener noreferrer">게시물 확인 ↗</a></p>` : '';
   const scheduleLabel = item.scheduledAt ? `<p class="admin-footnote">게시 예약 시각: ${esc(new Date(item.scheduledAt).toLocaleString('ko-KR'))} · 작업 ${esc(item.jobStatus || '')} · 재시도 ${Number(item.retryCount || 0)}회</p>` : '';
@@ -151,6 +153,7 @@ function renderContent(item) {
     editable ? '<button type="button" data-content-action="save" data-id="' + esc(item.id) + '">수정 저장</button>' : '',
     editable ? '<button type="button" data-content-action="regenerate" data-id="' + esc(item.id) + '">AI 재생성</button>' : '',
     ['instagram','facebook'].includes(item.platform) && ['review_required','failed'].includes(item.status) ? `<button type="button" data-content-action="generate-image" data-id="${esc(item.id)}">${imageUrl ? '투표 카드 다시 만들기' : '투표 카드 만들기'}</button>` : '',
+    ['instagram','facebook'].includes(item.platform) && imageUrl && ['review_required','rejected','failed'].includes(item.status) ? `<button type="button" data-content-action="review-image" data-id="${esc(item.id)}">사진 AI 검수</button>` : '',
     ['review_required', 'rejected'].includes(item.status) ? '<button type="button" data-content-action="approve" data-id="' + esc(item.id) + '">검토 후 승인</button>' : '',
     ['review_required', 'approved'].includes(item.status) ? '<button type="button" data-content-action="reject" data-id="' + esc(item.id) + '">반려</button>' : '',
     item.status === 'approved' && item.platform === 'naver_blog' ? '<label class="content-post-url">네이버 게시물 주소<input type="url" data-post-url="' + esc(item.id) + '" placeholder="수동 게시 후 URL 입력"></label><button type="button" data-content-action="manual-publish" data-id="' + esc(item.id) + '">게시 완료 기록</button>' : '',
@@ -166,15 +169,15 @@ function renderContent(item) {
   return `<article class="content-auto-card" data-content-card="${esc(item.id)}"><div class="content-auto-card-head"><div><span class="announcement-category">${esc(platformNames[item.platform] || item.platform)}</span><small>${esc(item.issueTitle || item.issueId || '')}</small></div><span class="admin-status ${['approved','queued','published'].includes(item.status) ? 'status-good' : item.status === 'failed' || item.status === 'rejected' ? 'status-blocked' : 'status-warn'}">${esc(statusLabel)}</span></div>
     <details${['facebook','instagram'].includes(item.platform) ? ' open' : ''}><summary>게시글 미리보기</summary>${preview}</details>
     ${editable ? `<label>플랫폼별 콘텐츠 JSON<textarea data-content-json="${esc(item.id)}" rows="12" spellcheck="false">${esc(jsonValue)}</textarea></label>` : ''}
-    ${photoSearch}${['facebook','instagram'].includes(item.platform) && ['review_required','failed'].includes(item.status) ? '<label>카드에 넣을 사진<input type="file" accept="image/jpeg,image/png,image/webp" data-poll-photo></label><p class="admin-footnote">사용할 수 있는 사진을 선택한 뒤 ‘투표 카드 만들기’를 누르세요. 사진 없이 만들면 시선 배경에 제목이 표시됩니다.</p>' : ''}<p class="admin-footnote">출처: ${sourceLinks}</p>${scheduleLabel}${jobState}${publishedLink}<div class="content-auto-actions">${buttons}</div></article>`;
+    ${reviewSummary}${photoSearch}${['facebook','instagram'].includes(item.platform) && ['review_required','failed'].includes(item.status) ? '<label>카드에 넣을 사진<input type="file" accept="image/jpeg,image/png,image/webp" data-poll-photo></label><p class="admin-footnote">사용할 수 있는 사진을 선택한 뒤 ‘투표 카드 만들기’를 누르세요. 사진 없이 만들면 시선 배경에 제목이 표시됩니다.</p>' : ''}<p class="admin-footnote">출처: ${sourceLinks}</p>${scheduleLabel}${jobState}${publishedLink}<div class="content-auto-actions">${buttons}</div></article>`;
 }
 const integrationMeta = {
-  openai: { title: 'OpenAI', group: 'site', description: '홍보 배경 이미지 생성에 사용합니다. 연결 테스트는 이미지 한 장을 생성합니다.', fields: [{ name: 'apiKey', label: 'OpenAI API 키', type: 'password', placeholder: '저장한 키는 다시 표시되지 않습니다.' }] },
-  exaone: { title: 'EXAONE', group: 'site', description: 'EXAONE 텍스트 생성 API를 연결합니다.', fields: [{name:'apiKey',label:'EXAONE API 키',type:'password',placeholder:'EXAONE에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'k-exaone_v2.5'}] },
-  gemini: { title: 'Google Gemini', group: 'site', description: 'Google AI Studio 키를 저장하고 텍스트 응답을 확인합니다.', fields: [{name:'apiKey',label:'Gemini API 키',type:'password',placeholder:'Google AI Studio에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'gemini-3.5-flash-lite'}] },
-  openrouter: { title: 'OpenRouter', group: 'site', description: '텍스트와 홍보 배경 이미지 생성에 사용합니다. 모델에 따라 요금과 한도가 다릅니다.', fields: [{name:'apiKey',label:'OpenRouter API 키',type:'password',placeholder:'OpenRouter에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'openrouter/auto'}] },
-  groq: { title: 'Groq', group: 'site', description: '제공된 뉴스 자료를 바탕으로 초안을 만듭니다. 이 연결에서는 웹 검색을 수행하지 않습니다.', fields: [{name:'apiKey',label:'Groq API 키',type:'password',placeholder:'Groq Console에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'openai/gpt-oss-120b'}] },
-  cloudflare: { title: 'Cloudflare Workers AI', group: 'site', description: '마지막 텍스트 생성 서비스입니다. Workers AI 권한 토큰과 Account ID가 필요합니다.', fields: [{name:'apiKey',label:'Cloudflare API 토큰',type:'password',placeholder:'Workers AI 사용 권한이 있는 토큰'},{name:'accountId',label:'Cloudflare Account ID',type:'text',placeholder:'32자리 Account ID'},{name:'model',label:'텍스트 모델 (선택)',type:'text',placeholder:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'}] },
+  openai: { title: 'OpenAI', group: 'site', description: '홍보 이미지 생성에 사용합니다. Gemini 사진 검수가 실패할 때의 예비 검수 API입니다. 연결 테스트는 이미지 한 장을 생성합니다.', fields: [{ name: 'apiKey', label: 'OpenAI API 키', type: 'password', placeholder: '저장한 키는 다시 표시되지 않습니다.' }] },
+  exaone: { title: 'EXAONE', group: 'site', description: '현재 자동 작성 경로에는 포함되지 않습니다. 웹페이지 원문을 별도 수집한 뒤 요약하는 보조 역할에 활용할 수 있습니다.', fields: [{name:'apiKey',label:'EXAONE API 키',type:'password',placeholder:'EXAONE에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'k-exaone_v2.5'}] },
+  gemini: { title: 'Google Gemini', group: 'site', description: '사진 검수 우선 모델로 사용합니다 (gemini-3.5-flash-lite).', fields: [{name:'apiKey',label:'Gemini API 키',type:'password',placeholder:'Google AI Studio에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'gemini-3.5-flash-lite'}] },
+  openrouter: { title: 'OpenRouter', group: 'site', description: '시사 소재 선별·안건/SNS 초안·네이버 블로그 편집의 1순위입니다. 고정 모델: nvidia/nemotron-3-ultra-550b-a55b:free.', fields: [{name:'apiKey',label:'OpenRouter API 키',type:'password',placeholder:'OpenRouter에서 발급한 키'}] },
+  groq: { title: 'Groq', group: 'site', description: 'OpenRouter 요청 실패 시 예비 텍스트 모델입니다. 고정 모델: openai/gpt-oss-120b.', fields: [{name:'apiKey',label:'Groq API 키',type:'password',placeholder:'Groq Console에서 발급한 키'}] },
+  cloudflare: { title: 'Cloudflare Workers AI', group: 'site', description: '연결 정보는 보관하지만 현재 운영 자동전환 경로에서는 사용하지 않습니다.', fields: [{name:'apiKey',label:'Cloudflare API 토큰',type:'password',placeholder:'Workers AI 사용 권한이 있는 토큰'},{name:'accountId',label:'Cloudflare Account ID',type:'text',placeholder:'32자리 Account ID'},{name:'model',label:'텍스트 모델 (선택)',type:'text',placeholder:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'}] },
   instagram: { title: 'Instagram', group: 'marketing', description: '비즈니스/크리에이터 계정의 게시 권한 토큰과 계정 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 액세스 토큰' }, { name: 'accountId', label: 'Instagram 계정 ID', type: 'text', placeholder: 'Instagram professional account ID' }] },
   facebook: { title: 'Facebook 페이지', group: 'marketing', description: '게시 권한이 있는 Facebook 페이지 토큰과 페이지 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '페이지 액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 페이지 액세스 토큰' }, { name: 'accountId', label: 'Facebook 페이지 ID', type: 'text', placeholder: 'Facebook Page ID' }] }
 };
@@ -210,9 +213,10 @@ async function renderApiSettings() {
         <div class="integration-group-heading"><div><h2>AI 서비스</h2><p>안건·홍보 문구와 이미지 생성에 사용합니다.</p></div><span class="integration-summary">${summary(aiProviders)}</span></div>
         <div class="integration-card">
           <h3>자동 전환 순서</h3>
-          <p><strong>텍스트</strong> · EXAONE → Groq → OpenRouter → Cloudflare</p>
-          <p><strong>이미지</strong> · OpenAI → OpenRouter → Cloudflare</p>
-          <p>자동 전환 경로 테스트는 위 텍스트 순서로 호출합니다.</p>
+          <p><strong>시사 소재·안건/SNS 초안·네이버 블로그 편집</strong> · OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free) → Groq (openai/gpt-oss-120b)</p>
+          <p><strong>이미지 생성</strong> · OpenAI API 고정</p>
+          <p><strong>사진 검수</strong> · Gemini (gemini-3.5-flash-lite) → OpenAI (gpt-6-luna)</p>
+          <p>자동 전환 경로 테스트는 텍스트 경로의 OpenRouter → Groq 순서로 호출합니다.</p>
           <div class="integration-actions"><button type="button" class="table-action" data-integration-action="fallback-test">자동 전환 경로 테스트</button></div>
           <p id="aiFallbackTestResult" aria-live="polite"></p>
         </div>
@@ -624,6 +628,11 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
         throw new Error('이 사진은 원본 사이트에서 직접 불러올 수 없습니다. 사용 가능한 원본 파일을 내려받아 카드에 넣을 사진에서 올려 주세요.');
       }
       await call('save-poll-share-card', { id, image });
+      await loadContents();
+    }
+    else if (action === 'review-image') {
+      button.textContent = 'Gemini로 사진 검수 중…';
+      await call('image-review', {id});
       await loadContents();
     }
     else if (action === 'generate-image' || action === 'attach-finished-image') {
