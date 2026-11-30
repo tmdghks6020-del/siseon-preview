@@ -29,7 +29,7 @@ jobs:
       - name: Prepare website files
         run: |
           mkdir -p _site
-          cp index.html app.js content-automation.js supabase-config.js styles.css ai-candidates.js sitemap.xml robots.txt _site/
+          cp index.html app.js content-automation.js supabase-config.js styles.css ai-candidates.js ai-api-test.html sitemap.xml robots.txt _site/
           cp -r assets _site/assets
           cp -r topics _site/topics
           cp 404.html _site/404.html
