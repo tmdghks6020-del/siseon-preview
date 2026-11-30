@@ -26,7 +26,7 @@ const models={
  topic_selection:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash-lite',exaone:'k-exaone_v2.5',groq:'openai/gpt-oss-120b',openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',cloudflare:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'},
  social_draft:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash-lite',exaone:'k-exaone_v2.5',groq:'openai/gpt-oss-120b',openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',cloudflare:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'},
  naver_edit:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash-lite',exaone:'k-exaone_v2.5',groq:'openai/gpt-oss-120b',openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',cloudflare:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'},
- image_generate:{openai:'서버 설정 이미지 모델',gemini:'gemini-2.5-flash-image',exaone:'지원하지 않음 · 텍스트 모델',groq:'지원하지 않음 · 이미지 생성 미지원',openrouter:'google/gemini-2.5-flash-image',cloudflare:'@cf/black-forest-labs/flux-1-schnell'},
+ image_generate:{openai:'서버 설정 이미지 모델',gemini:'gemini-3.1-flash-lite-image',exaone:'지원하지 않음 · 텍스트 모델',groq:'지원하지 않음 · 이미지 생성 미지원',openrouter:'google/gemini-2.5-flash-image',cloudflare:'@cf/black-forest-labs/flux-1-schnell'},
  image_review:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash-lite',exaone:'지원하지 않음 · 텍스트 모델',groq:'qwen/qwen3.8-27b',openrouter:'nvidia/nemotron-3.5-super-vl:free',cloudflare:'@cf/meta/llama-3.2-11b-vision-instruct'}
 };
 function state(p){const x=integrations.find(i=>i.provider===p);if(!x)return '<span class="state off">연결 정보 없음</span>';if(x.enabled===false)return '<span class="state off">비활성</span>';return x.status==='connected'?'<span class="state on">연결됨</span>':x.status==='error'?'<span class="state err">마지막 연결 오류</span>':'<span class="state off">미연결</span>'}
