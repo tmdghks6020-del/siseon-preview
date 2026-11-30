@@ -172,7 +172,7 @@ async function checkIntegration(provider: string, credentials: {apiKey?:string;m
     return { accountLabel: `OpenAI 이미지 · ${payload.model}`, accountId: '' };
   }
   if (provider === 'gemini') {
-    const model = credentials.model || 'gemini-3.1-flash-lite';
+    const model = 'gemini-3.5-flash-lite';
     if (!credentials.apiKey || !/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('Gemini API 키와 모델 ID를 확인해 주세요.');
     const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
       method:'POST', headers:{'content-type':'application/json','x-goog-api-key':credentials.apiKey},
@@ -214,7 +214,7 @@ function validateIntegrationCredentials(provider: string, value: unknown): Recor
   if (provider === 'gemini' || isAi(provider)) {
     const apiKey = clean(credentials.apiKey, 500);
     if (!apiKey) throw new Error('AI API 키를 입력해 주세요.');
-    const model=clean(credentials.model,150) || (provider === 'gemini' ? 'gemini-3.1-flash-lite' : DEFAULT_MODELS[provider]);
+    const model=provider === 'gemini' ? 'gemini-3.5-flash-lite' : clean(credentials.model,150) || DEFAULT_MODELS[provider];
     const accountId=clean(credentials.accountId,200);
     if(provider==='cloudflare' && !/^[a-f0-9]{32}$/i.test(accountId)) throw new Error('Cloudflare Account ID는 32자리 영문·숫자 값입니다.');
     return { apiKey,model,accountId };
@@ -1107,7 +1107,7 @@ async function handle(request: Request) {
       const providers = ['openai','gemini','exaone','groq','openrouter','cloudflare'];
       const textModels: Record<string,string> = {
         openai: 'gpt-6-luna',
-        gemini: 'gemini-2.5-flash',
+        gemini: 'gemini-3.5-flash-lite',
         exaone: 'k-exaone_v2.5',
         groq: 'openai/gpt-oss-120b',
         openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free',
@@ -1127,7 +1127,7 @@ async function handle(request: Request) {
         } },
         image_review: { models: {
           openai: 'gpt-6-luna',
-          gemini: 'gemini-2.5-flash',
+          gemini: 'gemini-3.5-flash-lite',
           exaone: 'unsupported',
           groq: 'qwen/qwen3.8-27b',
           openrouter: 'nvidia/nemotron-3.5-super-vl:free',
