@@ -10,7 +10,7 @@ import { AI_ORDER, DEFAULT_MODELS, requestAi, routeAi, type Provider } from '../
 
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'threads', 'facebook', 'naver_blog'] as const;
-const integrationProviders = [...AI_ORDER, 'instagram', 'threads', 'facebook'] as const;
+const integrationProviders = [...AI_ORDER, 'gemini', 'instagram', 'threads', 'facebook'] as const;
 const isAi = (provider: string): provider is Provider => (AI_ORDER as readonly string[]).includes(provider);
 const keyMap = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
 const serverKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || keyMap.default || Object.values(keyMap)[0];
@@ -171,6 +171,19 @@ async function checkIntegration(provider: string, credentials: {apiKey?:string;m
     if (!result.data?.[0]?.b64_json) throw new Error('OpenAI 이미지 응답이 비어 있습니다.');
     return { accountLabel: `OpenAI 이미지 · ${payload.model}`, accountId: '' };
   }
+  if (provider === 'gemini') {
+    const model = credentials.model || 'gemini-3.1-flash-lite';
+    if (!credentials.apiKey || !/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('Gemini API 키와 모델 ID를 확인해 주세요.');
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+      method:'POST', headers:{'content-type':'application/json','x-goog-api-key':credentials.apiKey},
+      body:JSON.stringify({contents:[{parts:[{text:'Reply with OK only.'}]}],generationConfig:{maxOutputTokens:256}}),
+      signal:AbortSignal.timeout(22000)
+    });
+    if (!response.ok) throw new Error('Gemini 연결 실패 (HTTP ' + response.status + ')' + (response.status === 429 ? ' · 사용 한도 또는 요청 빈도를 확인해 주세요.' : ''));
+    const result = await response.json();
+    if (!result.candidates?.some((candidate: any) => candidate.content?.parts?.some((part: any) => !part.thought && typeof part.text === 'string' && part.text.trim()))) throw new Error('Gemini 텍스트 응답이 비어 있습니다.');
+    return {accountLabel:'Gemini · ' + model, accountId:''};
+  }
   if(isAi(provider)) {
     const result=await requestAi(provider,{apiKey:credentials.apiKey || '',model:credentials.model,accountId:credentials.accountId},{prompt:'Return exactly {"ok":true}.',maxTokens:2048,timeoutMs:22000});
     if(result.parsed.ok!==true) throw new Error('AI 테스트 응답을 확인하지 못했습니다.');
@@ -200,10 +213,10 @@ async function checkIntegration(provider: string, credentials: {apiKey?:string;m
 function validateIntegrationCredentials(provider: string, value: unknown): Record<string,string> {
   if (!integrationProviders.includes(provider as any) || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error('지원하지 않는 서비스이거나 입력 형식이 올바르지 않습니다.');
   const credentials = value as Record<string, unknown>;
-  if (isAi(provider)) {
+  if (provider === 'gemini' || isAi(provider)) {
     const apiKey = clean(credentials.apiKey, 500);
     if (!apiKey) throw new Error('AI API 키를 입력해 주세요.');
-    const model=clean(credentials.model,150) || DEFAULT_MODELS[provider];
+    const model=clean(credentials.model,150) || (provider === 'gemini' ? 'gemini-3.1-flash-lite' : DEFAULT_MODELS[provider]);
     const accountId=clean(credentials.accountId,200);
     if(provider==='cloudflare' && !/^[a-f0-9]{32}$/i.test(accountId)) throw new Error('Cloudflare Account ID는 32자리 영문·숫자 값입니다.');
     return { apiKey,model,accountId };
