@@ -171,6 +171,7 @@ function renderContent(item) {
 const integrationMeta = {
   openai: { title: 'OpenAI', group: 'site', description: '홍보 배경 이미지 생성에 사용합니다. 연결 테스트는 이미지 한 장을 생성합니다.', fields: [{ name: 'apiKey', label: 'OpenAI API 키', type: 'password', placeholder: '저장한 키는 다시 표시되지 않습니다.' }] },
   exaone: { title: 'EXAONE', group: 'site', description: 'EXAONE 텍스트 생성 API를 연결합니다.', fields: [{name:'apiKey',label:'EXAONE API 키',type:'password',placeholder:'EXAONE에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'k-exaone_v2.5'}] },
+  gemini: { title: 'Google Gemini', group: 'site', description: 'Google AI Studio 키를 저장하고 텍스트 응답을 확인합니다.', fields: [{name:'apiKey',label:'Gemini API 키',type:'password',placeholder:'Google AI Studio에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'gemini-3.1-flash-lite'}] },
   openrouter: { title: 'OpenRouter', group: 'site', description: '텍스트와 홍보 배경 이미지 생성에 사용합니다. 모델에 따라 요금과 한도가 다릅니다.', fields: [{name:'apiKey',label:'OpenRouter API 키',type:'password',placeholder:'OpenRouter에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'openrouter/auto'}] },
   groq: { title: 'Groq', group: 'site', description: '제공된 뉴스 자료를 바탕으로 초안을 만듭니다. 이 연결에서는 웹 검색을 수행하지 않습니다.', fields: [{name:'apiKey',label:'Groq API 키',type:'password',placeholder:'Groq Console에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'openai/gpt-oss-120b'}] },
   cloudflare: { title: 'Cloudflare Workers AI', group: 'site', description: '마지막 텍스트 생성 서비스입니다. Workers AI 권한 토큰과 Account ID가 필요합니다.', fields: [{name:'apiKey',label:'Cloudflare API 토큰',type:'password',placeholder:'Workers AI 사용 권한이 있는 토큰'},{name:'accountId',label:'Cloudflare Account ID',type:'text',placeholder:'32자리 Account ID'},{name:'model',label:'텍스트 모델 (선택)',type:'text',placeholder:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'}] },
@@ -199,7 +200,7 @@ async function renderApiSettings() {
       return `<article class="integration-card"><div class="integration-card-head"><div>${connectionLight(row?.status)}<h3>${esc(meta.title)}</h3></div><span class="integration-state ${active ? 'active' : 'inactive'}">${stateLabel}</span></div><p>${esc(meta.description)}</p>${active ? `<small class="integration-account">연결 계정 · ${esc(row.account_label || '연결됨')} · ${tested}</small>` : `<small class="integration-account">${tested}</small>`}${error}<div class="integration-actions"><button type="button" class="table-action" data-integration-action="test" data-provider="${provider}">저장된 정보 테스트</button>${row ? `<button type="button" class="table-action" data-integration-action="disconnect" data-provider="${provider}">연결 해제</button>` : ''}</div><p class="admin-footnote" data-integration-message="${provider}" aria-live="polite"></p><details data-integration-edit="${provider}"${expandedProviders.has(provider) ? ' open' : ''}><summary>${row ? '연결 설정 수정' : '연결 설정'}</summary><form data-integration-form="${provider}">${fields}<div class="integration-actions"><button class="primary-button" type="submit">저장하고 연결 테스트</button></div></form></details></article>`;
     };
     const summary = (providers) => `${providers.filter(provider => statusMap.get(provider)?.status === 'connected').length}/${providers.length} 연결`;
-    const aiProviders = ['exaone', 'groq', 'openai', 'openrouter', 'cloudflare'];
+    const aiProviders = ['exaone', 'groq', 'openai', 'openrouter', 'cloudflare', 'gemini'];
     const socialProviders = ['facebook', 'instagram'];
     target.innerHTML = `
       <section class="integration-group">
@@ -435,7 +436,7 @@ document.querySelector('#adminPageContent')?.addEventListener('submit', async (e
   if (integrationForm) {
     event.preventDefault();
     const provider = integrationForm.dataset.integrationForm; const formData = new FormData(integrationForm);
-    const credentials = ['openai','exaone','openrouter','groq','cloudflare'].includes(provider)
+    const credentials = ['openai','exaone','openrouter','groq','cloudflare','gemini'].includes(provider)
       ? { apiKey: formData.get('apiKey'), model: formData.get('model'), accountId: formData.get('accountId') }
       : { accessToken: formData.get('accessToken'), accountId: formData.get('accountId') };
     const status = document.querySelector(`[data-integration-message="${CSS.escape(provider)}"]`);
