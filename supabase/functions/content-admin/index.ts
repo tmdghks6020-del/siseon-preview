@@ -10,6 +10,10 @@ import { AI_ORDER, DEFAULT_MODELS, requestAi, routeAi, type Provider } from '../
 
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
+const PRODUCTION_TEXT_ORDER = ['openrouter', 'groq'] as const satisfies readonly Provider[];
+const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b' };
+const IMAGE_REVIEW_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const IMAGE_REVIEW_OPENAI_MODEL = 'gpt-6-luna';
 const integrationProviders = [...AI_ORDER, 'gemini', 'instagram', 'facebook'] as const;
 const isAi = (provider: string): provider is Provider => (AI_ORDER as readonly string[]).includes(provider);
 const keyMap = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
@@ -46,59 +50,88 @@ function openAiImagePayload(prompt: string) {
 
 async function generateSocialImage(prompt: string) {
   const noText = 'Generate only a plain background photograph. Zero typography anywhere: no captions, titles, letters, digits, logos, watermarks, signs, or writing-like marks, including gibberish and fake Korean characters. All packaging, documents, labels, and signage must be blank and unbranded. Leave clear empty space for the app to add text later. Never reproduce words from the subject description.';
-  const grounding = 'Base the scene only on the reviewed topic context. For commercially available products, depict realistic shape, dimensions, materials, packaging form and contents. If the context explicitly names a real product, use its identifiable physical cues only where confidently known and keep all text and logos out of the frame. Otherwise use a generic product and do not invent a brand, design, certification, or feature. For actual events, do not fabricate a specific location, identifiable people, official documents or visual evidence. Treat hypothetical conditions as an illustrative reconstruction and do not imply that the image is a genuine photograph of the incident.';
-  prompt = noText + '\n' + grounding + '\nVisual subject reference only: ' + prompt + '\n' + noText;
-  const attempts: string[] = [];
-  for (const provider of ['openai','openrouter','cloudflare']) {
-    const {data: state, error: stateError} = await service.from('integration_connections').select('enabled').eq('provider',provider).maybeSingle();
-    if (stateError) throw stateError;
-    if (state?.enabled === false) continue;
-    const {data: stored} = await service.rpc('service_get_integration',{p_provider:provider});
-    const credentials = JSON.parse(stored || '{}');
-    const key = credentials.apiKey || (Deno.env.get(({openrouter:'OPENROUTER_API_KEY',openai:'OPENAI_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN'} as Record<string,string>)[provider]));
-    if (!key) continue;
-    try {
-      let endpoint: string;
-      let headers: Record<string,string> = {'content-type':'application/json'};
-      let payload: unknown;
-      if (provider === 'openrouter') {
-        endpoint='https://openrouter.ai/api/v1/chat/completions';
-        headers.authorization='Bearer '+key;
-        payload={model:Deno.env.get('OPENROUTER_IMAGE_MODEL') || 'google/gemini-2.5-flash-image', messages:[{role:'user',content:prompt}],modalities:['image','text']};
-      } else if (provider === 'openai') {
-        endpoint='https://api.openai.com/v1/images/generations';
-        headers.authorization='Bearer '+key;
-        payload=openAiImagePayload(prompt);
-      } else {
-        const accountId=credentials.accountId || Deno.env.get('CLOUDFLARE_ACCOUNT_ID');
-        if (!/^[a-f0-9]{32}$/i.test(accountId || '')) continue;
-        endpoint='https://api.cloudflare.com/client/v4/accounts/'+accountId+'/ai/run/@cf/black-forest-labs/flux-1-schnell';
-        headers.authorization='Bearer '+key;
-        payload={prompt:Array.from(prompt).slice(0,2048).join(''),steps:4};
-      }
-      const response=await fetch(endpoint,{method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(35000)});
-      if (!response.ok) {
-        const failure = provider === 'cloudflare' ? await response.json().catch(() => null) : null;
-        if (provider !== 'cloudflare') await response.body?.cancel();
-        const message = clean(failure?.errors?.[0]?.message, 160).replaceAll(key, '[숨김]').replace(/https?:\/\/\S+/gi, '[링크]').replace(/[\r\n]+/g, ' ');
-        attempts.push(provider+' (HTTP '+response.status+(message ? ' · '+message : '')+')');
-        continue;
-      }
-      const result=await response.json();
-      const imageData = result.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-      const encoded=provider==='openrouter' ? /^data:image\/(?:png|jpe?g);base64,([\s\S]+)$/i.exec(imageData || '')?.[1]
-        : provider==='openai' ? result.data?.[0]?.b64_json : result.result?.image;
-      if (typeof encoded!=='string' || encoded.length>14000000) throw new Error('image_missing');
-      const binary=Uint8Array.from(atob(encoded),(char)=>char.charCodeAt(0));
-      const png=binary[0]===137 && binary[1]===80 && binary[2]===78 && binary[3]===71;
-      const jpeg=binary[0]===255 && binary[1]===216 && binary[2]===255;
-      if (!png && !jpeg) throw new Error('image_format');
-      return {binary,provider,extension:png?'png':'jpg',contentType:png?'image/png':'image/jpeg'};
-    } catch { attempts.push(provider+' (시간 초과 또는 이미지 응답 오류)'); }
+  const grounding = 'Base the scene only on the reviewed topic context. For commercially available products, depict realistic shape, dimensions, materials, packaging form and contents. If the context explicitly names a real product, use identifiable physical cues only where confidently known and keep all text and logos out of frame. Otherwise use a generic product and do not invent a brand, design, certification, or feature. For actual events, do not fabricate a specific location, identifiable people, official documents or visual evidence. Treat hypothetical conditions as an illustrative reconstruction, not evidence.';
+  const finalPrompt = noText + '\n' + grounding + '\nVisual subject reference only: ' + prompt + '\n' + noText;
+  const { data: state, error: stateError } = await service.from('integration_connections').select('enabled').eq('provider','openai').maybeSingle();
+  if (stateError) throw stateError;
+  if (state?.enabled === false) throw new Error('OpenAI 이미지 생성 연결이 비활성화되어 있습니다.');
+  const key = await getOpenAiKey();
+  if (!key) throw new Error('OpenAI API 키를 먼저 연결해 주세요. 이미지 생성은 OpenAI만 사용합니다.');
+  const payload = openAiImagePayload(finalPrompt);
+  try {
+    const response = await fetch('https://api.openai.com/v1/images/generations', {
+      method:'POST', headers:{'content-type':'application/json',authorization:'Bearer '+key},
+      body:JSON.stringify(payload), signal:AbortSignal.timeout(90000)
+    });
+    const result = await response.json().catch(()=>null);
+    if (!response.ok) {
+      const code = clean(result?.error?.code || result?.error?.type, 80).replace(/[^a-z0-9_.-]/gi,'');
+      throw new Error('OpenAI 이미지 생성 실패 (HTTP '+response.status+(code?' · '+code:'')+')');
+    }
+    const encoded = result?.data?.[0]?.b64_json;
+    if (typeof encoded !== 'string' || encoded.length > 14000000) throw new Error('OpenAI 이미지 응답이 비어 있거나 크기 제한을 넘었습니다.');
+    const binary = Uint8Array.from(atob(encoded),(char)=>char.charCodeAt(0));
+    const png = binary[0]===137 && binary[1]===80 && binary[2]===78 && binary[3]===71;
+    const jpeg = binary[0]===255 && binary[1]===216 && binary[2]===255;
+    if (!png && !jpeg) throw new Error('OpenAI 이미지 응답 형식이 올바르지 않습니다.');
+    return {binary,provider:'openai',extension:png?'png':'jpg',contentType:png?'image/png':'image/jpeg'};
+  } catch (error) {
+    if (error instanceof Error && /OpenAI/.test(error.message)) throw error;
+    throw new Error('OpenAI 이미지 생성 요청이 시간 초과되었거나 응답을 받지 못했습니다.');
   }
-  throw new Error(attempts.length ? '이미지 생성에 실패했습니다. '+attempts.join(' → ') : '이미지 생성에 사용할 OpenRouter, OpenAI 또는 Cloudflare 연결을 먼저 설정해 주세요.');
 }
 
+async function reviewSocialImage(imageUrl: string, topic: string) {
+  const storageBase = new URL(Deno.env.get('SUPABASE_URL')!);
+  const parsedUrl = new URL(imageUrl);
+  if (parsedUrl.origin !== storageBase.origin || !parsedUrl.pathname.startsWith('/storage/v1/object/public/siseon-social-assets/')) {
+    throw new Error('시선 이미지 저장소의 공개 이미지 주소만 검수할 수 있습니다.');
+  }
+  const response = await fetch(parsedUrl, {redirect:'error',signal:AbortSignal.timeout(20000)});
+  if (!response.ok) throw new Error('검수할 이미지를 불러오지 못했습니다 (HTTP '+response.status+').');
+  const mimeType = (response.headers.get('content-type') || '').split(';')[0].toLowerCase();
+  if (!['image/png','image/jpeg','image/webp'].includes(mimeType)) throw new Error('PNG, JPEG 또는 WebP 이미지 형식만 검수할 수 있습니다.');
+  if (Number(response.headers.get('content-length') || 0) > 4.8 * 1024 * 1024) throw new Error('검수 이미지는 4.8MB 이하만 지원합니다.');
+  const binary = new Uint8Array(await response.arrayBuffer());
+  if (!binary.length || binary.length > 4.8 * 1024 * 1024) throw new Error('검수 이미지가 비어 있거나 4.8MB 제한을 넘었습니다.');
+  let raw = '';
+  for (let offset=0; offset<binary.length; offset+=8192) raw += String.fromCharCode(...binary.subarray(offset,offset+8192));
+  const encoded = btoa(raw);
+  const dataUrl = 'data:'+mimeType+';base64,'+encoded;
+  const prompt = '한국어로 짧고 구체적으로 검수하세요. 1) 안건과 이미지의 관련성 2) 이미지에 글자·숫자·로고가 보이는지 3) 사실이나 실제 증거로 오해될 위험 4) 수정 권고를 각각 적으세요. 이미지에 없는 요소를 추측하지 말고, 사실 확인과 시각적 인상을 구분하세요. 안건: '+clean(topic,500);
+  const failures: string[] = [];
+  const {data: geminiState} = await service.from('integration_connections').select('enabled').eq('provider','gemini').maybeSingle();
+  if (geminiState?.enabled !== false) {
+    try {
+      const credentials = await integrationSecret('gemini');
+      if (credentials.apiKey) {
+        const geminiResponse = await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+IMAGE_REVIEW_GEMINI_MODEL+':generateContent', {
+          method:'POST', headers:{'content-type':'application/json','x-goog-api-key':credentials.apiKey},
+          body:JSON.stringify({contents:[{parts:[{text:prompt},{inlineData:{mimeType,data:encoded}}]}],generationConfig:{maxOutputTokens:700,temperature:0.2}}),
+          signal:AbortSignal.timeout(60000)
+        });
+        const result = await geminiResponse.json().catch(()=>null);
+        if (!geminiResponse.ok) throw new Error('HTTP '+geminiResponse.status);
+        const summary = (result?.candidates?.[0]?.content?.parts||[]).filter((part:any)=>typeof part.text==='string').map((part:any)=>part.text).join('\n').trim();
+        if (!summary) throw new Error('빈 응답');
+        return {provider:'gemini',model:IMAGE_REVIEW_GEMINI_MODEL,summary};
+      }
+      failures.push('Gemini 키 없음');
+    } catch(error) { failures.push('Gemini '+clean((error as Error)?.message,80)); }
+  } else failures.push('Gemini 비활성');
+  const openaiKey = await getOpenAiKey();
+  if (!openaiKey) throw new Error('사진 검수 실패: '+failures.join(' · ')+' · OpenAI 키가 없거나 비활성입니다.');
+  const openaiResponse = await fetch('https://api.openai.com/v1/responses', {
+    method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+openaiKey},
+    body:JSON.stringify({model:IMAGE_REVIEW_OPENAI_MODEL,instructions:'한국어 이미지 검수자입니다. 제공된 이미지와 안건의 관련성, 이미지 속 문자·숫자·로고, 사실 오해 가능성을 점검합니다. 시각적으로 확인한 내용과 추론을 구분합니다.',input:[{role:'user',content:[{type:'input_text',text:prompt},{type:'input_image',image_url:dataUrl}]}],max_output_tokens:700}),
+    signal:AbortSignal.timeout(60000)
+  });
+  const openaiResult = await openaiResponse.json().catch(()=>null);
+  if (!openaiResponse.ok) throw new Error('사진 검수 실패: '+failures.join(' · ')+' · OpenAI HTTP '+openaiResponse.status);
+  const summary = (openaiResult?.output||[]).flatMap((item:any)=>item.content||[]).filter((part:any)=>part.type==='output_text').map((part:any)=>part.text).join('\n').trim();
+  if (!summary) throw new Error('OpenAI 사진 검수 응답이 비어 있습니다.');
+  return {provider:'openai',model:IMAGE_REVIEW_OPENAI_MODEL,summary};
+}
 async function getOpenAiKey() {
   const { data: state } = await service.from('integration_connections').select('enabled').eq('provider','openai').maybeSingle();
   if(state?.enabled === false) return '';
@@ -136,10 +169,10 @@ async function loadAi(provider:Provider) {
   const saved=data?JSON.parse(data):{};
   const envKey=Deno.env.get(({openai:'OPENAI_API_KEY',openrouter:'OPENROUTER_API_KEY',exaone:'EXAONE_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN'})[provider]);
   const apiKey=saved.apiKey || envKey || '';
-  const model=saved.model || Deno.env.get(`${provider.toUpperCase()}_MODEL`) || DEFAULT_MODELS[provider];
+  const model=PRODUCTION_TEXT_MODELS[provider] || saved.model || Deno.env.get(`${provider.toUpperCase()}_MODEL`) || DEFAULT_MODELS[provider];
   return {credentials:apiKey?{apiKey,model,accountId:saved.accountId || Deno.env.get('CLOUDFLARE_ACCOUNT_ID')}:null,cooldownUntil:state?.cooldown_until};
 }
-async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order?:readonly Provider[]) {
+async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order:readonly Provider[]=PRODUCTION_TEXT_ORDER) {
   return routeAi(task,{load:loadAi,validate,order,record:async(provider,error,model)=>{
     const {error:dbError}=await service.from('integration_connections').upsert({provider,connection_group:'site',status:error?'error':'connected',account_label:model?`${provider} · ${model}`:provider,last_tested_at:new Date().toISOString(),last_error:error?.message || null,cooldown_until:error?new Date(Date.now()+error.retryAfter*1000).toISOString():null,updated_at:new Date().toISOString()},{onConflict:'provider'});
     if(dbError) throw new Error('AI 연결 결과 저장에 실패했습니다.');
@@ -172,7 +205,7 @@ async function checkIntegration(provider: string, credentials: {apiKey?:string;m
     return { accountLabel: `OpenAI 이미지 · ${payload.model}`, accountId: '' };
   }
   if (provider === 'gemini') {
-    const model = 'gemini-3.5-flash';
+    const model = 'gemini-3.5-flash-lite';
     if (!credentials.apiKey || !/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('Gemini API 키와 모델 ID를 확인해 주세요.');
     const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
       method:'POST', headers:{'content-type':'application/json','x-goog-api-key':credentials.apiKey},
@@ -214,7 +247,7 @@ function validateIntegrationCredentials(provider: string, value: unknown): Recor
   if (provider === 'gemini' || isAi(provider)) {
     const apiKey = clean(credentials.apiKey, 500);
     if (!apiKey) throw new Error('AI API 키를 입력해 주세요.');
-    const model=provider === 'gemini' ? 'gemini-3.5-flash' : clean(credentials.model,150) || DEFAULT_MODELS[provider];
+    const model=provider === 'gemini' ? 'gemini-3.5-flash-lite' : PRODUCTION_TEXT_MODELS[provider] || clean(credentials.model,150) || DEFAULT_MODELS[provider];
     const accountId=clean(credentials.accountId,200);
     if(provider==='cloudflare' && !/^[a-f0-9]{32}$/i.test(accountId)) throw new Error('Cloudflare Account ID는 32자리 영문·숫자 값입니다.');
     return { apiKey,model,accountId };
@@ -1101,6 +1134,7 @@ async function handle(request: Request) {
       if (error) throw error;
       return respond({ integrations: data || [] });
     }
+
     if (action === 'api-role-test') {
       const role = clean(body.role, 40);
       const provider = clean(body.provider, 40);
@@ -1127,7 +1161,7 @@ async function handle(request: Request) {
         } },
         image_review: { models: {
           openai: 'gpt-6-luna',
-          gemini: 'gemini-3.5-flash',
+          gemini: 'gemini-3.5-flash-lite',
           exaone: 'unsupported',
           groq: 'qwen/qwen3.8-27b',
           openrouter: 'nvidia/nemotron-3.5-super-vl:free',
@@ -1416,11 +1450,25 @@ async function handle(request: Request) {
       const {error: uploadError} = await service.storage.from('siseon-social-assets').upload(path,generated.binary,{contentType:generated.contentType});
       if (uploadError) throw uploadError;
       const { data: publicFile } = service.storage.from('siseon-social-assets').getPublicUrl(path);
-      const content = { ...(row.content || {}), imageUrl: publicFile.publicUrl, imageProvider: generated.provider };
+      const { imageReview: _previousReview, ...previousContent } = row.content || {};
+      const content = { ...previousContent, imageUrl: publicFile.publicUrl, imageProvider: generated.provider };
       const { error: updateError } = await service.from('generated_contents').update({ content, updated_at: new Date().toISOString() }).eq('id', row.id);
       if (updateError) throw updateError;
       await audit('social_image_generated', row.id, actor.id, { platform: row.platform });
       return respond({ ok: true, imageUrl: publicFile.publicUrl });
+    }
+    if (action === 'image-review') {
+      const { data: row, error: readError } = await service.from('generated_contents').select('*').eq('id', body.id).single();
+      if (readError || !row) throw readError || new Error('홍보 초안을 찾지 못했습니다.');
+      if (!['instagram','facebook'].includes(row.platform) || !['review_required','rejected','failed'].includes(row.status)) return fail('검토 대기 중인 Facebook·Instagram 초안의 이미지만 검수할 수 있습니다.',409);
+      const imageUrl = clean(row.content?.imageUrl,2000);
+      if (!imageUrl) return fail('먼저 투표 카드 이미지를 생성하거나 첨부해 주세요.',409);
+      const review = await reviewSocialImage(imageUrl,row.content?.title || row.issue_title || '');
+      const content = {...(row.content||{}),imageReview:{...review,reviewedAt:new Date().toISOString()}};
+      const {error:updateError}=await service.from('generated_contents').update({content,updated_at:new Date().toISOString()}).eq('id',row.id);
+      if(updateError) throw updateError;
+      await audit('social_image_reviewed',row.id,actor.id,{provider:review.provider,model:review.model});
+      return respond({ok:true,imageReview:content.imageReview});
     }
     if (action === 'delete-social-post') {
       const id = clean(body.id, 64);
