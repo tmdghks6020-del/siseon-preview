@@ -84,6 +84,22 @@
 .poll-promo-actions > .primary-button { width:100%; min-height:44px; margin:0; justify-content:center; text-align:center; }
 @media (max-width:520px) { .poll-promo-actions { grid-template-columns:minmax(0,1fr); } }
 </style>
+  <style>
+    /* Keep the two homepage community panels aligned without fixed-height cards. */
+    #homeView .home-board-stack{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:16px}
+    #homeView .home-board-group{height:auto;min-height:0;display:flex;flex-direction:column}
+    #homeView .home-board-group .home-board-list{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+    #homeView .home-board-group .home-board-list>.home-suggestion-row,
+    #homeView .home-board-group .home-board-list>.home-talk-row{flex:1 1 0;min-height:72px;align-content:center}
+    #homeView .home-suggestion-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+    @media(max-width:760px){
+      #homeView .home-board-stack{grid-template-columns:minmax(0,1fr);align-items:start;gap:14px}
+      #homeView .home-board-group{height:auto;display:block}
+      #homeView .home-board-group .home-board-list{display:grid;grid-template-columns:1fr;flex:initial}
+      #homeView .home-board-group .home-board-list>.home-suggestion-row,
+      #homeView .home-board-group .home-board-list>.home-talk-row{flex:initial;min-height:0}
+    }
+  </style>
 </head>
 <body>
   <header class="topbar">
