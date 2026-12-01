@@ -125,7 +125,14 @@ Deno.serve(async(request)=>{
     if(completed.error||!completed.data?.ok)throw new Error('생성한 봇 게시글을 저장하지 못했습니다.');
     return json({ok:true,provider:result.provider,model:result.model,result:completed.data});
   }catch(error){
-    if(slotStart)await service.rpc('fail_siseon_beta_bot_run',{p_slot_start:slotStart,p_reason:trimText((error as Error).message,500)}).catch(()=>{});
+    if(slotStart) {
+      try {
+        const failedRun=await service.rpc('fail_siseon_beta_bot_run',{p_slot_start:slotStart,p_reason:trimText((error as Error).message,500)});
+        if(failedRun.error) console.error('beta bot failure could not be recorded',failedRun.error.message);
+      } catch(recordError) {
+        console.error('beta bot failure recording threw',trimText((recordError as Error).message,300));
+      }
+    }
     return json({error:trimText((error as Error).message||'AI 봇 글 생성에 실패했습니다.',500)},502);
   }
 });
