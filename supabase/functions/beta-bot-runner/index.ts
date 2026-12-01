@@ -69,7 +69,11 @@ function validateGenerated(value:any,context:any,recent:string[]) {
   if(actualIssueCount!==expectedIssueCount)throw new Error(`토론 의견 수가 맞지 않습니다 (안건 ${expectedIssueCount}개, 생성 ${actualIssueCount}개).`);
   if(!Array.isArray(value.talkPosts)||value.talkPosts.length!==2)throw new Error('자유게시판 글 수가 맞지 않습니다.');
   const suggestion=value.suggestion;
-  if(!suggestion||typeof suggestion!=='object'||!categories.includes(suggestion.category))throw new Error('주제 제안 분야가 올바르지 않습니다.');
+  if(!suggestion||typeof suggestion!=='object')throw new Error('주제 제안 형식이 올바르지 않습니다.');
+  if(!categories.includes(suggestion.category)) {
+    const sourceCategory=context.suggestionPrompt?.category;
+    suggestion.category=categories.includes(sourceCategory)?sourceCategory:'기타';
+  }
   const titles:string[]=[];
   const checkText=(v:unknown,min:number,max:number,label:string)=>{
     if(typeof v!=='string'||v.trim().length<min||v.trim().length>max)throw new Error(label+' 길이를 확인해 주세요.');
