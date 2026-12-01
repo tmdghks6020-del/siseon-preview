@@ -91,6 +91,7 @@ function validateGenerated(value:any,context:any,recent:string[]) {
 function buildPrompt(context:any,recent:string[]) {
   const brief={
     requiredIssuePostCount:context.issuePrompts.length,
+    allowedSuggestionCategories:categories,
     issuePrompts:context.issuePrompts.map((x:any)=>({title:x.title,category:x.category,intro:x.intro,facts:x.facts,forText:x.forText,againstText:x.againstText,stance:x.stance})),
     talkPrompts:context.talkPrompts.map((x:any)=>({title:x.title,category:x.category,intro:x.intro,facts:x.facts,forText:x.forText,againstText:x.againstText,angle:x.angle})),
     suggestionPrompt:(()=>{const x=context.suggestionPrompt;return {title:x.title,category:x.category,intro:x.intro,facts:x.facts,forText:x.forText,againstText:x.againstText};})(),
@@ -101,7 +102,7 @@ function buildPrompt(context:any,recent:string[]) {
     '모든 제목은 구체적인 독립 질문이어야 합니다. 원래 투표 제목을 복사하거나 단어만 바꾸지 말고 최근 봇 제목과 겹치지 않는 새 논점으로 작성합니다.\n'+
     'issuePosts는 issuePrompts 각 항목에 대한 토론 의견입니다. requiredIssuePostCount와 동일한 개수로 정확히 생성하고, 입력 배열의 순서대로 각 안건에 하나씩 대응하세요. 안건을 합치거나 누락하거나 추가하지 마세요. 지정된 stance에 맞는 기준을 설명하고, 다른 관점의 우려도 공정하게 인정한 뒤 구체적인 질문으로 끝냅니다. title 8~100자, body 120~1,200자입니다.\n'+
     'talkPosts는 자유게시판 글 2개입니다. 서로 다른 논점의 제목 12~90자와 본문 150~1,000자를 작성합니다. 투표 제목을 복사해 재등록하지 말고, 일상에서 판단할 기준과 경험을 묻는 별도 대화 주제로 만듭니다.\n'+
-    'suggestion은 다음 주제 제안입니다. title 16~120자의 구체적인 토론 질문, rationale 80~1,000자, forText와 againstText는 각각 80~700자입니다. 찬반의 근거와 분량을 비슷하게 맞추고, 출처 링크나 확인되지 않은 사실을 만들지 않습니다. category는 사이트 분야 중 하나를 고릅니다.\n'+
+    'suggestion은 다음 주제 제안입니다. title 16~120자의 구체적인 토론 질문, rationale 80~1,000자, forText와 againstText는 각각 80~700자입니다. 찬반의 근거와 분량을 비슷하게 맞추고, 출처 링크나 확인되지 않은 사실을 만들지 않습니다. category는 입력에 제공된 allowedSuggestionCategories 배열의 항목 중 하나를 반드시 글자 그대로 복사해 사용하세요. 분야명을 새로 만들거나, 줄이거나, 표현을 바꾸지 마세요.\n'+
     'JSON 형식: {"issuePosts":[{"title":"...","body":"..."}],"talkPosts":[{"title":"...","body":"..."},{"title":"...","body":"..."}],"suggestion":{"category":"...","title":"...","rationale":"...","forText":"...","againstText":"..."}}. JSON 이외의 설명은 쓰지 마세요.\n'+JSON.stringify(brief);
 }
 Deno.serve(async(request)=>{
