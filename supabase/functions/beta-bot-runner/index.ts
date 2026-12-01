@@ -8,6 +8,12 @@ const service = createClient(Deno.env.get('SUPABASE_URL')!, serverKey);
 const trimText = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
 const json = (value: unknown, status=200) => Response.json(value,{status});
 
+const BETA_TEXT_ORDER: readonly Provider[] = ['openrouter','groq'];
+const BETA_TEXT_MODELS: Partial<Record<Provider,string>> = {
+  openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',
+  groq:'openai/gpt-oss-120b'
+};
+
 async function loadAi(provider: Provider) {
   const {data: state,error: stateError}=await service.from('integration_connections').select('enabled,cooldown_until').eq('provider',provider).maybeSingle();
   if(stateError) throw new Error('AI 연결 설정을 확인하지 못했습니다.');
@@ -17,13 +23,13 @@ async function loadAi(provider: Provider) {
   const saved=data?JSON.parse(data):{};
   const envName:Record<Provider,string>={openai:'OPENAI_API_KEY',openrouter:'OPENROUTER_API_KEY',exaone:'EXAONE_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN'};
   const apiKey=saved.apiKey||Deno.env.get(envName[provider])||'';
-  const model=saved.model||Deno.env.get(provider.toUpperCase()+'_MODEL')||DEFAULT_MODELS[provider];
+  const model=BETA_TEXT_MODELS[provider]||saved.model||Deno.env.get(provider.toUpperCase()+'_MODEL')||DEFAULT_MODELS[provider];
   const credentials:Credentials|null=apiKey?{apiKey,model,accountId:saved.accountId||Deno.env.get('CLOUDFLARE_ACCOUNT_ID')}:null;
   return {credentials,cooldownUntil:state?.cooldown_until};
 }
 async function runAi(prompt:string,validate:(value:any)=>void) {
   return routeAi({prompt,instructions:'당신은 시선의 베타테스트 운영 AI입니다. 사이트 커뮤니티 원칙과 운영 지침을 반드시 따르세요.',maxTokens:6500,timeoutMs:28000},{
-    load:loadAi,validate,
+    load:loadAi,validate,order:BETA_TEXT_ORDER,
     record:async(provider,error,model)=>{
       const {error:dbError}=await service.from('integration_connections').upsert({
         provider,connection_group:'site',status:error?'error':'connected',
@@ -58,7 +64,9 @@ async function recentTitles() {
   return [...(talk.data||[]),...(suggestions.data||[]),...(opinions.data||[])].map(row=>String(row.title||''));
 }
 function validateGenerated(value:any,context:any,recent:string[]) {
-  if(!Array.isArray(value.issuePosts)||value.issuePosts.length!==context.issuePrompts.length)throw new Error('토론 의견 수가 맞지 않습니다.');
+  const expectedIssueCount=context.issuePrompts.length;
+  const actualIssueCount=Array.isArray(value.issuePosts)?value.issuePosts.length:0;
+  if(actualIssueCount!==expectedIssueCount)throw new Error(`토론 의견 수가 맞지 않습니다 (안건 ${expectedIssueCount}개, 생성 ${actualIssueCount}개).`);
   if(!Array.isArray(value.talkPosts)||value.talkPosts.length!==2)throw new Error('자유게시판 글 수가 맞지 않습니다.');
   const suggestion=value.suggestion;
   if(!suggestion||typeof suggestion!=='object'||!categories.includes(suggestion.category))throw new Error('주제 제안 분야가 올바르지 않습니다.');
@@ -82,6 +90,7 @@ function validateGenerated(value:any,context:any,recent:string[]) {
 }
 function buildPrompt(context:any,recent:string[]) {
   const brief={
+    requiredIssuePostCount:context.issuePrompts.length,
     issuePrompts:context.issuePrompts.map((x:any)=>({title:x.title,category:x.category,intro:x.intro,facts:x.facts,forText:x.forText,againstText:x.againstText,stance:x.stance})),
     talkPrompts:context.talkPrompts.map((x:any)=>({title:x.title,category:x.category,intro:x.intro,facts:x.facts,forText:x.forText,againstText:x.againstText,angle:x.angle})),
     suggestionPrompt:(()=>{const x=context.suggestionPrompt;return {title:x.title,category:x.category,intro:x.intro,facts:x.facts,forText:x.forText,againstText:x.againstText};})(),
