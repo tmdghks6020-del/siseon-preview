@@ -19,14 +19,14 @@ const stages=[
  {id:'topic_selection',title:'1. 시사 소재 선별',desc:'자료에서 토론으로 발전할 질문과 선택 구도를 뽑습니다.',inputLabel:'테스트용 자료',placeholder:'검토할 기사 제목과 요약을 입력하세요.',sample:'퇴근 시간 이후 상사가 메신저로 업무 요청을 보냈다는 직장인 경험담이 논의되고 있습니다. 다음 날 답해도 되는지, 즉시 응답해야 하는지 의견이 나뉩니다.'},
  {id:'social_draft',title:'2. 안건·SNS 초안 작성',desc:'동일 소재로 SNS용 문안을 생성해 플랫폼별 문체와 선택 질문을 비교합니다.',inputLabel:'테스트 소재',placeholder:'SNS 초안의 주제를 입력하세요.',sample:'퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?'},
  {id:'naver_edit',title:'3. 네이버 블로그 최종 편집',desc:'초안의 가독성, 문단 흐름, 사실 보존을 비교합니다.',inputLabel:'편집할 초안',placeholder:'편집할 글을 입력하세요.',sample:'퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까? 직장마다 응답 기대가 다르고, 근무시간 밖 연락을 어디까지 허용할지가 쟁점이다.'},
- {id:'image_generate',title:'4. 사진 생성',desc:'각 API의 이미지 생성 능력을 비교합니다. 비지원 API도 카드에 표시되며, 누르면 미지원 사유를 확인합니다.',inputLabel:'이미지 소재',placeholder:'만들 이미지 장면을 입력하세요.',sample:'퇴근 뒤 상사에게 온 업무 메시지를 확인하고 답장 시점을 고민하는 직장인의 현실적인 책상 장면'},
+ {id:'image_generate',title:'4. 사진 생성',desc:'각 API의 이미지 생성 능력을 비교합니다. Cloudflare는 Flux.1 Schnell 모델을 4단계(steps: 4)로 생성합니다. 비지원 API도 카드에 표시됩니다.',inputLabel:'이미지 소재',placeholder:'만들 이미지 장면을 입력하세요.',sample:'퇴근 뒤 상사에게 온 업무 메시지를 확인하고 답장 시점을 고민하는 직장인의 현실적인 책상 장면'},
  {id:'image_review',title:'5. 사진 검수',desc:'주제 적합성, 글자·로고 생성, 사실 오해 가능성을 동일한 이미지로 검토합니다.',inputLabel:'검수 기준 안건',placeholder:'사진이 맞는지 검수할 주제를 입력하세요.',sample:'퇴근 뒤 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?'}
 ];
 const models={
  topic_selection:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash',exaone:'k-exaone_v2.5',groq:'openai/gpt-oss-120b',openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',cloudflare:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'},
  social_draft:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash',exaone:'k-exaone_v2.5',groq:'openai/gpt-oss-120b',openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',cloudflare:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'},
  naver_edit:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash',exaone:'k-exaone_v2.5',groq:'openai/gpt-oss-120b',openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',cloudflare:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'},
- image_generate:{openai:'서버 설정 이미지 모델',gemini:'gemini-3.1-flash-lite-image',exaone:'지원하지 않음 · 텍스트 모델',groq:'지원하지 않음 · 이미지 생성 미지원',openrouter:'google/gemini-2.5-flash-image',cloudflare:'@cf/black-forest-labs/flux-1-schnell'},
+ image_generate:{openai:'서버 설정 이미지 모델',gemini:'gemini-3.1-flash-lite-image',exaone:'지원하지 않음 · 텍스트 모델',groq:'지원하지 않음 · 이미지 생성 미지원',openrouter:'google/gemini-2.5-flash-image',cloudflare:'@cf/black-forest-labs/flux-1-schnell · 4 steps'},
  image_review:{openai:'gpt-6-luna',gemini:'gemini-3.5-flash-lite',exaone:'지원하지 않음 · 텍스트 모델',groq:'qwen/qwen3.8-27b',openrouter:'nvidia/nemotron-3.5-super-vl:free',cloudflare:'@cf/meta/llama-3.2-11b-vision-instruct'}
 };
 function state(p){const x=integrations.find(i=>i.provider===p);if(!x)return '<span class="state off">연결 정보 없음</span>';if(x.enabled===false)return '<span class="state off">비활성</span>';return x.status==='connected'?'<span class="state on">연결됨</span>':x.status==='error'?'<span class="state err">마지막 연결 오류</span>':'<span class="state off">미연결</span>'}
