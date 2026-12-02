@@ -64,7 +64,7 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       body={model,messages,max_tokens:max,stream:false};
     } else if(provider==='openrouter') {
       endpoint='https://openrouter.ai/api/v1/chat/completions';
-      body={model,messages,max_tokens:max};
+      body={model,messages,max_tokens:max,response_format:{type:'json_object'},provider:{require_parameters:true}};
     } else if(provider==='groq') { endpoint='https://api.groq.com/openai/v1/chat/completions'; body={model,messages,max_completion_tokens:max}; }
     else {
       if(!/^[a-f0-9]{32}$/i.test(credentials.accountId || '')) throw new AiFailure('Cloudflare Account ID 형식을 확인하세요.',400);
@@ -95,7 +95,10 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       citations=chunks.flatMap((x:any)=>x.annotations||[]).filter((x:any)=>x.type==='url_citation').map((x:any)=>x.url);
     } else if(provider==='groq' || provider==='openrouter' || provider==='exaone') {
       if(data?.choices?.[0]?.finish_reason==='content_filter') throw new AiFailure('제공자가 콘텐츠 생성을 거절했습니다.',422,60,true);
-      const content=data?.choices?.[0]?.message?.content;
+      const choice=data?.choices?.[0];
+      if(choice?.finish_reason==='length') throw new AiFailure(`${provider}: 생성 응답이 토큰 한도로 잘렸습니다.`,502);
+      if(choice?.message?.refusal) throw new AiFailure('제공자가 콘텐츠 생성을 거절했습니다.',422,60,true);
+      const content=choice?.message?.content;
       text=typeof content==='string'
         ? content
         : Array.isArray(content)
@@ -106,6 +109,7 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       if(response && typeof response==='object' && !Array.isArray(response)) text=JSON.stringify(response);
       else text=typeof response==='string'?response:'';
     }
+    if(!text.trim()) throw new AiFailure(`${provider}: 생성 응답 본문이 비어 있습니다.`,502);
     let parsed; try { parsed=parseObject(text); } catch { throw new AiFailure(`${provider}: 생성 결과 형식을 확인하지 못했습니다.`,502); }
     const verifiedCitations=[...new Set(citations.filter(x=>typeof x==='string' && /^https:\/\//i.test(x)))];
     return {parsed,citations:verifiedCitations,provider,model,webSearch:grounded && verifiedCitations.length>0};
@@ -132,7 +136,7 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
     } catch(error) {
       const failure=error instanceof AiFailure?error:new AiFailure(`${provider}: 생성 실패`,502);
       if(failure.terminal) throw failure;
-      await options.record(provider,failure);
+      await options.record(provider,failure,config.credentials.model || DEFAULT_MODELS[provider]);
       attempts.push({provider,status:'실패',message:failure.message});continue;
     }
     await options.record(provider,null,result.model);
