@@ -11,7 +11,7 @@ import { AI_ORDER, DEFAULT_MODELS, requestAi, routeAi, type Provider } from '../
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
 const PRODUCTION_TEXT_ORDER = ['openrouter', 'groq'] as const satisfies readonly Provider[];
-const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b' };
+const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3.5-lightning:free', groq: 'openai/gpt-oss-120b' };
 const IMAGE_REVIEW_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const IMAGE_REVIEW_OPENAI_MODEL = 'gpt-6-luna';
 const integrationProviders = [...AI_ORDER, 'gemini', 'instagram', 'facebook'] as const;
@@ -1147,7 +1147,7 @@ async function handle(request: Request) {
         gemini: 'gemini-3.5-flash',
         exaone: 'k-exaone_v2.5',
         groq: 'openai/gpt-oss-120b',
-        openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+        openrouter: 'nvidia/nemotron-3.5-lightning:free',
         cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
       };
       const roleConfig: Record<string, { models: Record<string,string> }> = {
