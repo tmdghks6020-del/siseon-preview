@@ -561,7 +561,7 @@ async function screenNewsTopics(keyword: string, field: string) {
     if (!Array.isArray(value.topics) || value.topics.some((item: any) =>
       !Number.isInteger(item?.id) || item.id < 1 || item.id > input.length ||
       typeof item.decision !== 'string' || !item.decision.trim())) throw new Error('시사 소재 검토 응답 형식 오류');
-  });
+  }, ['groq']);
   const decisions = new Map<number,string>(review.parsed.topics.map((item: any) => [item.id,clean(item.decision,160)]));
   const articles = result.articles.flatMap((article, index) => {
     const decision = decisions.get(index + 1);
