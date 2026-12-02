@@ -64,7 +64,7 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       body={model,messages,max_tokens:max,stream:false};
     } else if(provider==='openrouter') {
       endpoint='https://openrouter.ai/api/v1/chat/completions';
-      body={model,messages,max_tokens:max,response_format:{type:'json_object'},provider:{require_parameters:true}};
+      body={model,messages,max_tokens:max,...(model.endsWith(':free')?{}:{response_format:{type:'json_object'},provider:{require_parameters:true}})};
     } else if(provider==='groq') { endpoint='https://api.groq.com/openai/v1/chat/completions'; body={model,messages,max_completion_tokens:max}; }
     else {
       if(!/^[a-f0-9]{32}$/i.test(credentials.accountId || '')) throw new AiFailure('Cloudflare Account ID 형식을 확인하세요.',400);
