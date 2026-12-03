@@ -1366,8 +1366,27 @@ function createDiscussionPost(post) {
 }
 
 const storyPilotTopicId = '4479877f-d1a2-42f1-8477-832d1dd33b2b';
+const storyTopicCovers = new Map([
+  ['d9d2ea66-4b9b-4d00-aebb-ded72cdf5f16', ['story-covers/d9d2ea66.png', '빈 법정']],
+  ['d5fb44f6-a6da-4933-a5ec-3049d1ddcd50', ['story-covers/d5fb44f6.png', '카페에서 마주 앉은 두 친구']],
+  ['5fef57f0-5238-4ce1-9a81-319d4cce9636', ['story-covers/5fef57f0.png', '투자 선택을 상징하는 봉투와 서류']],
+  ['b790979c-3571-4804-8d66-38cb584689f0', ['story-covers/b790979c.png', '봉투와 익명 신고함']],
+  ['3ac2079c-bb3f-4c1d-9eef-713e1373f57e', ['story-covers/3ac2079c.png', '커피 컵과 투표함']],
+  ['193b0974-2c69-4618-8a46-537d6bb03b2c', ['story-covers/193b0974.png', '시험장 책상과 감시 카메라']],
+  ['0e09b51f-d119-4a1b-9552-5f332e17d712', ['story-covers/0e09b51f.png', '라면과 통조림']],
+  ['d76c1429-c56c-45c0-85ed-f5092113588a', ['story-covers/d76c1429.png', '건설용 안전모와 급여 서류']],
+  ['79570e18-b8a9-4dce-9cac-14365aa0b968', ['story-covers/79570e18.png', '급여 봉투와 계산기']],
+  ['b969bbf2-5a9f-4f3c-9fdf-27825785b993', ['story-covers/b969bbf2.png', '저층 도시형 주택']],
+  ['45369efa-dbdc-42f7-aeb2-6276a2429a8e', ['story-covers/45369efa.png', '기표소와 투표함']],
+  ['fa000787-852e-4f75-8641-f076f390a461', ['story-covers/fa000787.png', '노후 아파트와 공사 현장']],
+  ['6cead7ec-ec05-4885-a4db-a7ba970f5b0d', ['story-covers/6cead7ec.png', '작은 원룸 내부']],
+  ['6104a7e3-a722-4a00-8dd5-0f910dfd3a3b', ['story-covers/6104a7e3.png', '스마트폰의 뉴스 목록']],
+  ['470e7e11-8d23-4c5b-b2a4-0e6f73072701', ['story-covers/470e7e11.png', '안전 교육 장비']],
+  ['1acc8330-a145-4d2a-977a-e6df161e76e7', ['story-covers/1acc8330.png', '검체 용기가 놓인 연구실']],
+  ['ae11d1d3-49d1-4033-a052-83b9bc31a2de', ['story-covers/ae11d1d3.png', '기사와 토론을 상징하는 편집 책상']],
+]);
 
-function mountStoryPilot(detail, issue, options) {
+function mountStoryPilot(detail, issue, options, topicUuid) {
   const story = document.createElement('section');
   story.className = 'story-pilot';
   story.setAttribute('aria-label', '안건 스토리');
@@ -1376,18 +1395,34 @@ function mountStoryPilot(detail, issue, options) {
     <h2></h2></div><figcaption>AI 생성 예시 이미지</figcaption></figure>
     <p class="story-pilot-copy" aria-live="polite"></p>
     <div class="story-pilot-controls"><button type="button">이전</button><span aria-live="polite"></span><button type="button">다음</button></div>`;
-  const slides = [
+  const cover = storyTopicCovers.get(topicUuid);
+  const slides = topicUuid === storyPilotTopicId ? [
     ['공직 참여를 제한해야 할까?', issue.intro, 'story-public-role.png', '빈 회의실'],
     ['선택이 갈리는 지점', options.slice(0, 2).join(' / '), 'story-public-role-choices.png', '책상 양쪽에 놓인 문서철'],
     ['어떤 기준을 적용할까?', '아래에서 각 선택의 이유를 읽고 의견을 남겨보세요.', 'story-public-role-decision.png', '비어 있는 공청회 발언대']
-  ];
+  ] : [
+    ['어떤 상황인가요?', issue.intro, cover?.[0], cover?.[1]],
+    ...(issue.facts || []).filter(Boolean).map(fact => ['선택 전 살펴볼 배경', fact]),
+    ['어떤 선택이 있나요?', options.join('\n')]
+  ].filter(([, copy]) => copy?.trim());
+  if (!slides.length) return;
   const photo = story.querySelector('img');
+  photo.addEventListener('error', () => {
+    photo.hidden = true;
+    story.classList.add('story-pilot-text');
+    story.querySelector('figcaption').hidden = true;
+  });
   const [previous, next] = story.querySelectorAll('button');
   let index = 0;
   const show = () => {
     const [title, copy, image, alt] = slides[index];
-    photo.src = new URL(`assets/${image}`, memberAppRootUrl).href;
-    photo.alt = alt;
+    story.classList.toggle('story-pilot-text', !image);
+    story.querySelector('figcaption').hidden = !image;
+    photo.hidden = !image;
+    if (image) {
+      photo.src = new URL(`assets/${image}`, memberAppRootUrl).href;
+      photo.alt = alt;
+    }
     story.querySelector('h2').textContent = title;
     story.querySelector('.story-pilot-copy').textContent = copy;
     story.querySelector('.story-pilot-controls span').textContent = `장면 ${index + 1} / ${slides.length}`;
@@ -1435,7 +1470,7 @@ function renderIssueContent() {
     <section class="vote-card"><div class="card-eyebrow">${activeIssueIsArchived ? 'ARCHIVE RESULTS' : 'YOUR VOICE'}</div><h2>${activeIssueIsArchived ? '지난 투표 결과' : '당신의 생각은 어떤가요?'}</h2><p>${activeIssueIsArchived ? '투표가 종료된 주제의 결과와 토론 기록입니다.' : '투표하면 결과와 토론이 열립니다. 마감 전까지 선택을 한 번 바꿀 수 있어요.'}</p><div class="vote-options ${activeIssueIsArchived ? 'hidden' : ''}">${options.map((option,index)=>`<button data-vote="${escapeHtml(option)}" class="${index === 0 ? 'for' : index === 1 ? 'against' : 'hold'}"><span>${index+1}</span> ${escapeHtml(option)}</button>`).join('')}</div><div id="voteMessage" class="vote-message">${activeIssueIsArchived ? '지난 투표 결과와 토론을 보고 있습니다.' : '투표 후 결과와 토론이 열립니다.'}</div><div id="postVoteResults" class="hidden"></div></section>
     <section class="discussion hidden" id="discussionSection"><div class="discussion-title"><div class="card-eyebrow">COMMUNITY VOICES</div><h2>이 이슈의 토론</h2><p class="discussion-demo-note">입장 글과 질문·자료·정정 요청을 나누어 살펴보세요.</p></div><div class="tabs"><button class="active" data-discussion-filter="all">전체</button>${standard ? '<button data-discussion-filter="for">찬성 입장</button><button data-discussion-filter="against">반대 입장</button>' : ''}<button data-discussion-filter="question">질문 · 자료</button><button data-discussion-filter="correction">정정 요청</button></div><div id="discussionPosts" class="discussion-post-list"></div><button class="primary-button write-button" id="writeButton">의견 남기기 <span>→</span></button></section>`;
   const topicUuid = getPersistedTopicUuid(activeIssueId);
-  if (topicUuid === storyPilotTopicId) mountStoryPilot(detail, issue, options);
+  if (topicUuid && !activeIssueIsArchived) mountStoryPilot(detail, issue, options, topicUuid);
   if (topicUuid) {
     const share = document.createElement('button');
     share.type = 'button';
