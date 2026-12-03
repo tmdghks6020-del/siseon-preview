@@ -1391,17 +1391,17 @@ function mountStoryPilot(detail, issue, options, topicUuid) {
   story.className = 'story-pilot';
   story.setAttribute('aria-label', '안건 스토리');
   story.innerHTML = `<figure><div class="story-pilot-photo">
-    <img alt="빈 회의실을 그린 상징 이미지" width="1672" height="941">
-    <h2></h2></div><figcaption>AI 생성 예시 이미지</figcaption></figure>
-    <p class="story-pilot-copy" aria-live="polite"></p>
-    <div class="story-pilot-controls"><button type="button">이전</button><span aria-live="polite"></span><button type="button">다음</button></div>`;
+    <img alt="" width="1672" height="941">
+    </div><figcaption>AI 생성 예시 이미지</figcaption></figure>
+    <div class="story-pilot-controls"><button type="button" aria-label="이전 장면">‹</button><div><span aria-live="polite"></span><div class="story-pilot-dots" aria-hidden="true"></div></div><button type="button" aria-label="다음 장면">›</button></div>
+    <div class="story-pilot-reading" aria-live="polite"><h2></h2><p class="story-pilot-copy"></p></div>`;
   const cover = storyTopicCovers.get(topicUuid);
   const slides = topicUuid === storyPilotTopicId ? [
     ['공직 참여를 제한해야 할까?', issue.intro, 'story-public-role.png', '빈 회의실'],
     ['선택이 갈리는 지점', options.slice(0, 2).join(' / '), 'story-public-role-choices.png', '책상 양쪽에 놓인 문서철'],
     ['어떤 기준을 적용할까?', '아래에서 각 선택의 이유를 읽고 의견을 남겨보세요.', 'story-public-role-decision.png', '비어 있는 공청회 발언대']
   ] : [
-    ['어떤 상황인가요?', issue.intro, cover?.[0], cover?.[1]],
+    ['어떤 상황인가요?', issue.intro || issue.facts?.[0] || options.join(' / '), cover?.[0], cover?.[1]],
     ...(issue.facts || []).filter(Boolean).map(fact => ['선택 전 살펴볼 배경', fact]),
     ['어떤 선택이 있나요?', options.join('\n')]
   ].filter(([, copy]) => copy?.trim());
@@ -1416,16 +1416,23 @@ function mountStoryPilot(detail, issue, options, topicUuid) {
   let index = 0;
   const show = () => {
     const [title, copy, image, alt] = slides[index];
-    story.classList.toggle('story-pilot-text', !image);
-    story.querySelector('figcaption').hidden = !image;
-    photo.hidden = !image;
-    if (image) {
-      photo.src = new URL(`assets/${image}`, memberAppRootUrl).href;
-      photo.alt = alt;
+    const illustration = image || cover?.[0];
+    story.classList.toggle('story-pilot-text', !illustration);
+    story.querySelector('figcaption').hidden = !illustration;
+    photo.hidden = !illustration;
+    if (illustration) {
+      const src = new URL(`assets/${illustration}`, memberAppRootUrl).href;
+      if (photo.src !== src) photo.src = src;
+      photo.alt = alt || cover?.[1] || '';
     }
     story.querySelector('h2').textContent = title;
     story.querySelector('.story-pilot-copy').textContent = copy;
     story.querySelector('.story-pilot-controls span').textContent = `장면 ${index + 1} / ${slides.length}`;
+    story.querySelector('.story-pilot-dots').replaceChildren(...slides.map((_, i) => {
+      const dot = document.createElement('i');
+      dot.classList.toggle('current', i === index);
+      return dot;
+    }));
     previous.disabled = index === 0;
     next.disabled = index === slides.length - 1;
   };
@@ -1470,7 +1477,22 @@ function renderIssueContent() {
     <section class="vote-card"><div class="card-eyebrow">${activeIssueIsArchived ? 'ARCHIVE RESULTS' : 'YOUR VOICE'}</div><h2>${activeIssueIsArchived ? '지난 투표 결과' : '당신의 생각은 어떤가요?'}</h2><p>${activeIssueIsArchived ? '투표가 종료된 주제의 결과와 토론 기록입니다.' : '투표하면 결과와 토론이 열립니다. 마감 전까지 선택을 한 번 바꿀 수 있어요.'}</p><div class="vote-options ${activeIssueIsArchived ? 'hidden' : ''}">${options.map((option,index)=>`<button data-vote="${escapeHtml(option)}" class="${index === 0 ? 'for' : index === 1 ? 'against' : 'hold'}"><span>${index+1}</span> ${escapeHtml(option)}</button>`).join('')}</div><div id="voteMessage" class="vote-message">${activeIssueIsArchived ? '지난 투표 결과와 토론을 보고 있습니다.' : '투표 후 결과와 토론이 열립니다.'}</div><div id="postVoteResults" class="hidden"></div></section>
     <section class="discussion hidden" id="discussionSection"><div class="discussion-title"><div class="card-eyebrow">COMMUNITY VOICES</div><h2>이 이슈의 토론</h2><p class="discussion-demo-note">입장 글과 질문·자료·정정 요청을 나누어 살펴보세요.</p></div><div class="tabs"><button class="active" data-discussion-filter="all">전체</button>${standard ? '<button data-discussion-filter="for">찬성 입장</button><button data-discussion-filter="against">반대 입장</button>' : ''}<button data-discussion-filter="question">질문 · 자료</button><button data-discussion-filter="correction">정정 요청</button></div><div id="discussionPosts" class="discussion-post-list"></div><button class="primary-button write-button" id="writeButton">의견 남기기 <span>→</span></button></section>`;
   const topicUuid = getPersistedTopicUuid(activeIssueId);
-  if (topicUuid && !activeIssueIsArchived) mountStoryPilot(detail, issue, options, topicUuid);
+  const storyLayout = Boolean(topicUuid && !activeIssueIsArchived);
+  detail.classList.toggle('issue-story-layout', storyLayout);
+  if (storyLayout) {
+    mountStoryPilot(detail, issue, options, topicUuid);
+    const factsCard = detail.querySelector('.facts-card');
+    const argumentsBlock = detail.querySelector('.arguments');
+    const perspectiveHeading = detail.querySelector('.subhead');
+    const check = document.createElement('details');
+    check.className = 'story-before-vote';
+    check.innerHTML = '<summary>선택 전 확인</summary>';
+    factsCard.before(check);
+    const perspectiveNote = perspectiveHeading.nextElementSibling;
+    check.append(factsCard, perspectiveHeading);
+    if (perspectiveNote !== argumentsBlock) check.append(perspectiveNote);
+    check.append(argumentsBlock);
+  }
   if (topicUuid) {
     const share = document.createElement('button');
     share.type = 'button';
