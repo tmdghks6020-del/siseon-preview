@@ -285,3 +285,15 @@ button:disabled{cursor:not-allowed;opacity:.58}
 .community-board-write { display:flex; justify-content:flex-end; }
 
 #openTalkList, #topicSuggestionList { scroll-margin-top:84px; }
+/* Single-topic story pilot */
+.story-pilot { margin: 1.5rem 0; padding: 1rem; border: 1px solid #d7cec4; border-radius: 12px; background: #fbf7f1; color: #29211b; }
+.story-pilot figure { margin: 0; touch-action: pan-y; }
+.story-pilot-photo { position: relative; overflow: hidden; border-radius: 8px; aspect-ratio: 16 / 9; background: #45372d; }
+.story-pilot-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.story-pilot-photo h2 { position: absolute; inset: auto 0 0; margin: 0; padding: 3rem 5% 1rem; color: white; background: linear-gradient(transparent, #201710ed); font-size: clamp(1.3rem, 4vw, 2.25rem); line-height: 1.25; }
+.story-pilot figcaption { text-align: right; margin-top: .35rem; font-size: .8rem; color: #69594c; }
+.story-pilot-copy { margin: .5rem 0 1rem; }
+.story-pilot-controls { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.story-pilot-controls button { min-height: 44px; padding: .4rem .85rem; border: 1px solid #a99688; border-radius: 7px; color: inherit; background: #fffdfa; }
+.story-pilot-controls button:disabled { opacity: .5; }
+@media (min-width: 760px) { .story-pilot { display: grid; grid-template-columns: 1.6fr 1fr; gap: .7rem 1.1rem; align-items: center; } .story-pilot figure { grid-row: span 2; } }

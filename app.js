@@ -1365,6 +1365,57 @@ function createDiscussionPost(post) {
   return article;
 }
 
+const storyPilotTopicId = '4479877f-d1a2-42f1-8477-832d1dd33b2b';
+
+function mountStoryPilot(detail, issue, options) {
+  const story = document.createElement('section');
+  story.className = 'story-pilot';
+  story.setAttribute('aria-label', '안건 스토리');
+  story.innerHTML = `<figure><div class="story-pilot-photo">
+    <img alt="빈 회의실을 그린 상징 이미지" width="1672" height="941">
+    <h2></h2></div><figcaption>AI 생성 예시 이미지</figcaption></figure>
+    <p class="story-pilot-copy" aria-live="polite"></p>
+    <div class="story-pilot-controls"><button type="button">이전</button><span aria-live="polite"></span><button type="button">다음</button></div>`;
+  const slides = [
+    ['공직 참여를 제한해야 할까?', issue.intro, 'story-public-role.png', '빈 회의실'],
+    ['선택이 갈리는 지점', options.slice(0, 2).join(' / '), 'story-public-role-choices.png', '책상 양쪽에 놓인 문서철'],
+    ['어떤 기준을 적용할까?', '아래에서 각 선택의 이유를 읽고 의견을 남겨보세요.', 'story-public-role-decision.png', '비어 있는 공청회 발언대']
+  ];
+  const photo = story.querySelector('img');
+  const [previous, next] = story.querySelectorAll('button');
+  let index = 0;
+  const show = () => {
+    const [title, copy, image, alt] = slides[index];
+    photo.src = new URL(`assets/${image}`, memberAppRootUrl).href;
+    photo.alt = alt;
+    story.querySelector('h2').textContent = title;
+    story.querySelector('.story-pilot-copy').textContent = copy;
+    story.querySelector('.story-pilot-controls span').textContent = `장면 ${index + 1} / ${slides.length}`;
+    previous.disabled = index === 0;
+    next.disabled = index === slides.length - 1;
+  };
+  const move = (direction) => {
+    index = Math.max(0, Math.min(slides.length - 1, index + direction));
+    show();
+  };
+  previous.addEventListener('click', () => move(-1));
+  next.addEventListener('click', () => move(1));
+  let start;
+  story.querySelector('figure').addEventListener('touchstart', (event) => {
+    const touch = event.touches[0];
+    start = [touch.clientX, touch.clientY];
+  }, { passive: true });
+  story.querySelector('figure').addEventListener('touchend', (event) => {
+    if (!start) return;
+    const touch = event.changedTouches[0];
+    const dx = touch.clientX - start[0], dy = touch.clientY - start[1];
+    start = null;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) move(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  show();
+  detail.querySelector('h1').after(story);
+}
+
 function renderIssueContent() {
   const issue = getIssueData(activeIssueId);
   const archiveRecord = activeIssueIsArchived ? getIssueArchiveRecord(activeIssueId) : null;
@@ -1384,6 +1435,7 @@ function renderIssueContent() {
     <section class="vote-card"><div class="card-eyebrow">${activeIssueIsArchived ? 'ARCHIVE RESULTS' : 'YOUR VOICE'}</div><h2>${activeIssueIsArchived ? '지난 투표 결과' : '당신의 생각은 어떤가요?'}</h2><p>${activeIssueIsArchived ? '투표가 종료된 주제의 결과와 토론 기록입니다.' : '투표하면 결과와 토론이 열립니다. 마감 전까지 선택을 한 번 바꿀 수 있어요.'}</p><div class="vote-options ${activeIssueIsArchived ? 'hidden' : ''}">${options.map((option,index)=>`<button data-vote="${escapeHtml(option)}" class="${index === 0 ? 'for' : index === 1 ? 'against' : 'hold'}"><span>${index+1}</span> ${escapeHtml(option)}</button>`).join('')}</div><div id="voteMessage" class="vote-message">${activeIssueIsArchived ? '지난 투표 결과와 토론을 보고 있습니다.' : '투표 후 결과와 토론이 열립니다.'}</div><div id="postVoteResults" class="hidden"></div></section>
     <section class="discussion hidden" id="discussionSection"><div class="discussion-title"><div class="card-eyebrow">COMMUNITY VOICES</div><h2>이 이슈의 토론</h2><p class="discussion-demo-note">입장 글과 질문·자료·정정 요청을 나누어 살펴보세요.</p></div><div class="tabs"><button class="active" data-discussion-filter="all">전체</button>${standard ? '<button data-discussion-filter="for">찬성 입장</button><button data-discussion-filter="against">반대 입장</button>' : ''}<button data-discussion-filter="question">질문 · 자료</button><button data-discussion-filter="correction">정정 요청</button></div><div id="discussionPosts" class="discussion-post-list"></div><button class="primary-button write-button" id="writeButton">의견 남기기 <span>→</span></button></section>`;
   const topicUuid = getPersistedTopicUuid(activeIssueId);
+  if (topicUuid === storyPilotTopicId) mountStoryPilot(detail, issue, options);
   if (topicUuid) {
     const share = document.createElement('button');
     share.type = 'button';
