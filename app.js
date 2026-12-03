@@ -1436,12 +1436,11 @@ function mountStoryPilot(detail, issue, options, topicUuid) {
     story.append(reading);
   }
   const cover = storyTopicCovers.get(topicUuid);
-  const fixedHeadline = topicUuid === storyPilotTopicId ? '대통령 배우자 공직 참여,\n제한해야 할까?' : issue.title;
   const slides = topicUuid === storyPilotTopicId ? [
-    { image: 'story-public-role.png', alt: '빈 회의실', headline: fixedHeadline },
-    { image: 'story-public-role-choices.png', alt: '책상 양쪽에 놓인 문서철', headline: fixedHeadline },
-    { image: 'story-public-role-decision.png', alt: '비어 있는 공청회 발언대', headline: fixedHeadline }
-  ] : cover ? [{ image: cover[0], alt: cover[1], headline: fixedHeadline }] : [];
+    { image: 'story-public-role.png', alt: '빈 회의실', headline: '공직 참여를\n제한해야 할까?' },
+    { image: 'story-public-role-choices.png', alt: '책상 양쪽에 놓인 문서철', headline: '제한한다 vs\n제한 없이 유지한다' },
+    { image: 'story-public-role-decision.png', alt: '비어 있는 공청회 발언대', headline: '공정성과 직업 자유,\n어떤 기준을 적용할까?' }
+  ] : cover ? [{ image: cover[0], alt: cover[1], headline: issue.title }] : [];
   if (!slides.length) return;
   const photo = story.querySelector('img');
   photo.addEventListener('error', () => {
