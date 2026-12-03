@@ -2390,6 +2390,34 @@ document.querySelector('#adminBackButton').addEventListener('click', () => {
   goBackWithinApp();
 });
 editorialForm.addEventListener('input', updateAdminPreview);
+document.querySelector('#rewriteDraftButton').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  const status = document.querySelector('#draftStatus');
+  const api = window.SISEON_TOPIC_ADMIN;
+  if (!activeDraftId || !api?.rewrite) {
+    status.textContent = '검토 대기 안건과 관리자 연결을 확인해 주세요.';
+    return;
+  }
+  const draft = currentDraftFromForm();
+  const snapshot = JSON.stringify(draft);
+  button.disabled = true;
+  status.textContent = 'OpenRouter로 같은 안건의 내용을 다시 쓰는 중입니다.';
+  try {
+    const { revision } = await api.rewrite(draft);
+    if (activeDraftId !== draft.id || JSON.stringify(currentDraftFromForm()) !== snapshot) {
+      status.textContent = '요청 중 안건이나 입력 내용이 바뀌어 새 문안을 적용하지 않았습니다.';
+      return;
+    }
+    for (const [name, value] of Object.entries(revision)) editorialForm.elements.namedItem(name).value = value;
+    updateAdminPreview();
+    status.textContent = 'OpenRouter 새 문안을 불러왔습니다. 확인 후 수정 저장을 눌러 주세요.';
+  } catch (error) {
+    status.textContent = `AI 새로고침 실패: ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 document.querySelector('#saveDraftButton').addEventListener('click', async () => {
   const draft = saveCurrentDraft();
   if (!draft) return;
