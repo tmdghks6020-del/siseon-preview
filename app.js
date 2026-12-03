@@ -1386,32 +1386,76 @@ const storyTopicCovers = new Map([
   ['ae11d1d3-49d1-4033-a052-83b9bc31a2de', ['story-covers/ae11d1d3.png', '기사와 토론을 상징하는 편집 책상']],
 ]);
 
-function mountStoryPilot(detail, topicUuid) {
+function mountStoryPilot(detail, issue, options, topicUuid) {
   const story = document.createElement('section');
   story.className = 'story-pilot';
-  story.setAttribute('aria-label', '안건 사진');
+  story.setAttribute('aria-label', '안건 사진과 핵심 문구');
   story.innerHTML = `<figure><div class="story-pilot-photo">
-    <img alt="" width="1672" height="941">
+    <img alt="" width="1672" height="941"><div class="story-pilot-overlay" aria-hidden="true"></div>
     </div><figcaption>AI 생성 예시 이미지</figcaption></figure>
     <div class="story-pilot-controls"><button type="button" aria-label="이전 사진">‹</button><div><span aria-live="polite"></span><div class="story-pilot-dots" aria-hidden="true"></div></div><button type="button" aria-label="다음 사진">›</button></div>`;
+  if (topicUuid === storyPilotTopicId) {
+    const reading = document.createElement('div');
+    reading.className = 'story-pilot-reading';
+    const sections = [
+      {
+        title: '공직 참여를 제한해야 할까?',
+        text: issue.intro || '김건희 여사의 부패 사건을 계기로 대통령 배우자가 공직을 맡는 경우에 대한 규제 필요성이 제기되고 있습니다. 제한 여부를 두고 논의가 활발합니다.'
+      },
+      {
+        title: '선택이 갈리는 지점',
+        text: '배우자의 공직 참여를 제한할지, 제한 없이 유지할지 선택해 보세요.',
+        options: options.slice(0, 2)
+      },
+      {
+        title: '어떤 기준을 적용할까?',
+        text: '공직의 책임성과 배우자의 직업 선택 자유를 어떤 기준으로 함께 볼지 생각해 보세요. 아래에서 각 선택의 이유를 읽고 의견을 남길 수 있습니다.'
+      }
+    ];
+    sections.forEach(({ title, text, options: choices }) => {
+      const section = document.createElement('section');
+      const heading = document.createElement('h2');
+      heading.textContent = title;
+      section.append(heading);
+      if (text) {
+        const paragraph = document.createElement('p');
+        paragraph.textContent = text;
+        section.append(paragraph);
+      }
+      if (choices?.length) {
+        const list = document.createElement('ul');
+        choices.forEach((choice) => {
+          const item = document.createElement('li');
+          item.textContent = choice;
+          list.append(item);
+        });
+        section.append(list);
+      }
+      reading.append(section);
+    });
+    story.append(reading);
+  }
   const cover = storyTopicCovers.get(topicUuid);
+  const fixedHeadline = topicUuid === storyPilotTopicId ? '대통령 배우자 공직 참여,\n제한해야 할까?' : issue.title;
   const slides = topicUuid === storyPilotTopicId ? [
-    { image: 'story-public-role.png', alt: '빈 회의실' },
-    { image: 'story-public-role-choices.png', alt: '책상 양쪽에 놓인 문서철' },
-    { image: 'story-public-role-decision.png', alt: '비어 있는 공청회 발언대' }
-  ] : cover ? [{ image: cover[0], alt: cover[1] }] : [];
+    { image: 'story-public-role.png', alt: '빈 회의실', headline: fixedHeadline },
+    { image: 'story-public-role-choices.png', alt: '책상 양쪽에 놓인 문서철', headline: fixedHeadline },
+    { image: 'story-public-role-decision.png', alt: '비어 있는 공청회 발언대', headline: fixedHeadline }
+  ] : cover ? [{ image: cover[0], alt: cover[1], headline: fixedHeadline }] : [];
   if (!slides.length) return;
   const photo = story.querySelector('img');
   photo.addEventListener('error', () => {
-    story.hidden = true;
+    story.querySelector('figure').hidden = true;
+    story.querySelector('.story-pilot-controls').hidden = true;
   });
   const [previous, next] = story.querySelectorAll('button');
   let index = 0;
   const show = () => {
-    const { image, alt } = slides[index];
+    const { image, alt, headline } = slides[index];
     const src = new URL(`assets/${image}`, memberAppRootUrl).href;
     if (photo.src !== src) photo.src = src;
     photo.alt = alt;
+    story.querySelector('.story-pilot-overlay').textContent = headline;
     story.querySelector('.story-pilot-controls span').textContent = `사진 ${index + 1} / ${slides.length}`;
     story.querySelector('.story-pilot-dots').replaceChildren(...slides.map((_, i) => {
       const dot = document.createElement('i');
@@ -1465,7 +1509,8 @@ function renderIssueContent() {
   const storyLayout = Boolean(topicUuid && !activeIssueIsArchived);
   detail.classList.toggle('issue-story-layout', storyLayout);
   if (storyLayout) {
-    mountStoryPilot(detail, topicUuid);
+    mountStoryPilot(detail, issue, options, topicUuid);
+    if (topicUuid === storyPilotTopicId) detail.querySelector('.issue-intro')?.remove();
     const factsCard = detail.querySelector('.facts-card');
     const argumentsBlock = detail.querySelector('.arguments');
     const perspectiveHeading = detail.querySelector('.subhead');
