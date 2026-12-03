@@ -23,6 +23,7 @@ let pendingMemberAction = null;
 let memberSession = null;
 const memberVoteChoices = new Map();
 const memberVoteResults = new Map();
+let homepageVoteStatusCacheKey = '';
 const issuePostsCache = new Map();
 const issueCommentsCache = new Map();
 const visitRecordedFor = new Set();
@@ -107,7 +108,7 @@ function openNicknameSetup() {
 }
 function syncMemberAuth(session) {
   memberSession = session;
-  if(!session?.user){memberVoteChoices.clear();memberVoteResults.clear();issuePostsCache.clear();issueCommentsCache.clear();memberInterestedSuggestions.clear();}
+  if(!session?.user){memberVoteChoices.clear();memberVoteResults.clear();issuePostsCache.clear();issueCommentsCache.clear();memberInterestedSuggestions.clear();homepageVoteStatusCacheKey='';}
   if(!session?.user&&activityTrackingInterval){clearInterval(activityTrackingInterval);activityTrackingInterval=null;}
   refreshMemberControls();
   if (['member','profile'].includes(window.history.state?.siseonRoute)) renderMemberPage();
@@ -124,6 +125,7 @@ function syncMemberAuth(session) {
       openNicknameSetup();
       return;
     }
+    loadHomepageVoteStatuses().catch((error) => console.warn('메인 투표 상태를 불러오지 못했습니다:', error.message));
     // Close the editor only after both profile saves finish.
     const returnPath = sessionStorage.getItem('siseon:auth-return-path');
     if (returnPath) {
@@ -1221,25 +1223,75 @@ async function loadMemberIssueData(issueId) {
   if (activeIssueId === issueId) renderVoteState();
 }
 
-async function castMemberVote(choice) {
-  const topicId = getPersistedTopicUuid(activeIssueId);
-  if (!memberAuth || !memberSession?.user || !topicId) { showUserActionToast('투표 서버 연결을 확인할 수 없습니다.'); return; }
-  const issueId = activeIssueId;
+async function loadHomepageVoteStatuses() {
+  if (!isMemberSignedIn() || !memberAuth) return;
+  const entries = activeIssueIds.map((issueId) => [issueId, getPersistedTopicUuid(issueId)]).filter(([, topicId]) => topicId);
+  const topicIds = [...new Set(entries.map(([, topicId]) => topicId))];
+  if (!topicIds.length) return;
+  const userId = memberSession.user.id;
+  const cacheKey = `${userId}:${topicIds.slice().sort().join(',')}`;
+  if (homepageVoteStatusCacheKey === cacheKey) {
+    entries.forEach(([issueId]) => renderHomepageVoteState(issueId));
+    return;
+  }
+  const { data, error } = await memberAuth.from('topic_votes').select('topic_id,choice,changed_at').eq('user_id', userId).in('topic_id', topicIds);
+  if (error) throw error;
+  const issueByTopicId = new Map(entries.map(([issueId, topicId]) => [topicId, issueId]));
+  entries.forEach(([issueId]) => { memberVoteChoices.delete(issueId); memberVoteChangesUsed.delete(issueId); });
+  for (const vote of data || []) {
+    const issueId = issueByTopicId.get(vote.topic_id);
+    if (!issueId) continue;
+    memberVoteChoices.set(issueId, vote.choice);
+    if (vote.changed_at) memberVoteChangesUsed.add(issueId);
+  }
+  homepageVoteStatusCacheKey = cacheKey;
+  entries.forEach(([issueId]) => renderHomepageVoteState(issueId));
+}
+
+function renderHomepageVoteState(issueId) {
+  const card = [...document.querySelectorAll('#activePollList .poll-card-story')].find((item) => item.dataset.issueId === issueId);
+  if (!card) return;
+  const choice = memberVoteChoices.get(issueId);
+  const changed = memberVoteChangesUsed.has(issueId);
+  const signedIn = isMemberSignedIn();
+  const status = card.querySelector('.poll-story-status');
+  if (status) status.textContent = !signedIn
+    ? '로그인 후 메인에서 바로 투표할 수 있어요.'
+    : choice ? `투표 완료 · ${choice}${changed ? ' · 선택 변경 완료' : ' · 한 번 변경 가능'}`
+      : '선택지를 누르면 바로 투표됩니다.';
+  card.querySelectorAll('[data-home-vote]').forEach((button) => {
+    const selected = choice === button.dataset.homeVote;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+    button.disabled = card.dataset.voting === 'true' || Boolean(signedIn && choice && (selected || changed));
+  });
+}
+
+async function castMemberVote(choice, issueId = activeIssueId) {
+  const topicId = getPersistedTopicUuid(issueId);
+  if (!memberAuth || !memberSession?.user || !topicId) { showUserActionToast('투표 서버 연결을 확인할 수 없습니다.'); return false; }
   const previous = memberVoteChoices.get(issueId);
-  if (activeIssueIsArchived || previous === choice || memberVoteChangesUsed.has(issueId)) return;
-  if (previous && !window.confirm('이 안건에서 투표 변경은 한 번만 할 수 있습니다. 선택을 바꿀까요?')) return;
+  const issue = getIssueData(issueId);
+  const archived = issueId === activeIssueId
+    ? activeIssueIsArchived
+    : Boolean(getIssueArchiveRecord(issueId) || (issue?.expiresAt && Date.parse(issue.expiresAt) <= Date.now()));
+  if (archived || previous === choice || memberVoteChangesUsed.has(issueId)) return false;
+  if (previous && !window.confirm('이 안건에서 투표 변경은 한 번만 할 수 있습니다. 선택을 바꿀까요?')) return false;
   const { error } = previous
     ? await memberAuth.rpc('change_topic_vote', {p_topic_id:topicId, p_choice:choice})
     : await memberAuth.from('topic_votes').insert({ topic_id: topicId, user_id: memberSession.user.id, choice });
   if (!error && previous) memberVoteChangesUsed.add(issueId);
   if (error) {
     showUserActionToast(error.code === '23505' ? '이미 이 안건에 투표했습니다. 같은 카카오 계정으로 재가입해도 다시 투표할 수 없습니다.' : `투표를 저장하지 못했습니다: ${error.message}`);
-    await loadMemberIssueData(activeIssueId);
-    return;
+    await loadMemberIssueData(issueId);
+    renderHomepageVoteState(issueId);
+    return false;
   }
   memberVoteChoices.set(issueId, choice);
   pendingVote = null;
-  if (activeIssueId === issueId) await loadMemberIssueData(issueId);
+  await loadMemberIssueData(issueId);
+  renderHomepageVoteState(issueId);
+  return true;
 }
 
 function stanceInfo(choice) {
@@ -1650,21 +1702,25 @@ function renderPollCards() {
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   list.replaceChildren(...entries.map(([id, issue], index) => {
     const card = document.createElement('article');
-    const forText = issue.cardFor || issue.forArguments.map((item) => item[1]).join('\n');
-    const againstText = issue.cardAgainst || issue.againstArguments.map((item) => item[1]).join('\n');
-    const isStorySample = getPersistedTopicUuid(id) === storyPilotTopicId;
-    card.className = `poll-card${isStorySample ? ' poll-card-story-sample' : ''}`;
-    if (isStorySample) {
-      const options = (issue.voteOptions || []).slice(0, 2);
-      card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><a class="poll-story-cover" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}"><img src="assets/story-public-role.png" alt="공직 참여 규범을 논의하는 공공 회의실"><span class="poll-story-cover-overlay"><span>한눈에 보는 쟁점</span><strong>대통령 배우자 공직 참여,<br>법으로 제한해야 할까?</strong></span></a><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>핵심 선택</span></div>${renderReadableParagraphs(issue.intro, 'poll-summary')}<p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options">${options.map((option, optionIndex) => `<span class="${optionIndex === 0 ? 'for' : 'against'}">${escapeHtml(option)}</span>`).join('')}</div><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 이유 보고 투표하기 <span>→</span></a></div></div>`;
-    } else {
-      card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>읽는 시간 3분</span></div><h3>${escapeHtml(issue.title)}</h3>${renderReadableParagraphs(issue.intro, 'poll-summary')}<div class="stance-grid"><div class="stance for"><div class="stance-head"><span class="stance-symbol">+</span><b>찬성 의견</b></div>${renderReadablePoints(forText, 'stance-points')}</div><div class="stance against"><div class="stance-head"><span class="stance-symbol">−</span><b>반대 의견</b></div>${renderReadablePoints(againstText, 'stance-points')}</div></div><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">투표하고 이야기 보기 <span>→</span></a></div></div>`;
-    }
+    const topicId = getPersistedTopicUuid(id);
+    const cover = topicId === storyPilotTopicId
+      ? ['story-public-role.png', '공직 참여 규범을 논의하는 공공 회의실']
+      : storyTopicCovers.get(topicId);
+    const options = issue.voteOptions?.length ? issue.voteOptions : ['찬성', '반대'];
+    const headline = topicId === storyPilotTopicId ? '공직 참여를\n제한해야 할까?' : issue.title;
+    const coverContent = cover
+      ? `<img src="assets/${escapeHtml(cover[0])}" alt="${escapeHtml(cover[1])}">`
+      : '<span class="poll-story-cover-fallback" aria-hidden="true"></span>';
+    card.className = 'poll-card poll-card-story';
+    card.dataset.issueId = id;
+    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><a class="poll-story-cover" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">${coverContent}<span class="poll-story-cover-overlay"><span>한눈에 보는 쟁점</span><strong>${escapeHtml(headline).replace(/\n/g, '<br>')}</strong></span></a><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>핵심 선택</span></div>${renderReadableParagraphs(issue.intro, 'poll-summary')}<p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
     return card;
   }));
   if (countBadge) countBadge.textContent = `${entries.length}개`;
   list.scrollLeft = 0;
   syncPollCarousel();
+  entries.forEach(([id]) => renderHomepageVoteState(id));
+  if (isMemberSignedIn()) loadHomepageVoteStatuses().catch((error) => console.warn('메인 투표 상태를 불러오지 못했습니다:', error.message));
 }
 
 function formatPollDeadline(issue) {
@@ -1786,6 +1842,38 @@ async function managePollFromAdmin(issueId, managementAction, button) {
 }
 
 document.querySelector('#activePollList').addEventListener('click', (event) => {
+  const voteButton = event.target.closest('[data-home-vote]');
+  if (voteButton) {
+    event.preventDefault();
+    const issueId = voteButton.dataset.issueId;
+    const choice = voteButton.dataset.homeVote;
+    if (!isMemberSignedIn()) {
+      pendingVote = choice;
+      openIssue(issueId).then(() => openLogin());
+      return;
+    }
+    const card = voteButton.closest('.poll-card-story');
+    if (!card || card.dataset.voting === 'true') return;
+    card.dataset.voting = 'true';
+    renderHomepageVoteState(issueId);
+    loadMemberIssueData(issueId).then(async () => {
+      renderHomepageVoteState(issueId);
+      const previous = memberVoteChoices.get(issueId);
+      if (previous === choice) {
+        showUserActionToast(`이미 “${choice}”에 투표했어요.`);
+        return;
+      }
+      if (previous && memberVoteChangesUsed.has(issueId)) {
+        showUserActionToast('이 안건의 투표 변경은 이미 사용했습니다.');
+        return;
+      }
+      if (await castMemberVote(choice, issueId)) showUserActionToast(`“${choice}”에 투표했어요.`);
+    }).catch((error) => showUserActionToast(`투표 상태를 확인하지 못했습니다: ${error.message}`)).finally(() => {
+      delete card.dataset.voting;
+      renderHomepageVoteState(issueId);
+    });
+    return;
+  }
   const link = event.target.closest('[data-open-issue]');
   if (link) { event.preventDefault(); openIssue(link.dataset.openIssue); }
 });
