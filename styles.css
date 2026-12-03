@@ -293,6 +293,10 @@ button:disabled{cursor:not-allowed;opacity:.58}
 .story-pilot-photo h2 { position: absolute; inset: auto 0 0; margin: 0; padding: 3rem 5% 1rem; color: white; background: linear-gradient(transparent, #201710ed); font-size: clamp(1.3rem, 4vw, 2.25rem); line-height: 1.25; }
 .story-pilot figcaption { text-align: right; margin-top: .35rem; font-size: .8rem; color: #69594c; }
 .story-pilot-copy { margin: .5rem 0 1rem; }
+.story-pilot-text .story-pilot-photo { aspect-ratio: auto; background: none; border-radius: 0; }
+.story-pilot-text .story-pilot-photo img { display: none; }
+.story-pilot-text .story-pilot-photo h2 { position: static; padding: 0; color: inherit; background: none; font-size: 1.25rem; }
+.story-pilot-text .story-pilot-copy { white-space: pre-line; overflow-wrap: anywhere; }
 .story-pilot-controls { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .story-pilot-controls button { min-height: 44px; padding: .4rem .85rem; border: 1px solid #a99688; border-radius: 7px; color: inherit; background: #fffdfa; }
 .story-pilot-controls button:disabled { opacity: .5; }
