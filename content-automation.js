@@ -335,6 +335,10 @@ async function init() {
         return mapped;
       },
       async discover(keyword, topicField, mode) { return call('topics-discover', { keyword, topicField, mode }); },
+      async rewrite(draft) {
+        const { id, title, intro, facts, voteOptions, forText, againstText } = draft;
+        return call('topics-rewrite', { id, title, intro, facts, voteOptions, forText, againstText });
+      },
       async createManual(payload) {
         const result = await call('topics-create-manual', payload);
         await this.list();
