@@ -1386,48 +1386,33 @@ const storyTopicCovers = new Map([
   ['ae11d1d3-49d1-4033-a052-83b9bc31a2de', ['story-covers/ae11d1d3.png', '기사와 토론을 상징하는 편집 책상']],
 ]);
 
-function mountStoryPilot(detail, issue, options, topicUuid) {
+function mountStoryPilot(detail, topicUuid) {
   const story = document.createElement('section');
   story.className = 'story-pilot';
-  story.setAttribute('aria-label', '안건 스토리');
+  story.setAttribute('aria-label', '안건 사진');
   story.innerHTML = `<figure><div class="story-pilot-photo">
     <img alt="" width="1672" height="941">
     </div><figcaption>AI 생성 예시 이미지</figcaption></figure>
-    <div class="story-pilot-controls"><button type="button" aria-label="이전 장면">‹</button><div><span aria-live="polite"></span><div class="story-pilot-dots" aria-hidden="true"></div></div><button type="button" aria-label="다음 장면">›</button></div>
-    <div class="story-pilot-reading" aria-live="polite"><h2></h2><p class="story-pilot-copy"></p></div>`;
+    <div class="story-pilot-controls"><button type="button" aria-label="이전 사진">‹</button><div><span aria-live="polite"></span><div class="story-pilot-dots" aria-hidden="true"></div></div><button type="button" aria-label="다음 사진">›</button></div>`;
   const cover = storyTopicCovers.get(topicUuid);
   const slides = topicUuid === storyPilotTopicId ? [
-    ['공직 참여를 제한해야 할까?', issue.intro, 'story-public-role.png', '빈 회의실'],
-    ['선택이 갈리는 지점', options.slice(0, 2).join(' / '), 'story-public-role-choices.png', '책상 양쪽에 놓인 문서철'],
-    ['어떤 기준을 적용할까?', '아래에서 각 선택의 이유를 읽고 의견을 남겨보세요.', 'story-public-role-decision.png', '비어 있는 공청회 발언대']
-  ] : [
-    ['어떤 상황인가요?', issue.intro || issue.facts?.[0] || options.join(' / '), cover?.[0], cover?.[1]],
-    ...(issue.facts || []).filter(Boolean).map(fact => ['선택 전 살펴볼 배경', fact]),
-    ['어떤 선택이 있나요?', options.join('\n')]
-  ].filter(([, copy]) => copy?.trim());
+    { image: 'story-public-role.png', alt: '빈 회의실' },
+    { image: 'story-public-role-choices.png', alt: '책상 양쪽에 놓인 문서철' },
+    { image: 'story-public-role-decision.png', alt: '비어 있는 공청회 발언대' }
+  ] : cover ? [{ image: cover[0], alt: cover[1] }] : [];
   if (!slides.length) return;
   const photo = story.querySelector('img');
   photo.addEventListener('error', () => {
-    photo.hidden = true;
-    story.classList.add('story-pilot-text');
-    story.querySelector('figcaption').hidden = true;
+    story.hidden = true;
   });
   const [previous, next] = story.querySelectorAll('button');
   let index = 0;
   const show = () => {
-    const [title, copy, image, alt] = slides[index];
-    const illustration = image || cover?.[0];
-    story.classList.toggle('story-pilot-text', !illustration);
-    story.querySelector('figcaption').hidden = !illustration;
-    photo.hidden = !illustration;
-    if (illustration) {
-      const src = new URL(`assets/${illustration}`, memberAppRootUrl).href;
-      if (photo.src !== src) photo.src = src;
-      photo.alt = alt || cover?.[1] || '';
-    }
-    story.querySelector('h2').textContent = title;
-    story.querySelector('.story-pilot-copy').textContent = copy;
-    story.querySelector('.story-pilot-controls span').textContent = `장면 ${index + 1} / ${slides.length}`;
+    const { image, alt } = slides[index];
+    const src = new URL(`assets/${image}`, memberAppRootUrl).href;
+    if (photo.src !== src) photo.src = src;
+    photo.alt = alt;
+    story.querySelector('.story-pilot-controls span').textContent = `사진 ${index + 1} / ${slides.length}`;
     story.querySelector('.story-pilot-dots').replaceChildren(...slides.map((_, i) => {
       const dot = document.createElement('i');
       dot.classList.toggle('current', i === index);
@@ -1480,13 +1465,13 @@ function renderIssueContent() {
   const storyLayout = Boolean(topicUuid && !activeIssueIsArchived);
   detail.classList.toggle('issue-story-layout', storyLayout);
   if (storyLayout) {
-    mountStoryPilot(detail, issue, options, topicUuid);
+    mountStoryPilot(detail, topicUuid);
     const factsCard = detail.querySelector('.facts-card');
     const argumentsBlock = detail.querySelector('.arguments');
     const perspectiveHeading = detail.querySelector('.subhead');
-    const check = document.createElement('details');
+    const check = document.createElement('section');
     check.className = 'story-before-vote';
-    check.innerHTML = '<summary>선택 전 확인</summary>';
+    check.innerHTML = '<h2>선택 전 확인</h2>';
     factsCard.before(check);
     const perspectiveNote = perspectiveHeading.nextElementSibling;
     check.append(factsCard, perspectiveHeading);
