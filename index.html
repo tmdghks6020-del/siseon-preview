@@ -113,6 +113,23 @@
     <nav class="site-map-panel hidden" id="siteMapPanel" aria-label="사이트맵"><div class="site-map-heading"><strong>사이트맵</strong><button type="button" id="siteMapClose" aria-label="사이트맵 닫기">×</button></div><a href="#pollBoard" data-nav-key="polls" data-open-poll-board>진행 중인 투표 <span>→</span></a><a href="#polls" data-nav-key="explore">주제 탐색 <span>→</span></a><a href="?view=announcements" data-nav-key="announcements" data-open-announcements>공지사항 <span>→</span></a><a href="?view=open-talk" data-community-page="open-talk" data-nav-key="open-talk">자유토론 <span>→</span></a><a href="?view=suggestions" data-community-page="suggestions" data-nav-key="suggestions">다음 주제 제안 <span>→</span></a><a href="#principles" data-nav-key="principles">운영 원칙 <span>→</span></a><a href="#archiveBoard" data-nav-key="archive" data-open-archive>지난 투표 보관함 <span>→</span></a><a href="#guidelines" data-nav-key="community">커뮤니티 안내 <span>→</span></a><a href="?view=member" id="memberPageLink">마이페이지 · 내 정보 <span>→</span></a></nav>
   </header>
   <main id="homeView">
+<style>
+.home-mobile-nav { display: none; }
+@media (max-width: 760px) {
+  .home-mobile-nav { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-template-columns: repeat(5, 1fr); background: #fffaf4; border-top: 1px solid #dfd5c9; padding-bottom: env(safe-area-inset-bottom); }
+  .home-mobile-nav a { display: grid; place-content: center; gap: 2px; min-height: 54px; text-align: center; color: #244438; font-size: 12px; font-weight: 700; }
+  .home-mobile-nav a[aria-current] { color: #a63e25; }
+  .home-mobile-nav b { font-size: 19px; line-height: 1; }
+  body:has(#homeView:not(.hidden)) footer { padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
+}
+</style>
+<nav class="home-mobile-nav" aria-label="모바일 빠른 메뉴">
+<a href="#home" aria-current="page"><b aria-hidden="true">⌂</b>홈</a>
+<a href="#polls"><b aria-hidden="true">✓</b>투표</a>
+<a href="#pollBoard" data-open-poll-board><b aria-hidden="true">⌕</b>탐색</a>
+<a href="?view=open-talk" data-community-page="open-talk"><b aria-hidden="true">☏</b>커뮤니티</a>
+<a href="?view=suggestions" data-community-page="suggestions"><b aria-hidden="true">✎</b>주제 제안</a>
+</nav>
     <a class="announcement-ticker" id="announcementTicker" href="?view=announcements" data-open-announcements><span class="ticker-label">공지</span><span id="announcementTickerTitle">공지사항을 확인해 주세요</span><time id="announcementTickerDate"></time><b aria-hidden="true">→</b></a>
     <section class="home-intro" id="home" aria-labelledby="homeTitle">
       <div class="home-intro-copy">
