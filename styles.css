@@ -350,3 +350,15 @@ button:disabled{cursor:not-allowed;opacity:.58}
 .poll-story-status { min-height: 1.5em; margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 .poll-story-body .poll-footer { margin-top: 17px; }
 @media(max-width:760px){.poll-story-cover-overlay strong { font-size: clamp(1.3rem,5vw,1.7rem); }.poll-story-body .poll-footer .primary-button { width: 100%; justify-content: center; }}
+.admin-action-dialog { width:min(520px,calc(100vw - 28px)); max-height:85vh; padding:26px; border:1px solid var(--line); border-radius:16px; background:#fffdfa; color:var(--ink); box-shadow:0 20px 70px #321e1835; }
+.admin-action-dialog::backdrop { background:#2f1b1588; backdrop-filter:blur(3px); }
+.admin-action-dialog .eyebrow { color:#827873; }
+.admin-action-dialog h2 { margin:8px 0; font-size:21px; }
+.admin-action-dialog>p { margin:0 0 16px; color:var(--muted); font-size:12px; }
+.admin-action-dialog form { margin:0; }
+.admin-action-dialog label { display:block; margin:10px 0 6px; font-size:12px; font-weight:700; }
+.admin-action-dialog textarea { display:block; width:100%; min-height:120px; padding:12px; border:1px solid var(--line); border-radius:9px; background:#fffcf6; color:var(--ink); font:inherit; font-size:13px; resize:vertical; }
+.admin-action-dialog textarea:focus { outline:2px solid #b0a6a1; border-color:transparent; }
+.admin-action-dialog .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+.admin-action-dialog .dialog-actions .primary-button { width:auto; margin:0; padding:9px 16px; }
+@media(max-width:700px){.admin-action-dialog{padding:22px 18px}.admin-action-dialog textarea{font-size:16px}}

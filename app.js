@@ -1,3485 +1,1625 @@
-const homeView = document.querySelector('#homeView');
-let memberPageLoad = 0;
-const issueView = document.querySelector('#issueView');
-const pollBoardView = document.querySelector('#pollBoardView');
-const announcementsView = document.querySelector('#announcementsView');
-const archiveView = document.querySelector('#archiveView');
-const openTalkView = document.querySelector('#openTalkView');
-const topicSuggestionsView = document.querySelector('#topicSuggestionsView');
-const loginDialog = document.querySelector('#loginDialog');
-const nicknameDialog = document.querySelector('#nicknameDialog');
-const postDialog = document.querySelector('#postDialog');
-const loginButton = document.querySelector('#loginButton');
-const previousStoragePrefix = 'dugyeon:';
-const storagePrefix = 'siseon:';
-localStorage.removeItem(`${storagePrefix}demo-auth`);
-const previousStorageKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter((key) => key?.startsWith(previousStoragePrefix));
-previousStorageKeys.forEach((key) => {
-  const migratedKey = `${storagePrefix}${key.slice(previousStoragePrefix.length)}`;
-  if (localStorage.getItem(migratedKey) === null) localStorage.setItem(migratedKey, localStorage.getItem(key));
-  localStorage.removeItem(key);
-});
-let pendingMemberAction = null;
-let memberSession = null;
-const memberVoteChoices = new Map();
-const memberVoteResults = new Map();
-let homepageVoteStatusCacheKey = '';
-const issuePostsCache = new Map();
-const issueCommentsCache = new Map();
-const visitRecordedFor = new Set();
-const memberInterestedSuggestions = new Set();
-let activityTrackingInterval = null;
-const authConfig = window.SISEON_SUPABASE_CONFIG;
-const memberAuth = window.supabase?.createClient && authConfig?.url && authConfig?.publishableKey
-  ? window.supabase.createClient(authConfig.url, authConfig.publishableKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
-  : null;
-const trafficChannels = {direct:'ì§ì ‘ ë°©ë¬¸ / ì¶œì²˜ ë¯¸í™•ì¸',google:'Google',naver:'ë„¤ì´ë²„',daum:'ë‹¤ìŒ',facebook:'Facebook',instagram:'Instagram',kakao:'ì¹´ì¹´ì˜¤í†¡Â·ì¹´ì¹´ì˜¤',other:'ê¸°íƒ€ ìœ ìž…'};
-function visitChannel() {
-  const campaign = new URLSearchParams(location.search).get('utm_source')?.trim().toLowerCase();
-  if (campaign && Object.hasOwn(trafficChannels, campaign)) return campaign;
-  if (campaign === 'kakaotalk') return 'kakao';
-  if (campaign === 'fb') return 'facebook';
-  if (campaign === 'ig') return 'instagram';
-  if (campaign) return 'other';
-  if (!document.referrer) return 'direct';
-  try {
-    const referrer = new URL(document.referrer);
-    if (referrer.origin === location.origin) return 'direct';
-    const host = referrer.hostname.toLowerCase();
-    if (/(^|\.)google\.[a-z.]+$/.test(host)) return 'google';
-    const domains = {naver:['naver.com','naver.me'],daum:['daum.net'],facebook:['facebook.com','fb.com'],instagram:['instagram.com'],kakao:['kakao.com','kakaocorp.com']};
-    return Object.keys(domains).find(channel => domains[channel].some(domain => host === domain || host.endsWith('.' + domain))) || 'other';
-  } catch { return 'direct'; }
-}
-async function recordSiteVisit() {
-  if (!memberAuth || new URLSearchParams(location.search).get('view') === 'admin') return;
-  try {
-    const day = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Seoul'}).format(new Date());
-    const storageKey = 'siseon:daily-visitor';
-    const previous = JSON.parse(localStorage.getItem(storageKey) || 'null');
-    const visitor = previous?.day === day ? previous.id : crypto.randomUUID();
-    if (previous?.day !== day) localStorage.setItem(storageKey, JSON.stringify({day,id:visitor}));
-    await memberAuth.rpc('record_site_visit', {visitor, origin_channel:visitChannel()});
-  } catch { /* Visit tracking is optional for browsing. */ }
-}
-void recordSiteVisit();
-
-async function renderTodayTraffic(panel) {
-  try {
-    const {data,error} = await memberAuth.rpc('admin_today_site_visits');
-    if (error) throw error;
-    const rows = data || [];
-    const total = rows.reduce((sum,row) => sum + Number(row.visitors), 0);
-    panel.querySelector('[data-visit-total]').textContent = total.toLocaleString('ko-KR') + 'ëª…';
-    const paths = panel.querySelector('[data-visit-paths]');
-    paths.textContent = rows.length ? '' : 'ì˜¤ëŠ˜ ì§‘ê³„ëœ ìœ ìž…ì´ ì—†ìŠµë‹ˆë‹¤.';
-    for (const row of rows) {
-      const line = document.createElement('div');
-      line.className = 'activity-row';
-      line.textContent = (trafficChannels[row.source] || trafficChannels.other) + ' Â· ' + Number(row.visitors).toLocaleString('ko-KR') + 'ëª…';
-      paths.append(line);
-    }
-  } catch {
-    panel.querySelector('[data-visit-paths]').textContent = 'ë°©ë¬¸ í†µê³„ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.';
-  }
-}
-const memberAppRootUrl = new URL('./', document.querySelector('script[src*="app.js"]')?.src || window.location.href).href;
-function stableMemberReturnUrl(path) {
-  const url = new URL(path, memberAppRootUrl);
-  const root = new URL(memberAppRootUrl);
-  if (url.origin !== root.origin || !url.pathname.startsWith(root.pathname)) return root;
-  const relativePath = url.pathname.slice(root.pathname.length);
-  const topicId = relativePath.match(/^topics\/[^/]*?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\/?$/i)?.[1];
-  if (topicId) root.searchParams.set('issue', 'topic-' + topicId.toLowerCase());
-  return topicId ? root : url;
-}
-const getMemberNickname = () => String(memberSession?.user?.user_metadata?.nickname || '').trim();
-const isMemberSignedIn = () => Boolean(memberSession?.user && getMemberNickname());
-function refreshMemberControls() {
-  document.querySelector('#headerLogoutButton').classList.toggle('hidden', !memberSession?.user);
-  if (loginButton) loginButton.textContent = isMemberSignedIn() ? 'ë‚´ ì •ë³´' : memberSession?.user ? 'ë‹‰ë„¤ìž„ ì„¤ì •' : 'ë¡œê·¸ì¸';
-}
-function openNicknameSetup() {
-  document.querySelector('#memberNickname').value = getMemberNickname();
-  document.querySelector('#nicknameMessage').textContent = '';
-  nicknameDialog.querySelector('h2').textContent = getMemberNickname() ? 'ë‹‰ë„¤ìž„ ë³€ê²½' : 'ì‹œì„ ì—ì„œ ì‚¬ìš©í•  ë‹‰ë„¤ìž„ì„ ì •í•´ì£¼ì„¸ìš”.';
-  nicknameDialog.querySelector('[type=submit]').textContent = 'ë‹‰ë„¤ìž„ ì €ìž¥';
-  if (nicknameDialog && !nicknameDialog.open) nicknameDialog.showModal();
-}
-function syncMemberAuth(session) {
-  memberSession = session;
-  if(!session?.user){memberVoteChoices.clear();memberVoteResults.clear();issuePostsCache.clear();issueCommentsCache.clear();memberInterestedSuggestions.clear();homepageVoteStatusCacheKey='';}
-  if(!session?.user&&activityTrackingInterval){clearInterval(activityTrackingInterval);activityTrackingInterval=null;}
-  refreshMemberControls();
-  if (['member','profile'].includes(window.history.state?.siseonRoute)) renderMemberPage();
-  renderCommunityAccess();
-  activeIssueIds.forEach(renderHomepageVoteState);
-  if (activeIssueId) renderVoteState();
-  if (session?.user) {
-    if (!visitRecordedFor.has(session.user.id)) {
-      visitRecordedFor.add(session.user.id);
-      memberAuth?.rpc('record_member_visit', { p_active_seconds: 0 }).then(({ error }) => { if (error) console.warn('ë°©ë¬¸ ê¸°ë¡ ì €ìž¥ ì‹¤íŒ¨:', error.message); });
-    }
-    if(!activityTrackingInterval) activityTrackingInterval=setInterval(()=>{if(document.visibilityState==='visible'&&isMemberSignedIn())memberAuth?.rpc('record_member_active_seconds',{p_seconds:60}).then(({error})=>{if(error)console.warn('ì´ìš© ì‹œê°„ ì €ìž¥ ì‹¤íŒ¨:',error.message);});},60000);
-    if (loginDialog?.open) loginDialog.close();
-    if (!getMemberNickname()) {
-      openNicknameSetup();
-      return;
-    }
-    loadHomepageVoteStatuses().catch((error) => console.warn('ë©”ì¸ íˆ¬í‘œ ìƒíƒœë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:', error.message));
-    // Close the editor only after both profile saves finish.
-    const returnPath = sessionStorage.getItem('siseon:auth-return-path');
-    if (returnPath) {
-      sessionStorage.removeItem('siseon:auth-return-path');
-      const returnUrl = stableMemberReturnUrl(returnPath);
-      const appRootPath = new URL(memberAppRootUrl).pathname;
-      if (returnUrl.origin === window.location.origin && returnUrl.pathname.startsWith(appRootPath)) {
-        window.location.replace(returnUrl.href);
-        return;
-      }
-    }
-    refreshCommunityFromSupabase().catch((error)=>console.warn('ì»¤ë®¤ë‹ˆí‹° ë°ì´í„° ë™ê¸°í™” ì‹¤íŒ¨:',error.message));
-    if(activeIssueId) loadMemberIssueData(activeIssueId).then(resumePendingAuthVote).catch((error)=>console.warn('íˆ¬í‘œ/í† ë¡  ë°ì´í„°ë¥¼ ë™ê¸°í™”í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:',error.message));
-  } else if (nicknameDialog?.open) {
-    nicknameDialog.close();
-  }
-}
-
-function resumePendingAuthVote() {
-  const requestedVote = sessionStorage.getItem('siseon:pending-auth-vote') || pendingVote;
-  if (!requestedVote || !isMemberSignedIn() || !activeIssueId) return;
-  sessionStorage.removeItem('siseon:pending-auth-vote');
-  pendingVote = null;
-  if (!memberVoteChoices.has(activeIssueId)) castMemberVote(requestedVote);
-}
-if (memberAuth) {
-  memberAuth.auth.getSession().then(({ data, error }) => {
-    if (error) console.error('íšŒì› ì¸ì¦ ìƒíƒœ í™•ì¸ ì‹¤íŒ¨:', error.message);
-    syncMemberAuth(data?.session ?? null);
-  });
-  memberAuth.auth.onAuthStateChange((_event, session) => syncMemberAuth(session));
-} else {
-  console.error('íšŒì› ë¡œê·¸ì¸ì„ ì‹œìž‘í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤. Supabase ì„¤ì • ë˜ëŠ” supabase-js ë¡œë“œë¥¼ í™•ì¸í•´ ì£¼ì„¸ìš”.');
-}
-const callbackQuery = new URLSearchParams(window.location.search);
-const callbackFragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-const authCallbackError = callbackQuery.get('error_description') || callbackFragment.get('error_description');
-if (authCallbackError) {
-  document.querySelector('#authDialogMessage').textContent = `ì¹´ì¹´ì˜¤ ì¸ì¦ì— ì‹¤íŒ¨í–ˆìŠµë‹ˆë‹¤: ${authCallbackError}`;
-  sessionStorage.removeItem('siseon:auth-return-path');
-  sessionStorage.removeItem('siseon:pending-auth-vote');
-  loginDialog.showModal();
-}
-let activeIssueId = null;
-let activeIssueIsArchived = false;
-let activeIssueIsReadOnly = false;
-let pendingVote = null;
-let pendingReportContext = null;
-
-function escapeSiteText(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-}
-
-function splitReadablePoints(value) {
-  const normalized = String(value ?? '').replace(/\r/g, '').trim();
-  if (!normalized) return [];
-  const marked = normalized.replace(/(^|\s)([â‘ â‘¡â‘¢â‘£â‘¤â‘¥â‘¦â‘§â‘¨â‘©]|\d{1,2}[.)ã€])\s*/gu, '\n$2 ');
-  const lines = marked.split(/\n+/).map((line) => line.trim().replace(/^(?:[â‘ â‘¡â‘¢â‘£â‘¤â‘¥â‘¦â‘§â‘¨â‘©]|\d{1,2}[.)ã€]|[-â€¢])\s*/u, '').trim()).filter(Boolean);
-  return lines.length ? lines : [normalized];
-}
-
-function renderReadablePoints(value, className = 'readable-points') {
-  const points = splitReadablePoints(value);
-  if (!points.length) return '';
-  return `<ul class="${className}">${points.map((point) => `<li>${escapeSiteText(point)}</li>`).join('')}</ul>`;
-}
-
-function renderReadableParagraphs(value, className) {
-  const text = String(value ?? '').replace(/\r/g, '').trim();
-  if (!text) return `<div class="${className}"></div>`;
-  const chunks = text.includes('\n')
-    ? text.split(/\n+/).map((part) => part.trim()).filter(Boolean)
-    : text.split(/(?<=[.!?])\s+(?=[ê°€-íž£A-Z0-9â€œ"'â€˜(])/u).map((part) => part.trim()).filter(Boolean);
-  return `<div class="${className}">${chunks.map((part) => `<p>${escapeSiteText(part)}</p>`).join('')}</div>`;
-}
-
-function routeUrl(route, params = {}) {
-  const url = stableMemberReturnUrl(window.location.href);
-  url.searchParams.delete('issue');
-  url.searchParams.delete('view');
-  url.searchParams.delete('notice');
-  url.searchParams.delete('share');
-  url.searchParams.delete('adminPage');
-  if (route === 'public-share') { url.searchParams.set('share', params.uuid); return url.pathname + url.search; }
-  url.hash = '';
-  if (route === 'issue' && params.issueId) url.searchParams.set('issue', params.issueId);
-  else if (route !== 'home') url.searchParams.set('view', route);
-  if (params.noticeId) url.searchParams.set('notice', params.noticeId);
-  if (route === 'admin' && params.adminPage === 'announcements') url.searchParams.set('adminPage','announcements');
-  return `${url.pathname}${url.search}${params.hash || ''}`;
-}
-
-function pushAppRoute(route, params = {}, replace = false) {
-  if (route !== 'public-share') {
-    document.querySelector('#publicSharedPoll')?.classList.add('hidden');
-    document.querySelector('#publicSharedPoll')?.style.removeProperty('display');
-    homeView.style.removeProperty('display');
-  }
-  const state = { siseonRoute: route, ...params };
-  const method = replace ? 'replaceState' : 'pushState';
-  window.history[method](state, '', routeUrl(route, params));
-}
-
-function restoreHomeView(hash = '') {
-  homeView.style.removeProperty('display');
-  homeView.classList.remove('hidden');
-  pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); archiveView.classList.add('hidden');
-  openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); adminView.classList.add('hidden');
-  setTopNavActive(hash === '#archive' ? 'archive' : 'polls');
-  if (hash) requestAnimationFrame(() => document.querySelector(hash)?.scrollIntoView({ behavior: 'instant', block: 'start' }));
-  else window.scrollTo({ top: 0, behavior: 'instant' });
-}
-
-function goBackWithinApp(fallback = 'home') {
-  const route = window.history.state?.siseonRoute;
-  if (route && route !== 'home') { window.history.back(); return; }
-  if (fallback === 'home') restoreHomeView();
-}
-
-function restoreRouteFromHistory(state = {}) {
-  const route = state.siseonRoute || 'home';
-  if (state.siseonRoot && !state.siseonExitGuard) {
-    restoreHomeView();
-    window.history.pushState({ siseonRoute: 'home', siseonExitGuard: true }, '', window.location.href);
-    const dialog = document.querySelector('#exitConfirmDialog');
-    if (dialog && !dialog.open) dialog.showModal();
-    return;
-  }
-  if (route === 'public-share' && state.uuid) return showPublicSharedPoll(state.uuid);
-  if (route === 'issue') { const id = state.issueId || new URLSearchParams(window.location.search).get('issue'); if (id && getIssueData(id)) return openIssue(id, 'none'); }
-  if (route === 'member' || route === 'profile') return showMemberPage(route, false);
-  if (['about','principles','privacy'].includes(route)) return openSiteInfo(route, false);
-  if (route === 'poll-board') return showPollBoard(false);
-  if (route === 'archive') return showArchiveBoard(false);
-  if (route === 'open-talk' || route === 'suggestions') return showCommunitySubpage(route, false);
-  if (route === 'admin') { showAdminView(false); if (isVerifiedAdmin && state.adminPage && state.adminPage !== 'overview') renderAdminPage(state.adminPage); return; }
-  if (route === 'announcements') {
-    openAnnouncements(null, false);
-    if (state.noticeId) openAnnouncementDetail(state.noticeId, false);
-    return;
-  }
-  restoreHomeView(state.hash || '');
-  syncSeoMetadata(null, 'none');
-}
-
-function setTopNavActive(key) {
-  if (history.state?.siseonRoute !== 'public-share') document.querySelector('#publicSharedPoll')?.classList.add('hidden');
-  document.querySelector('#siteInfoView').classList.add('hidden');
-  document.querySelector('#memberView')?.classList.add('hidden');
-  document.querySelectorAll('.desktop-nav [data-nav-key], .site-map-panel [data-nav-key]').forEach((link) => {
-    const active = link.dataset.navKey === key;
-    link.classList.toggle('nav-active', active);
-    if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
-  });
-}
-setTopNavActive('polls');
-
-function showCommunitySubpage(page, pushHistory = true) {
-  homeView.classList.add('hidden'); pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); archiveView.classList.add('hidden'); adminView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden');
-  closeSiteMap();
-  const write = document.querySelector('[data-board-tools="' + page + '"] [data-board-write]');
-  if (write) setCommunityComposer(write, false);
-  if (pushHistory) pushAppRoute(page);
-  if (page === 'open-talk') { setTopNavActive('open-talk'); openTalkView.classList.remove('hidden'); document.querySelector('#openTalkDetail').classList.add('hidden'); document.querySelector('#openTalkBoardContent').classList.remove('hidden'); renderOpenTalkList(); }
-  if (page === 'suggestions') { setTopNavActive('suggestions'); topicSuggestionsView.classList.remove('hidden'); document.querySelector('#topicSuggestionDetail').classList.add('hidden'); document.querySelector('#topicSuggestionBoardContent').classList.remove('hidden'); renderTopicSuggestions(); }
-  window.scrollTo({ top: 0, behavior: 'instant' });
-}
-
-function closeSiteMap() {
-  const panel = document.querySelector('#siteMapPanel');
-  const button = document.querySelector('#menuButton');
-  panel?.classList.add('hidden');
-  button?.setAttribute('aria-expanded', 'false');
-  button?.setAttribute('aria-label', 'ì‚¬ì´íŠ¸ë§µ ì—´ê¸°');
-}
-
-function goHome() {
-  pushAppRoute('home');
-  restoreHomeView();
-  activeIssueId = null;
-  activeIssueIsArchived = false; activeIssueIsReadOnly = false;
-  syncSeoMetadata(null, 'replace');
-  setTopNavActive('polls');
-  closeSiteMap();
-  window.scrollTo({ top: 0, behavior: 'instant' });
-}
-
-document.querySelectorAll('.brand').forEach((brand) => brand.addEventListener('click', (event) => { event.preventDefault(); goHome(); }));
-document.querySelector('#issueHomeButton').addEventListener('click', goHome);
-
-const issues = {};
-const archivedSampleIssues = {};
-
-const editorialStorageKey = `${storagePrefix}editorial-ai-review-v2`;
-const demoCleanupVersionKey = `${storagePrefix}demo-cleanup-version`;
-if (localStorage.getItem(demoCleanupVersionKey) !== '2026-11-24-cleanup-1') {
-  // ê²Œì‹œíŒ/ìš´ì˜ ë©”ë‰´ì˜ ì‹œì—° ê¸€ê³¼ ëŒ“ê¸€ì€ ë¸Œë¼ìš°ì € ë¡œì»¬ ì €ìž¥ê°’ì´ë¯€ë¡œ
-  // ë°°í¬ í›„ ê° ë¸Œë¼ìš°ì €ì—ì„œ í•œ ë²ˆë§Œ ë¹„ìš°ê³  ì´í›„ ìž‘ì„±í•œ ë‚´ìš©ì€ ìœ ì§€í•©ë‹ˆë‹¤.
-  const keysToClear = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
-    .filter((key) => key && (key.startsWith(`${storagePrefix}posts:`) || key.startsWith(`${storagePrefix}comments:`)));
-  keysToClear.forEach((key) => localStorage.removeItem(key));
-  localStorage.removeItem(editorialStorageKey);
-  try {
-    const stored = JSON.parse(localStorage.getItem(`${storagePrefix}admin-operations-demo`) || 'null');
-    if (stored) {
-      ['reports', 'inquiries', 'partnerships', 'topicSuggestions', 'openTalkPosts', 'hiddenDiscussionPosts'].forEach((key) => {
-        stored[key] = [];
-      });
-      localStorage.setItem(`${storagePrefix}admin-operations-demo`, JSON.stringify(stored));
-    }
-  } catch { /* ì†ìƒëœ ì‹œì—° ì €ìž¥ê°’ì€ ê¸°ë³¸ ë¹ˆ ëª©ë¡ìœ¼ë¡œ ë‹¤ì‹œ ì‹œìž‘í•©ë‹ˆë‹¤. */ }
-  localStorage.setItem(demoCleanupVersionKey, '2026-11-24-cleanup-1');
-}
-
-
-function loadEditorialState() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(editorialStorageKey) || 'null');
-    if (stored) {
-      const state = { pending: [], history: [], approved: [], archived: [], ...stored };
-      state.history = (Array.isArray(state.history) ? state.history : []).filter((entry) => entry.status !== 'ë¯¸ì„ íƒ');
-      localStorage.setItem(editorialStorageKey, JSON.stringify(state));
-      return state;
-    }
-  } catch (error) {
-    console.warn('íŽ¸ì„± ì‹œì—° ê¸°ë¡ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.', error);
-  }
-  return { pending: [], history: [], approved: [], archived: [], activeIssueIds: null };
-}
-
-const editorialState = loadEditorialState();
-const handledDraftTitles = new Set([...editorialState.history.map((entry) => entry.title), ...editorialState.approved.map((entry) => entry.issue?.title)]);
-const handledDraftIds = new Set(editorialState.history.map((entry) => entry.draftId).filter(Boolean));
-const pendingDraftIds = new Set(editorialState.pending.map((entry) => entry.id));
-// í›„ë³´ëŠ” ìžë™ ë°°í¬ íŒŒì¼ì´ë‚˜ ë¸Œë¼ìš°ì € ìƒ˜í”Œì—ì„œ ì½ì§€ ì•Šê³  Supabase ê²€í†  ëŒ€ê¸°ì—´ì—ì„œë§Œ ë¶ˆëŸ¬ì˜µë‹ˆë‹¤.
-editorialState.approved.forEach((entry) => {
-  if (entry?.id && entry.issue) issues[entry.id] = entry.issue;
-});
-let activeIssueIds = Array.isArray(editorialState.activeIssueIds)
-  ? editorialState.activeIssueIds.filter((id) => issues[id])
-  : [];
-
-let currentAdminPage = 'overview';
-let activeDraftId = editorialState.pending[0]?.id || null;
-let activeReviewCategory = 'ì „ì²´ ë¶„ì•¼';
-let scheduledTopicQueue = [];
-let adminDiscussionPosts = [];
-let memberTotalCount = 0;
-const seedAdminOperations = {
-  members: [
-    { id: 'm-1042', nickname: 'ìƒê°ë‚˜ëˆ”', joined: '2026.11.20', status: 'ì •ìƒ', reports: 0 },
-    { id: 'm-1039', nickname: 'í‘¸ë¥¸ì‚°ì±…', joined: '2026.11.19', status: 'ì •ìƒ', reports: 0 },
-    { id: 'm-1028', nickname: 'í•œìª½ë§Œë´', joined: '2026.11.16', status: 'ê²€í†  ì¤‘', reports: 3 },
-    { id: 'm-1014', nickname: 'ë™ë„¤ê¸°ë¡ìž', joined: '2026.11.13', status: 'ì£¼ì˜', reports: 1 },
-    { id: 'm-0997', nickname: 'íŽ¸í•œë§', joined: '2026.11.08', status: '7ì¼ ì •ì§€', reports: 5 },
-    { id: 'm-0982', nickname: 'ì°¨ë¶„í•œí† ë¡ ', joined: '2026.11.04', status: 'ì •ìƒ', reports: 0 },
-    { id: 'm-0961', nickname: 'ì˜¤ëŠ˜ì˜ì§ˆë¬¸', joined: '2026.10.29', status: 'ì •ìƒ', reports: 1 }
-  ],
-  reports: [],
-  inquiries: [],
-  partnerships: [],
-  audit: [],
-  hiddenDiscussionPosts: [],
-  topicSuggestions: [],
-  openTalkPosts: [],
-  announcements: [
-    { id: 'notice-respect', category: 'ìš´ì˜ ì›ì¹™', title: 'ì‹œì„ ì€ ì‚¬ëžŒë³´ë‹¤ ì£¼ìž¥ì— ì§‘ì¤‘í•©ë‹ˆë‹¤', summary: 'ê·¼ê±°ë¥¼ ë‚˜ëˆ„ê³  ì„œë¡œ ë‹¤ë¥¸ ê´€ì ì„ ì¡´ì¤‘í•˜ëŠ” ëŒ€í™”ë¥¼ ì§€í–¥í•©ë‹ˆë‹¤.', body: 'ì‹œì„ ì€ ì°¬ë°˜ ì˜ê²¬ì„ ê°™ì€ ê¸°ì¤€ìœ¼ë¡œ ì†Œê°œí•˜ê³ , ì°¸ì—¬ìžê°€ ê·¼ê±°ë¥¼ ì‚´íŽ´ë³¼ ìˆ˜ ìžˆë„ë¡ ìš´ì˜í•©ë‹ˆë‹¤.\n\në¹„íŒì€ ì£¼ìž¥Â·ìžë£ŒÂ·ì •ì±…ì„ ëŒ€ìƒìœ¼ë¡œ í•´ ì£¼ì„¸ìš”. ì˜ê²¬ì´ ë‹¤ë¥´ë‹¤ëŠ” ì´ìœ ë§Œìœ¼ë¡œ ìƒëŒ€ë¥¼ ê³µê²©í•˜ê±°ë‚˜ ì¡°ë¡±í•˜ì§€ ë§ê³ , ì‚¬ì‹¤ê³¼ í•´ì„ì„ êµ¬ë¶„í•´ ì£¼ì„¸ìš”. ìš´ì˜ì§„ì€ ì–‘ì¸¡ ì˜ê²¬ì˜ ë¶„ëŸ‰ê³¼ ìˆœì„œë¥¼ ê· í˜• ìžˆê²Œ ê´€ë¦¬í•˜ê³ , ì˜¤ë¥˜ê°€ í™•ì¸ë˜ë©´ ì •ì • ë‚´ì—­ì„ ì•ˆë‚´í•©ë‹ˆë‹¤.', createdAt: '2026-11-21T09:00:00.000Z', published: true, pinned: true },
-    { id: 'notice-sanctions', category: 'ì‹ ê³ ì™€ ì œìž¬', title: 'ì‹ ê³  ì ‘ìˆ˜ì™€ ë‹¨ê³„ë³„ ì¡°ì¹˜ ê¸°ì¤€ì„ ì•ˆë‚´í•©ë‹ˆë‹¤', summary: 'ì‹ ê³  ë‚´ìš©ì„ ê²€í† í•œ ë’¤ ìœ„ë°˜ ì •ë„ì™€ ë°˜ë³µ ì—¬ë¶€ì— ë”°ë¼ ì¡°ì¹˜í•©ë‹ˆë‹¤.', body: 'ë¬¸ì œê°€ ìžˆëŠ” ê²Œì‹œê¸€ì˜ ì‹ ê³ í•˜ê¸°ë¥¼ ëˆŒëŸ¬ ì‚¬ìœ ì™€ í•„ìš”í•œ ì„¤ëª…ì„ ë³´ë‚´ ì£¼ì„¸ìš”. ì‹ ê³ ìž ì •ë³´ëŠ” ì‹ ê³  ëŒ€ìƒ íšŒì›ì—ê²Œ ê³µê°œí•˜ì§€ ì•ŠìŠµë‹ˆë‹¤. ì‹ ê³ ë§Œìœ¼ë¡œ ìžë™ ì œìž¬í•˜ì§€ ì•Šê³ , ê²Œì‹œê¸€ê³¼ ì•žë’¤ ëŒ€í™”ì˜ ë§¥ë½ì„ ìš´ì˜ìžê°€ í™•ì¸í•©ë‹ˆë‹¤.\n\nì¡°ì¹˜ëŠ” ìœ„ë°˜ ì•„ë‹˜ ì²˜ë¦¬, ì•ˆë‚´ ë˜ëŠ” ê²½ê³ , ê²Œì‹œê¸€ ìˆ¨ê¹€Â·ì‚­ì œ, ë°˜ë³µì ì´ê±°ë‚˜ ì¤‘ëŒ€í•œ ìœ„ë°˜ì— ëŒ€í•œ ì¼ì‹œ ì´ìš© ì •ì§€ ìˆœìœ¼ë¡œ ê²€í† í•©ë‹ˆë‹¤. í˜‘ë°•, ê°œì¸ì •ë³´ ë…¸ì¶œ, í˜ì˜¤Â·ì°¨ë³„ ë“± í”¼í•´ê°€ í° ì‚¬ì•ˆì€ ì¦‰ì‹œ ìž„ì‹œ ì œí•œí•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤. ì¡°ì¹˜ ì‚¬ìœ ëŠ” ê¸°ë¡í•˜ë©°, íšŒì› ë¬¸ì˜ë¥¼ í†µí•´ ìž¬ê²€í† ë¥¼ ìš”ì²­í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.', createdAt: '2026-11-19T09:00:00.000Z', published: true, pinned: false },
-    { id: 'notice-voting', category: 'íˆ¬í‘œ ì•ˆë‚´', title: 'íˆ¬í‘œ ê²°ê³¼ëŠ” íˆ¬í‘œí•œ ë’¤ í™•ì¸í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤', summary: 'ì´ìŠˆë§ˆë‹¤ í•œ ë²ˆ íˆ¬í‘œí•˜ê³ , ì´í›„ ê²°ê³¼ì™€ í† ë¡ ì„ í™•ì¸í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.', body: 'ì¸ì¦ëœ ê³„ì •ì€ ê° ì´ìŠˆì— íˆ¬í‘œí•  ìˆ˜ ìžˆìœ¼ë©°, ë§ˆê° ì „ ì„ íƒì„ í•œ ë²ˆ ë°”ê¿€ ìˆ˜ ìžˆìŠµë‹ˆë‹¤. íˆ¬í‘œ ì „ì—ëŠ” í•´ë‹¹ ì´ìŠˆì˜ ì§‘ê³„ ê²°ê³¼ë¥¼ ë³¼ ìˆ˜ ì—†ê³ , íˆ¬í‘œí•œ ë’¤ ê²°ê³¼ì™€ í† ë¡  ê¸€ì„ í™•ì¸í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.\n\nê° íˆ¬í‘œëŠ” ë§¤ì¼ ì˜¤ì „ 7ì‹œì— ê³µê°œë˜ê³  30ì¼ì°¨ ë§ˆì§€ë§‰ ë‚  ìžì • ì§ì „ì— ë§ˆê°ë˜ì–´ ì§€ë‚œ íˆ¬í‘œ ë³´ê´€í•¨ìœ¼ë¡œ ì´ë™í•©ë‹ˆë‹¤. ì•ˆê±´ ê³µê°œì¼ë¡œë¶€í„° 90ì¼ ë™ì•ˆ ëŒ“ê¸€ì„ ìž‘ì„±í•  ìˆ˜ ìžˆê³ , ì´í›„ì—ëŠ” ì½ê¸° ì „ìš©ìœ¼ë¡œ ì „í™˜ë©ë‹ˆë‹¤. íˆ¬í‘œ ê²°ê³¼ì—ëŠ” ë² íƒ€ ê¸°ê°„ AI ìš´ì˜ë´‡ì˜ í‘œê°€ í¬í•¨ë  ìˆ˜ ìžˆìŠµë‹ˆë‹¤. ì „ì²´ êµ­ë¯¼ì˜ ì—¬ë¡ ì´ë‚˜ ê³¼í•™ì  ì—¬ë¡ ì¡°ì‚¬ë¥¼ ëœ»í•˜ì§€ ì•ŠìŠµë‹ˆë‹¤.', createdAt: '2026-11-18T09:00:00.000Z', published: true, pinned: false },
-    { id: 'notice-reporting', category: 'ì•ˆì „ê³¼ ê°œì¸ì •ë³´', title: 'ì•ˆì „í•œ í† ë¡ ì„ ìœ„í•´ ì‹ ê³ ì™€ ê°œì¸ì •ë³´ë¥¼ ë³´í˜¸í•©ë‹ˆë‹¤', summary: 'ì‹ ê³  ë‚´ìš©ì€ ìš´ì˜ ê²€í† ì—ë§Œ ì‚¬ìš©í•˜ê³  ê°œì¸ì •ë³´ ë…¸ì¶œ ê²Œì‹œë¬¼ì€ ì‹ ì†ížˆ ì²˜ë¦¬í•©ë‹ˆë‹¤.', body: 'ë‹¤ë¥¸ íšŒì›ì˜ ì „í™”ë²ˆí˜¸, ì£¼ì†Œ, ê³„ì • ì •ë³´ ë“± ê°œì¸ì„ ì‹ë³„í•˜ê±°ë‚˜ ì°¾ì•„ë‚¼ ìˆ˜ ìžˆëŠ” ì •ë³´ë¥¼ í—ˆë½ ì—†ì´ ê²Œì‹œí•˜ì§€ ë§ˆì„¸ìš”. ê°œì¸ì •ë³´ê°€ ë…¸ì¶œëœ ê²Œì‹œë¬¼ì€ í”¼í•´ í™•ì‚°ì„ ë§‰ê¸° ìœ„í•´ ìš°ì„  ìˆ¨ê¸´ ë’¤ ê²€í† í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.\n\nì‹ ê³  ë‚´ìš©ê³¼ ì‹ ê³ ìž ì •ë³´ëŠ” ìš´ì˜ ì—…ë¬´ì— í•„ìš”í•œ ë²”ìœ„ì—ì„œë§Œ í™•ì¸í•©ë‹ˆë‹¤. ê³„ì • ì •ë³´ ì²˜ë¦¬ì™€ ë³´ê´€ì— ê´€í•œ ìƒì„¸í•œ ë‚´ìš©ì€ ê°œì¸ì •ë³´ ì²˜ë¦¬ë°©ì¹¨ì—ì„œ ì•ˆë‚´í•©ë‹ˆë‹¤. ê¸´ê¸‰í•œ ìœ„í˜‘ì´ë‚˜ ì•ˆì „ ë¬¸ì œê°€ ìžˆìœ¼ë©´ ì‹ ê³ ì™€ í•¨ê»˜ íšŒì› ë¬¸ì˜ë¡œ ì•Œë ¤ ì£¼ì„¸ìš”.', createdAt: '2026-11-17T09:00:00.000Z', published: true, pinned: false }
-  ]
-};
-
-function loadAdminOperations() {
-  const empty = JSON.parse(JSON.stringify(seedAdminOperations));
-  Object.keys(empty).forEach((key) => { if (Array.isArray(empty[key])) empty[key] = []; });
-  return empty;
-}
-const adminOperations = loadAdminOperations();
-let editingAnnouncementId = null;
-const homeTalkExamples = [];
-const homeSuggestionExamples = [];
-
-function boardOpenTalkPosts() {
-  const actual = adminOperations.openTalkPosts.filter((post) => post.status === 'ê³µê°œ').sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  return [...actual, ...homeTalkExamples.slice(0, Math.max(0, 5 - actual.length))];
-}
-
-function homeTalkPosts() { return boardOpenTalkPosts().slice(0, 5); }
-
-function boardTopicSuggestions() {
-  const actual = [...adminOperations.topicSuggestions].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  return [...actual, ...homeSuggestionExamples.slice(0, Math.max(0, 5 - actual.length))];
-}
-
-function getDemoAnonymousAlias() {
-  return 'ìµëª…';
-}
-
-async function refreshCommunityFromSupabase() {
-  if (!memberAuth) return;
-  const authenticated = isMemberSignedIn();
-  const talkFields = authenticated ? 'id,author_id,author_nickname,category,title,body,status,created_at' : 'id,author_nickname,category,title,status,created_at';
-  const [{ data: talkRows, error: talkError }, { data: suggestionRows, error: suggestionError }] = await Promise.all([
-    memberAuth.from('open_talk_posts').select(talkFields).eq('status','published').order('created_at',{ascending:false}).limit(100),
-    memberAuth.from('topic_suggestions').select(authenticated ? 'id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id' : 'id,author_nickname,category,title,status,created_at').in('status',['pending','approved']).order('created_at',{ascending:false}).limit(100)
-  ]);
-  if (talkError) console.warn('ìžìœ ê²Œì‹œíŒ ëª©ë¡ ë™ê¸°í™” ì‹¤íŒ¨:',talkError.message);
-  else adminOperations.openTalkPosts=(talkRows||[]).map(row=>({id:row.id,category:row.category,title:row.title,body:row.body||'',author:row.author_nickname||'ìµëª…',memberRef:row.author_id||'',status:'ê³µê°œ',createdAt:row.created_at,comments:[]}));
-  if (suggestionError) console.warn('ì£¼ì œ ì œì•ˆ ëª©ë¡ ë™ê¸°í™” ì‹¤íŒ¨:',suggestionError.message);
-  else adminOperations.topicSuggestions=(suggestionRows||[]).map(row=>({id:row.id,category:row.category,title:row.title,rationale:row.rationale||'',forText:row.for_text||'',againstText:row.against_text||'',sender:row.author_nickname || 'ì°¸ì—¬ìž',memberRef:row.author_id||'',interestCount:0,status:row.status==='pending'?'ê²€í†  ëŒ€ê¸°':row.status,createdAt:row.created_at}));
-  if (authenticated) {
-    const {data:ownInterests}=await memberAuth.from('topic_suggestion_interests').select('suggestion_id').eq('user_id',memberSession.user.id);
-    memberInterestedSuggestions.clear(); (ownInterests||[]).forEach(x=>memberInterestedSuggestions.add(x.suggestion_id));
-  }
-  const {data:counts}=await memberAuth.rpc('get_topic_suggestion_counts');
-  communitySuggestionCounts = new Map((counts || []).map(x => [x.suggestion_id, Number(x.interest_count)]));
-  for (const item of adminOperations.topicSuggestions) item.interestCount = communitySuggestionCounts.get(item.id) || 0;
-  renderHomeCommunityBoard(); renderOpenTalkList(); renderTopicSuggestions();
-}
-
-
-const communityPageSize = 15;
-let communitySuggestionCounts = new Map();
-const communityPages = {
-  'open-talk': { prefix: 'openTalk', table: 'open_talk_posts', page: 1, query: '', scope: 'title', request: 0, rows: [] },
-  suggestions: { prefix: 'topicSuggestion', table: 'topic_suggestions', page: 1, query: '', scope: 'title', request: 0, rows: [] }
-};
-
-function renderOpenTalkList() { return loadCommunityPage('open-talk'); }
-function renderTopicSuggestions() { return loadCommunityPage('suggestions'); }
-
-async function loadCommunityPage(board) {
-  const state = communityPages[board];
-  const view = document.getElementById(state.prefix + (board === 'open-talk' ? 'View' : 'sView'));
-  if (!memberAuth || view.classList.contains('hidden')) return;
-  const talk = board === 'open-talk';
-  const signedIn = isMemberSignedIn();
-  const request = ++state.request;
-  const list = document.getElementById(state.prefix + 'List');
-  const tools = view.querySelector('[data-board-tools]');
-  const pager = tools.querySelector('[data-board-pages]');
-  const search = tools.querySelector('form');
-  const count = document.getElementById(state.prefix + 'Count');
-  const bodyOption = search.elements.scope.querySelector('option[value="content"]');
-  bodyOption.disabled = !signedIn;
-  bodyOption.textContent = signedIn ? 'ì œëª©+ë‚´ìš©' : 'ì œëª©+ë‚´ìš© (ë¡œê·¸ì¸ í•„ìš”)';
-  if (!signedIn && state.scope === 'content') {
-    state.scope = search.elements.scope.value = 'title';
-    state.page = 1;
-  }
-  let rows = [];
-  let total = 0;
-  const fields = 'id,author_nickname,category,title,status,created_at';
-  const displayedAlias = 'ì°¸ì—¬ìž';
-  const publicRows = (options) => {
-    const query = memberAuth.from(state.table).select(fields, options);
-    return talk ? query.eq('status', 'published') : query.in('status', ['pending', 'approved']);
-  };
-  let query = publicRows({ count: 'exact' });
-  let highlighted = [];
-  if (!state.query) {
-    const {data: scores} = await memberAuth.rpc('get_community_highlights', {p_board: board});
-    if (request !== state.request) return;
-    if (scores?.length) {
-      const {data: rankedRows} = await publicRows().in('id', scores.map(row => row.post_id));
-      if (request !== state.request) return;
-      const byId = new Map((rankedRows || []).map(row => [row.id,row]));
-      highlighted = scores.filter(row => byId.has(row.post_id)).map((row, index) => ({
-        ...byId.get(row.post_id), rank:index+1, score:Number(row.score)
-      }));
-      if (highlighted.length) query = query.not('id','in','(' + highlighted.map(row => row.id).join(',') + ')');
-    }
-  }
-  if (state.query) {
-    // Quote the OR operands using PostgREST's quoted-value syntax.
-    const value = '%' + state.query.replace(/[\\%_*]/g, character => '\\' + character) + '%';
-    if (state.scope === 'content') {
-      const columns = talk ? ['title','body'] : ['title','rationale','for_text','against_text'];
-      query = query.or(columns.map(column => column + '.ilike.' + JSON.stringify(value)).join(','));
-    } else {
-      query = query.ilike(state.scope === 'nickname' ? 'author_nickname' : 'title', value);
-    }
-  }
-  const start = Math.max(0, (state.page - 1) * communityPageSize - highlighted.length);
-  const size = state.page === 1 ? communityPageSize - highlighted.length : communityPageSize;
-  const result = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).range(start, start + size - 1);
-  if (request !== state.request) return;
-  if (result.error) {
-    count.textContent = '';
-    pager.replaceChildren();
-    list.innerHTML = '<div class="community-empty">ëª©ë¡ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆì–´ìš”. ê²€ìƒ‰í•˜ê±°ë‚˜ íŽ˜ì´ì§€ë¥¼ ë‹¤ì‹œ ì—´ì–´ ì£¼ì„¸ìš”.</div>';
-    return;
-  }
-  total = (result.count ?? 0) + highlighted.length;
-  rows = state.page === 1 ? [...highlighted, ...(result.data || [])] : (result.data || []);
-  const pages = Math.max(1, Math.ceil(total / communityPageSize));
-  if (state.page > pages) {
-    state.page = pages;
-    return loadCommunityPage(board);
-  }
-  const source = talk ? adminOperations.openTalkPosts : adminOperations.topicSuggestions;
-  const previous = new Map([...state.rows, ...source].map(item => [item.id, item]));
-  state.rows = rows.map(row => {
-    const base = { ...previous.get(row.id), id:row.id, title:row.title, category:row.category, createdAt:row.created_at, rank:row.rank, score:row.score };
-    return talk
-      ? { ...base, author:row.author_nickname || displayedAlias, status:'ê³µê°œ', comments:base.comments || [] }
-      : { ...base, sender:row.author_nickname || displayedAlias, status:row.status === 'pending' ? 'ê²€í†  ëŒ€ê¸°' : row.status, interestCount:row.score ?? communitySuggestionCounts.get(row.id) ?? base.interestCount ?? 0 };
-  });
-  if (talk) drawOpenTalkList(state.rows, total);
-  else drawTopicSuggestions(state.rows, total);
-  if (state.query && !total) list.textContent = 'ê²€ìƒ‰ ê²°ê³¼ê°€ ì—†ì–´ìš”.';
-  const startPage = Math.max(1, Math.min(state.page - 2, pages - 4));
-  const pageButtons = [];
-  if (state.page > 1) pageButtons.push('<button type="button" data-board-page="' + (state.page - 1) + '">ì´ì „</button>');
-  for (let page = startPage; page <= Math.min(pages, startPage + 4) && pages > 1; page++) {
-    pageButtons.push('<button type="button" data-board-page="' + page + '" ' + (page === state.page ? 'aria-current="page"' : '') + '>' + page + '</button>');
-  }
-  if (state.page < pages) pageButtons.push('<button type="button" data-board-page="' + (state.page + 1) + '">ë‹¤ìŒ</button>');
-  pager.innerHTML = pageButtons.join('');
-}
-
-function setCommunityComposer(button, open) {
-  const card = document.getElementById(button.getAttribute('aria-controls'));
-  card.classList.toggle('hidden', !open);
-  button.setAttribute('aria-expanded', String(open));
-  if (open) {
-    card.focus({ preventScroll: true });
-    card.scrollIntoView({ block: 'start' });
-  }
-}
-
-document.querySelectorAll('[data-board-tools]').forEach(tools => {
-  const board = tools.dataset.boardTools;
-  const state = communityPages[board];
-  const form = tools.querySelector('form');
-  const clear = form.querySelector('[data-board-clear]');
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    state.query = form.elements.query.value.trim();
-    state.scope = form.elements.scope.value;
-    state.page = 1;
-    clear.hidden = !state.query;
-    loadCommunityPage(board);
-  });
-  clear.addEventListener('click', () => {
-    form.reset();
-    state.query = '';
-    state.scope = 'title';
-    state.page = 1;
-    clear.hidden = true;
-    loadCommunityPage(board);
-  });
-  tools.addEventListener('click', event => {
-    const page = event.target.closest('[data-board-page]');
-    if (page) {
-      state.page = Number(page.dataset.boardPage);
-      loadCommunityPage(board);
-      document.getElementById(state.prefix + 'List').scrollIntoView({ block: 'start' });
-    }
-    const write = event.target.closest('[data-board-write]');
-    if (write) setCommunityComposer(write, write.getAttribute('aria-expanded') !== 'true');
-  });
-});
-
-function communityRankBadge(item, label) {
-  return item.rank ? `<strong class="suggestion-status">${label} ${item.rank}ìœ„ Â· ${item.score}</strong>` : '';
-}
-
-function drawOpenTalkList(posts, total) {
-  const list = document.querySelector('#openTalkList');
-  document.querySelector('#openTalkCount').textContent = total + 'ê°œ ê¸€';
-  list.innerHTML = posts.map((post) => `<article class="open-talk-card open-talk-list-row"><div class="open-talk-meta"><span >${escapeAdminHtml(post.category)}</span>${communityRankBadge(post, 'ê³µê°')}${post.sample ? '<em class="suggestion-status">ì˜ˆì‹œ</em>' : ''}<time>${new Date(post.createdAt).toLocaleDateString('ko-KR')}</time></div><button type="button" class="open-talk-title-button" data-open-talk-open="${escapeAdminHtml(post.id)}">${escapeAdminHtml(post.title)} <span>ìƒì„¸ ë³´ê¸° â†’</span></button><div class="open-talk-row-foot">${post.sample ? 'ì˜ˆì‹œ ê¸€' : escapeAdminHtml(post.author)} Â· ëŒ“ê¸€ ${(post.comments || []).length}ê°œ</div></article>`).join('') || '<div class="community-empty">ì•„ì§ ê³µê°œëœ ê¸€ì´ ì—†ìŠµë‹ˆë‹¤. ì²« ëŒ€í™”ë¥¼ ì‹œìž‘í•´ ë³´ì„¸ìš”.</div>';
-}
-
-async function openOpenTalkDetail(id) {
-  if (!isMemberSignedIn()) { openLogin(() => openOpenTalkDetail(id)); return; }
-  let post = boardOpenTalkPosts().find((item) => item.id === id) || communityPages['open-talk'].rows.find(item => item.id === id);
-  const {data:fullPost,error:postError}=await memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at').eq('id',id).maybeSingle();
-  if(postError||!fullPost){showUserActionToast('ê²Œì‹œê¸€ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.');return;}
-  const {data:comments}=await memberAuth.from('open_talk_comments').select('id,author_nickname,body,created_at').eq('post_id',id).eq('status','published').order('created_at');
-  post={...post,id:fullPost.id,category:fullPost.category,title:fullPost.title,body:fullPost.body,author:fullPost.author_nickname,memberRef:fullPost.author_id,createdAt:fullPost.created_at,comments:(comments||[]).map(x=>({author:x.author_nickname,text:x.body,id:x.id}))};
-  communityPages['open-talk'].rows = communityPages['open-talk'].rows.map(item => item.id === id ? post : item);
-  adminOperations.openTalkPosts=adminOperations.openTalkPosts.map(x=>x.id===id?post:x);
-  if (!post) return;
-  document.querySelector('#openTalkBoardContent').classList.add('hidden');
-  const detail = document.querySelector('#openTalkDetail');
-  detail.classList.remove('hidden');
-  detail.dataset.openTalkId = post.id;
-  detail.innerHTML = `<button type="button" class="announcement-detail-back" data-open-talk-detail-back>â† ìžìœ ê²Œì‹œíŒ ëª©ë¡</button><div class="open-talk-detail-card"><div class="open-talk-meta"><span>${escapeAdminHtml(post.category)}</span><b>${post.sample ? 'ì˜ˆì‹œ ê¸€' : escapeAdminHtml(post.author)}</b><time>${new Date(post.createdAt).toLocaleDateString('ko-KR')}</time></div><h1>${escapeAdminHtml(post.title)}</h1>${post.sample ? '<p class="suggestion-example-note">í™”ë©´ êµ¬ì„±ì„ ìœ„í•œ ì˜ˆì‹œ ê¸€ìž…ë‹ˆë‹¤.</p>' : ''}<p class="open-talk-detail-body">${escapeAdminHtml(post.body)}</p><div class="open-talk-reaction-mount"></div><div class="open-talk-detail-comments"><h2>ëŒ“ê¸€ ${(post.comments || []).length}ê°œ</h2>${(post.comments || []).map((comment) => `<p><b>${escapeAdminHtml(comment.author)}</b>${escapeAdminHtml(comment.text)}</p>`).join('') || '<p class="home-no-comments">ì•„ì§ ëŒ“ê¸€ì´ ì—†ìŠµë‹ˆë‹¤.</p>'}</div>${post.sample ? '' : `<form class="open-talk-comment-form"><input name="comment" maxlength="500" required placeholder="ëŒ“ê¸€ ë‚¨ê¸°ê¸° Â· ë‹‰ë„¤ìž„ ê³µê°œ"/><button type="submit">ë“±ë¡</button></form><button type="button" class="open-talk-report" data-open-talk-report>ì‹ ê³ í•˜ê¸°</button>`}</div>`;
-  detail.querySelector('.open-talk-reaction-mount').append(createReactionBar('talk', post.id));
-  refreshPostReactions(detail, 'talk');
-}
-
-function drawTopicSuggestions(suggestions, total) {
-  const list = document.querySelector('#topicSuggestionList');
-  const interested = memberInterestedSuggestions;
-  document.querySelector('#topicSuggestionCount').textContent = total + 'ê°œ ì œì•ˆ';
-  list.innerHTML = suggestions.map((item) => `<article class="topic-suggestion-row"><div class="open-talk-meta"><span >${escapeAdminHtml(item.category)}</span>${communityRankBadge(item, 'ê´€ì‹¬')}${item.sample ? '<em class="suggestion-status">ì˜ˆì‹œ</em>' : ''}<time>${new Date(item.createdAt).toLocaleDateString('ko-KR')}</time></div><button type="button" class="topic-suggestion-title" data-topic-suggestion-open="${escapeAdminHtml(item.id)}">${escapeAdminHtml(item.title)} <span>ìƒì„¸ ë³´ê¸° â†’</span></button><div class="suggestion-footer"><small>${item.sample ? 'ì˜ˆì‹œ ì œì•ˆ' : escapeAdminHtml(item.sender || 'ì°¸ì—¬ìž')}</small><button type="button" data-interest-id="${escapeAdminHtml(item.id)}" ${interested.has(item.id) ? 'class="interested"' : ''} ${item.sample || item.status !== 'ê²€í†  ëŒ€ê¸°' || Date.now() >= Date.parse(item.createdAt) + 15 * 86400000 ? 'disabled' : ''}>íˆ¬í‘œí•´ ë³´ê³  ì‹¶ì–´ìš” Â· ${item.interestCount}</button></div></article>`).join('') || '<div class="community-empty">ì•„ì§ ë“±ë¡ëœ ì œì•ˆì´ ì—†ìŠµë‹ˆë‹¤.</div>';
-}
-
-async function openTopicSuggestionDetail(id) {
-  if (!isMemberSignedIn()) { openLogin(() => openTopicSuggestionDetail(id)); return; }
-  let item = boardTopicSuggestions().find((suggestion) => suggestion.id === id) || communityPages.suggestions.rows.find(suggestion => suggestion.id === id);
-  const {data:row,error}=await memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at').eq('id',id).maybeSingle();
-  if(error||!row){showUserActionToast('ì œì•ˆ ë‚´ìš©ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.');return;}
-  const {data:count}=await memberAuth.rpc('get_topic_suggestion_count',{p_suggestion_id:id});
-  item={...item,id:row.id,category:row.category,title:row.title,rationale:row.rationale,forText:row.for_text,againstText:row.against_text,sender:row.author_nickname || 'ì°¸ì—¬ìž',memberRef:row.author_id,status:row.status==='pending'?'ê²€í†  ëŒ€ê¸°':row.status,createdAt:row.created_at,qualifiedAt:row.qualified_at,candidateId:row.candidate_id,interestCount:Number(count)||0};
-  communityPages.suggestions.rows = communityPages.suggestions.rows.map(suggestion => suggestion.id === id ? item : suggestion);
-  adminOperations.topicSuggestions=adminOperations.topicSuggestions.map(x=>x.id===id?item:x);
-  if (!item) return;
-  const interested = memberInterestedSuggestions;
-  const publishedTopic = item.status === 'approved' && item.candidateId && (await loadPublishedTopics()).find(topic => topic.topicUuid === item.candidateId);
-  document.querySelector('#topicSuggestionBoardContent').classList.add('hidden');
-  const detail = document.querySelector('#topicSuggestionDetail');
-  detail.classList.remove('hidden');
-  detail.innerHTML = `<button type="button" class="announcement-detail-back" data-suggestion-detail-back>â† ì œì•ˆ ëª©ë¡</button><div class="topic-suggestion-detail-card"><div class="open-talk-meta"><span>${escapeAdminHtml(item.category)}</span><b>${item.sample ? 'ì˜ˆì‹œ ì œì•ˆ' : escapeAdminHtml(item.sender || 'ì°¸ì—¬ìž')}</b><time>${new Date(item.createdAt).toLocaleDateString('ko-KR')}</time></div><h1>${escapeAdminHtml(item.title)}</h1>${item.sample ? '<p class="suggestion-example-note">í™”ë©´ êµ¬ì„±ì„ ìœ„í•œ ì˜ˆì‹œ ì œì•ˆìž…ë‹ˆë‹¤.</p>' : ''}<p class="suggestion-detail-rationale">${escapeAdminHtml(item.rationale)}</p><div class="suggestion-balance"><p><b>ê°€ëŠ¥í•œ ì°¬ì„± ê´€ì </b>${escapeAdminHtml(item.forText)}</p><p><b>ê°€ëŠ¥í•œ ë°˜ëŒ€ ê´€ì </b>${escapeAdminHtml(item.againstText)}</p></div><div class="suggestion-footer"><small>${item.status === 'approved' ? (publishedTopic ? 'íˆ¬í‘œ ì—´ë¦¼' : 'ì±„íƒ Â· ê³µê°œ ì˜ˆì •') : item.qualifiedAt ? 'ëª©í‘œ ë‹¬ì„± Â· ê²€í†  ëŒ€ê¸°' : `ì°¸ì—¬ ${item.interestCount}ëª… / ëª©í‘œ 10ëª… Â· ${Math.max(0, Math.ceil((Date.parse(item.createdAt) + 15 * 86400000 - Date.now()) / 86400000))}ì¼ ë‚¨ìŒ`}</small><button type="button" data-interest-id="${escapeAdminHtml(item.id)}" ${interested.has(item.id) ? 'class="interested"' : ''} ${item.sample || item.status !== 'ê²€í†  ëŒ€ê¸°' ? 'disabled' : ''}>${interested.has(item.id) ? 'ê´€ì‹¬ í‘œì‹œë¨' : 'íˆ¬í‘œí•´ ë³´ê³  ì‹¶ì–´ìš”'} Â· ${item.interestCount}</button></div></div>`;
-  if (publishedTopic) {
-    const link = document.createElement('a');
-    const url = new URL(memberAppRootUrl);
-    url.searchParams.set('share', publishedTopic.topicUuid);
-    link.href = url.href;
-    link.textContent = 'íˆ¬í‘œ ì—´ê¸°';
-    detail.querySelector('.suggestion-footer').append(link);
-  }
-}
-
-async function toggleTopicSuggestionInterest(id) {
-  if (!isMemberSignedIn()) { openLogin(() => toggleTopicSuggestionInterest(id)); return; }
-  const item = adminOperations.topicSuggestions.find((suggestion) => suggestion.id === id) || communityPages.suggestions.rows.find(suggestion => suggestion.id === id);
-  if (!item || item.status !== 'ê²€í†  ëŒ€ê¸°' || Date.now() >= Date.parse(item.createdAt) + 15 * 86400000) return;
-  const {data:existing}=await memberAuth.from('topic_suggestion_interests').select('suggestion_id').eq('suggestion_id',id).eq('user_id',memberSession.user.id).maybeSingle();
-  if(existing){const {error}=await memberAuth.from('topic_suggestion_interests').delete().eq('suggestion_id',id).eq('user_id',memberSession.user.id);if(error){showUserActionToast(`ê´€ì‹¬ í‘œì‹œë¥¼ ì·¨ì†Œí•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}memberInterestedSuggestions.delete(id);item.interestCount=Math.max(0,item.interestCount-1);}
-  else {const {error}=await memberAuth.from('topic_suggestion_interests').insert({suggestion_id:id,user_id:memberSession.user.id});if(error){showUserActionToast(`ê´€ì‹¬ í‘œì‹œë¥¼ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}memberInterestedSuggestions.add(id);item.interestCount+=1;}
-  communitySuggestionCounts.set(id, item.interestCount);
-  renderHomeCommunityBoard();
-  renderTopicSuggestions();
-  if (!document.querySelector('#topicSuggestionDetail').classList.contains('hidden')) openTopicSuggestionDetail(id);
-}
-
-function renderCommunityAccess() {
-  const signedIn = isMemberSignedIn();
-  [
-    ['#openTalkForm', '#openTalkLoginButton'],
-    ['#topicSuggestionForm', '#topicSuggestionLoginButton']
-  ].forEach(([formSelector, buttonSelector]) => {
-    const form = document.querySelector(formSelector);
-    const button = document.querySelector(buttonSelector);
-    if (form) form.classList.toggle('hidden', !signedIn);
-    if (button) button.classList.toggle('hidden', signedIn);
-  });
-}
-
-const activeHomeBoardCategories = { 'open-talk': 'ì „ì²´', suggestions: 'ì „ì²´' };
-
-function renderHomeCommunityBoard() {
-  const talkCategoryBar = document.querySelector('#homeOpenTalkCategories');
-  const suggestionCategoryBar = document.querySelector('#homeSuggestionCategories');
-  const openTalkBoard = document.querySelector('#homeOpenTalkBoard');
-  const suggestionsBoard = document.querySelector('#homeSuggestionsBoard');
-  if (!talkCategoryBar || !suggestionCategoryBar || !openTalkBoard || !suggestionsBoard) return;
-  const allTalkPosts = homeTalkPosts();
-  const allSuggestions = boardTopicSuggestions().slice(0, 5);
-  document.querySelector('#homeOpenTalkCount').textContent = String(allTalkPosts.length);
-  document.querySelector('#homeSuggestionCount').textContent = String(allSuggestions.length);
-  const talkCategories = ['ì „ì²´', ...new Set(allTalkPosts.map((post) => post.category).filter(Boolean))];
-  const suggestionCategories = ['ì „ì²´', ...new Set(allSuggestions.map((item) => item.category).filter(Boolean))];
-  if (!talkCategories.includes(activeHomeBoardCategories['open-talk'])) activeHomeBoardCategories['open-talk'] = 'ì „ì²´';
-  if (!suggestionCategories.includes(activeHomeBoardCategories.suggestions)) activeHomeBoardCategories.suggestions = 'ì „ì²´';
-  const makeCategoryButtons = (board, categories, selected) => categories.map((category) => `<button type="button" data-home-board-category="${board}" data-home-category="${escapeAdminHtml(category)}" class="${selected === category ? 'active' : ''}" aria-pressed="${selected === category}">${escapeAdminHtml(category)}</button>`).join('');
-  talkCategoryBar.innerHTML = makeCategoryButtons('open-talk', talkCategories, activeHomeBoardCategories['open-talk']);
-  suggestionCategoryBar.innerHTML = makeCategoryButtons('suggestions', suggestionCategories, activeHomeBoardCategories.suggestions);
-  const filteredTalk = allTalkPosts.filter((post) => activeHomeBoardCategories['open-talk'] === 'ì „ì²´' || post.category === activeHomeBoardCategories['open-talk']).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  const filteredSuggestions = allSuggestions.filter((item) => activeHomeBoardCategories.suggestions === 'ì „ì²´' || item.category === activeHomeBoardCategories.suggestions).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  const unavailable = new Set(adminOperations.reports.filter((item) => item.issueId === 'open-talk' && item.postStatus !== 'ê³µê°œ').map((item) => item.postId));
-  openTalkBoard.innerHTML = filteredTalk.filter((post) => !unavailable.has(post.id)).map((post) => `<article class="home-suggestion-row home-talk-row"><div class="home-suggestion-row-meta"><span>${escapeAdminHtml(post.category)}</span>${post.sample ? '<em>ì˜ˆì‹œ</em>' : `<small>${escapeAdminHtml(post.author || 'ì°¸ì—¬ìž')}</small>`}</div><button type="button" class="home-suggestion-title" data-open-talk-open="${escapeAdminHtml(post.id)}">${escapeAdminHtml(post.title)}</button><span class="home-talk-comment-count">${post.sample ? 'ì˜ˆì‹œ ê¸€' : 'ëŒ“ê¸€'} Â· ${(post.comments || []).length}</span></article>`).join('') || '<div class="community-empty">ì´ ë¶„ì•¼ì— ì•„ì§ ê¸€ì´ ì—†ìŠµë‹ˆë‹¤.</div>';
-  const interested = memberInterestedSuggestions;
-  suggestionsBoard.innerHTML = filteredSuggestions.map((item) => `<article class="home-suggestion-row"><div class="home-suggestion-row-meta"><span>${escapeAdminHtml(item.category)}</span>${item.sample ? '<em>ì˜ˆì‹œ</em>' : `<small>${escapeAdminHtml(item.sender || 'ì°¸ì—¬ìž')}</small>`}</div><button type="button" class="home-suggestion-title" data-topic-suggestion-open="${escapeAdminHtml(item.id)}">${escapeAdminHtml(item.title)}</button><button type="button" class="home-suggestion-interest" data-interest-id="${escapeAdminHtml(item.id)}" ${interested.has(item.id) ? 'class="interested"' : ''} ${item.sample || item.status !== 'ê²€í†  ëŒ€ê¸°' ? 'disabled' : ''}>íˆ¬í‘œí•´ ë³´ê³  ì‹¶ì–´ìš” Â· ${item.interestCount}</button></article>`).join('') || '<div class="community-empty">ì´ ë¶„ì•¼ì— ì•„ì§ ì œì•ˆì´ ì—†ìŠµë‹ˆë‹¤.</div>';
-}
-
-function showHomeCommunityBoard(board) {
-  homeView.classList.remove('hidden');
-  pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); archiveView.classList.add('hidden');
-  openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); adminView.classList.add('hidden');
-  closeSiteMap();
-  pushAppRoute('home', { hash: '#communityBoards' });
-  setTopNavActive(board === 'open-talk' ? 'open-talk' : 'suggestions');
-  renderHomeCommunityBoard();
-  const target = document.querySelector(board === 'open-talk' ? '#homeOpenTalkHeading' : '#homeSuggestionsHeading');
-  window.scrollTo({ top: target.offsetTop - 70, behavior: 'smooth' });
-}
-document.querySelector('#communityBoards').addEventListener('click', (event) => {
-  const talkButton = event.target.closest('[data-open-talk-open]');
-  if (talkButton) {
-    showCommunitySubpage('open-talk');
-    openOpenTalkDetail(talkButton.dataset.openTalkOpen);
-    window.scrollTo({ top: 0, behavior: 'instant' });
-    return;
-  }
-  const detailButton = event.target.closest('[data-topic-suggestion-open]');
-  if (detailButton) {
-    showCommunitySubpage('suggestions');
-    openTopicSuggestionDetail(detailButton.dataset.topicSuggestionOpen);
-    window.scrollTo({ top: 0, behavior: 'instant' });
-    return;
-  }
-  const button = event.target.closest('[data-home-category]');
-  if (button) {
-    activeHomeBoardCategories[button.dataset.homeBoardCategory] = button.dataset.homeCategory;
-    renderHomeCommunityBoard();
-    return;
-  }
-  const toggle = event.target.closest('[data-home-comments-toggle]');
-  if (!toggle) return;
-  const comments = toggle.closest('.home-board-post').querySelector('.home-board-comments');
-  const isHidden = comments.classList.toggle('hidden');
-  toggle.innerHTML = isHidden ? 'ëŒ“ê¸€ ë³´ê¸° <span>âŒ„</span>' : 'ëŒ“ê¸€ ì ‘ê¸° <span>âŒƒ</span>';
-});
-document.querySelector('#communityBoards').addEventListener('submit', async (event) => {
-  const form = event.target.closest('.open-talk-comment-form');
-  if (!form) return;
-  event.preventDefault();
-  if (!isMemberSignedIn()) { openLogin(); return; }
-  const post = adminOperations.openTalkPosts.find((item) => item.id === form.closest('[data-open-talk-id]')?.dataset.openTalkId);
-  const text = new FormData(form).get('comment')?.trim();
-  if (!post || !text) return;
-  const {error}=await memberAuth.from('open_talk_comments').insert({post_id:post.id,author_id:memberSession.user.id,author_nickname:getMemberNickname(),body:text});
-  if(error){showUserActionToast(`ëŒ“ê¸€ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-  post.comments ||= []; post.comments.push({ author: getMemberNickname(), text });
-  renderHomeCommunityBoard();
-  renderOpenTalkList();
-});
-document.querySelector('#communityBoards').addEventListener('click', (event) => {
-  const interestButton = event.target.closest('[data-interest-id]');
-  if (!interestButton) return;
-  toggleTopicSuggestionInterest(interestButton.dataset.interestId);
-});
-
-document.querySelectorAll('[data-community-home]').forEach((button) => button.addEventListener('click', () => {
-  goBackWithinApp();
-}));
-document.querySelector('#openTalkForm').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (!isMemberSignedIn()) { openLogin(); return; }
-  const form = event.currentTarget; const values = Object.fromEntries(new FormData(form).entries());
-  const {data,error}=await memberAuth.from('open_talk_posts').insert({author_id:memberSession.user.id,author_nickname:getMemberNickname(),category:values.category,title:values.title.trim(),body:values.body.trim()}).select('id,created_at').single();
-  if(error){showUserActionToast(`ê¸€ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-  adminOperations.openTalkPosts.unshift({ id:data.id, category: values.category, title: values.title.trim(), body: values.body.trim(), author:getMemberNickname(), memberRef:memberSession.user.id,status:'ê³µê°œ',createdAt:data.created_at,comments:[] });
-  form.reset(); document.querySelector('[data-board-tools="open-talk"] [data-board-clear]').click(); setCommunityComposer(document.querySelector('[data-board-tools="open-talk"] [data-board-write]'), false); renderHomeCommunityBoard(); showUserActionToast('ê¸€ì´ ê²Œì‹œëìŠµë‹ˆë‹¤.');
-});
-document.querySelector('#openTalkLoginButton').addEventListener('click', () => openLogin(() => {
-  renderCommunityAccess();
-  document.querySelector('#openTalkTitle').focus();
-}));
-document.querySelector('#topicSuggestionLoginButton').addEventListener('click', () => openLogin(() => {
-  renderCommunityAccess();
-  document.querySelector('#suggestionTitle').focus();
-}));
-
-document.querySelector('#openTalkList').addEventListener('submit', async (event) => {
-  const form = event.target.closest('.open-talk-comment-form'); if (!form) return;
-  event.preventDefault();
-  if (!isMemberSignedIn()) { openLogin(); return; }
-  const card = form.closest('[data-open-talk-id]'); const post = [...adminOperations.openTalkPosts, ...communityPages['open-talk'].rows].find((item) => item.id === card.dataset.openTalkId);
-  const text = new FormData(form).get('comment')?.trim(); if (!post || !text) return;
-  const {error}=await memberAuth.from('open_talk_comments').insert({post_id:post.id,author_id:memberSession.user.id,author_nickname:getMemberNickname(),body:text});
-  if(error){showUserActionToast(`ëŒ“ê¸€ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-  post.comments ||= []; post.comments.push({ author: getMemberNickname(), text }); renderOpenTalkList(); renderHomeCommunityBoard();
-});
-document.querySelector('#openTalkList').addEventListener('click', (event) => {
-  const detailButton = event.target.closest('[data-open-talk-open]');
-  if (detailButton) { openOpenTalkDetail(detailButton.dataset.openTalkOpen); window.scrollTo({ top: 0, behavior: 'instant' }); return; }
-  if (event.target.closest('[data-open-talk-report]')) {
-    if (!isMemberSignedIn()) { openLogin(); return; }
-    const card = event.target.closest('[data-open-talk-id]'); const post = [...adminOperations.openTalkPosts, ...communityPages['open-talk'].rows].find((item) => item.id === card.dataset.openTalkId);
-    pendingReportContext = { issueId: 'open-talk', postId: post.id, postTitle: post.title, author: post.author, memberRef: post.memberRef };
-    document.querySelector('#reportTargetTitle').textContent = `â€œ${post.title}â€ Â· ${post.author}`; document.querySelector('#userReportForm').reset(); document.querySelector('#userReportDialog').showModal();
-  }
-});
-document.querySelector('#openTalkDetail').addEventListener('click', (event) => {
-  if (event.target.closest('[data-open-talk-detail-back]')) {
-    document.querySelector('#openTalkDetail').classList.add('hidden');
-    document.querySelector('#openTalkBoardContent').classList.remove('hidden');
-    return;
-  }
-  if (event.target.closest('[data-open-talk-report]')) {
-    if (!isMemberSignedIn()) { openLogin(); return; }
-    const post = [...adminOperations.openTalkPosts, ...communityPages['open-talk'].rows].find((item) => item.id === document.querySelector('#openTalkDetail').dataset.openTalkId);
-    if (!post) return;
-    pendingReportContext = { issueId: 'open-talk', postId: post.id, postTitle: post.title, author: post.author, memberRef: post.memberRef };
-    document.querySelector('#reportTargetTitle').textContent = `â€œ${post.title}â€ Â· ${post.author}`; document.querySelector('#userReportForm').reset(); document.querySelector('#userReportDialog').showModal();
-  }
-});
-document.querySelector('#openTalkDetail').addEventListener('submit', async (event) => {
-  const form = event.target.closest('.open-talk-comment-form');
-  if (!form) return;
-  event.preventDefault();
-  if (!isMemberSignedIn()) { openLogin(); return; }
-  const post = [...adminOperations.openTalkPosts, ...communityPages['open-talk'].rows].find((item) => item.id === document.querySelector('#openTalkDetail').dataset.openTalkId);
-  const text = new FormData(form).get('comment')?.trim();
-  if (!post || !text) return;
-  const {error}=await memberAuth.from('open_talk_comments').insert({post_id:post.id,author_id:memberSession.user.id,author_nickname:getMemberNickname(),body:text});
-  if(error){showUserActionToast(`ëŒ“ê¸€ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-  post.comments ||= []; post.comments.push({ author: getMemberNickname(), text });
-  renderOpenTalkList(); renderHomeCommunityBoard(); openOpenTalkDetail(post.id);
-});
-document.querySelector('#topicSuggestionList').addEventListener('click', (event) => {
-  const detailButton = event.target.closest('[data-topic-suggestion-open]');
-  if (detailButton) { openTopicSuggestionDetail(detailButton.dataset.topicSuggestionOpen); window.scrollTo({ top: 0, behavior: 'instant' }); return; }
-  const interestButton = event.target.closest('[data-interest-id]');
-  if (interestButton) toggleTopicSuggestionInterest(interestButton.dataset.interestId);
-});
-document.querySelector('#topicSuggestionDetail').addEventListener('click', (event) => {
-  if (event.target.closest('[data-suggestion-detail-back]')) {
-    document.querySelector('#topicSuggestionDetail').classList.add('hidden');
-    document.querySelector('#topicSuggestionBoardContent').classList.remove('hidden');
-    return;
-  }
-  const interestButton = event.target.closest('[data-interest-id]');
-  if (interestButton) toggleTopicSuggestionInterest(interestButton.dataset.interestId);
-});
-
-document.querySelector('#topicSuggestionForm').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (!isMemberSignedIn()) { openLogin(); return; }
-  const form = event.currentTarget; const values = Object.fromEntries(new FormData(form).entries());
-  if (/(ì„ ê±°|ëŒ€ì„ |ì´ì„ |ì§€ë°©ì„ ê±°|ê³µì²œ)/.test(values.title)) { showUserActionToast('ì„ ê±° ê´€ë ¨ ì£¼ì œëŠ” ì œì•ˆ ëŒ€ìƒì—ì„œ ì œì™¸ë©ë‹ˆë‹¤.'); return; }
-  const payload={author_id:memberSession.user.id,author_nickname:getMemberNickname(),category:values.category,title:values.title.trim(),rationale:values.rationale.trim(),for_text:values.forText.trim(),against_text:values.againstText.trim()};
-  const {data,error}=await memberAuth.from('topic_suggestions').insert(payload).select('id,created_at').single();
-  if(error){showUserActionToast(`ì œì•ˆì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-  adminOperations.topicSuggestions.unshift({ id:data.id,category:payload.category,title:payload.title,rationale:payload.rationale,forText:payload.for_text,againstText:payload.against_text,sender:getMemberNickname(),memberRef:memberSession.user.id,interestCount:0,status:'ê²€í†  ëŒ€ê¸°',createdAt:data.created_at });
-  form.reset(); document.querySelector('[data-board-tools="suggestions"] [data-board-clear]').click(); setCommunityComposer(document.querySelector('[data-board-tools="suggestions"] [data-board-write]'), false); renderHomeCommunityBoard(); showUserActionToast('ì£¼ì œ ì œì•ˆì„ ì ‘ìˆ˜í–ˆìŠµë‹ˆë‹¤.');
-});
-
-function sortedPublicAnnouncements() {
-  return adminOperations.announcements.filter((item) => item.published).sort((a, b) => Number(b.pinned) - Number(a.pinned) || new Date(b.createdAt) - new Date(a.createdAt));
-}
-
-function renderAnnouncementTicker() {
-  const item = sortedPublicAnnouncements()[0];
-  const title = document.querySelector('#announcementTickerTitle');
-  const ticker = document.querySelector('#announcementTicker');
-  if (!ticker || !title) return;
-  if (!item) {
-    ticker.classList.remove('hidden');
-    title.textContent = 'ê³µì§€ì‚¬í•­ ì „ì²´ ë³´ê¸°';
-    document.querySelector('#announcementTickerDate').textContent = '';
-    delete ticker.dataset.announcementId;
-    return;
-  }
-  ticker.classList.remove('hidden');
-  title.textContent = item.title;
-  document.querySelector('#announcementTickerDate').textContent = new Date(item.createdAt).toLocaleDateString('ko-KR');
-  document.querySelector('#announcementTicker').dataset.announcementId = item.id;
-}
-
-function renderAnnouncementList() {
-  const list = document.querySelector('#announcementList');
-  const items = sortedPublicAnnouncements();
-  list.innerHTML = items.map((item) => `<a class="announcement-row" href="#announcement" data-announcement-id="${escapeAdminHtml(item.id)}"><div class="announcement-row-meta"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><time>${new Date(item.createdAt).toLocaleDateString('ko-KR')}</time>${item.pinned ? '<b>ê³ ì •</b>' : ''}</div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.summary)}</p></a>`).join('') || '<div class="announcement-empty">ê²Œì‹œëœ ê³µì§€ì‚¬í•­ì´ ì—†ìŠµë‹ˆë‹¤.</div>';
-}
-
-function openAnnouncements(id = null, pushHistory = true) {
-  setTopNavActive('announcements');
-  homeView.classList.add('hidden'); pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); archiveView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); adminView.classList.add('hidden');
-  if (pushHistory) pushAppRoute('announcements');
-  announcementsView.classList.remove('hidden');
-  renderAnnouncementList();
-  if (id) openAnnouncementDetail(id); else backAnnouncementList();
-  if (!id && !sortedPublicAnnouncements().length) refreshAnnouncementsFromSupabase();
-  window.scrollTo({ top: 0, behavior: 'instant' });
-}
-
-function openAnnouncementDetail(id, pushHistory = true) {
-  const item = sortedPublicAnnouncements().find((entry) => entry.id === id);
-  if (!item) return backAnnouncementList();
-  if (pushHistory) pushAppRoute('announcements', { noticeId: id });
-  document.querySelector('#announcementListView').classList.add('hidden');
-  const detail = document.querySelector('#announcementDetailView');
-  detail.classList.remove('hidden');
-  detail.innerHTML = `<button type="button" class="announcement-detail-back" id="announcementDetailBack">â† ê³µì§€ ëª©ë¡</button><div class="announcement-row-meta"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><time>${new Date(item.createdAt).toLocaleDateString('ko-KR')}</time></div><h1>${escapeAdminHtml(item.title)}</h1><p class="announcement-lead">${escapeAdminHtml(item.summary)}</p><div class="announcement-body">${escapeAdminHtml(item.body)}</div>`;
-}
-
-function backAnnouncementList() {
-  document.querySelector('#announcementDetailView').classList.add('hidden');
-  document.querySelector('#announcementListView').classList.remove('hidden');
-}
-
-document.querySelectorAll('[data-open-announcements]').forEach((link) => link.addEventListener('click', (event) => {
-  event.preventDefault(); closeSiteMap(); document.querySelector('.desktop-nav').classList.remove('mobile-open'); openAnnouncements(link.dataset.announcementId || null);
-}));
-function showPollBoard(pushHistory = true) {
-  closeSiteMap();
-  document.querySelector('.desktop-nav').classList.remove('mobile-open');
-  homeView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); archiveView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); adminView.classList.add('hidden');
-  pollBoardView.classList.remove('hidden');
-  setTopNavActive('polls');
-  renderPollBoard();
-  if (pushHistory) pushAppRoute('poll-board');
-  window.scrollTo({ top: 0, behavior: 'instant' });
-}
-function renderPollBoard() {
-  const list = document.querySelector('#pollBoardList');
-  if (!list) return;
-  list.replaceChildren(...activeIssueIds.map((id, index) => {
-    const issue = issues[id];
-    const row = document.createElement('a');
-    row.className = 'archive-row poll-board-row'; row.href = `?issue=${encodeURIComponent(id)}`; row.dataset.openIssue = id;
-    const main = document.createElement('div'); main.className = 'archive-main';
-    const title = document.createElement('strong'); title.textContent = issue.title;
-    const meta = document.createElement('span'); meta.textContent = `${issue.category} Â· ì§„í–‰ ì¤‘ì¸ íˆ¬í‘œ ${index + 1} / ${activeIssueIds.length} Â· ${formatPollDeadline(issue)} ë§ˆê°`;
-    const summary = document.createElement('small'); summary.textContent = issue.intro;
-    main.append(title, meta, summary);
-    const arrow = document.createElement('div'); arrow.className = 'archive-arrow'; arrow.textContent = 'â†’';
-    row.append(main, arrow); return row;
-  }));
-}
-function showArchiveBoard(pushHistory = true) {
-  closeSiteMap();
-  document.querySelector('.desktop-nav').classList.remove('mobile-open');
-  homeView.classList.add('hidden'); pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); adminView.classList.add('hidden');
-  archiveView.classList.remove('hidden');
-  setTopNavActive('archive');
-  renderEditorialArchives();
-  if (pushHistory) pushAppRoute('archive');
-  window.scrollTo({ top: 0, behavior: 'instant' });
-}
-document.querySelectorAll('[data-open-archive]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); showArchiveBoard(); }));
-document.querySelectorAll('[data-open-poll-board]').forEach((link) => link.addEventListener('click', (event) => { event.preventDefault(); showPollBoard(); }));
-document.querySelector('#pollBoardBackHome').addEventListener('click', goHome);
-document.querySelector('#pollBoardList').addEventListener('click', (event) => {
-  const row = event.target.closest('[data-open-issue]');
-  if (row) { event.preventDefault(); openIssue(row.dataset.openIssue); }
-});
-document.querySelectorAll('.desktop-nav [data-nav-key]:not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board]), .site-map-panel [data-nav-key]:not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board])').forEach((link) => link.addEventListener('click', (event) => {
-  event.preventDefault();
-  const key = link.dataset.navKey;
-  if (key === 'open-talk' || key === 'suggestions') { showHomeCommunityBoard(key); return; }
-  pushAppRoute('home', { hash: link.getAttribute('href') });
-  setTopNavActive(key);
-  closeSiteMap();
-  document.querySelector('.desktop-nav').classList.remove('mobile-open');
-  announcementsView.classList.add('hidden'); archiveView.classList.add('hidden'); pollBoardView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); issueView.classList.add('hidden'); adminView.classList.add('hidden'); homeView.classList.remove('hidden');
-  const target = document.querySelector(link.getAttribute('href'));
-  if (target) requestAnimationFrame(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-}));
-document.querySelectorAll('[data-community-page]').forEach((link) => link.addEventListener('click', (event) => {
-  event.preventDefault();
-  document.querySelector('.desktop-nav').classList.remove('mobile-open');
-  showCommunitySubpage(link.dataset.communityPage);
-}));
-window.addEventListener('scroll', () => {
-  if (homeView.classList.contains('hidden')) return;
-  const sections = [['polls', '#polls'], ['archive', '#archive'], ['principles', '#principles'], ['community', '#guidelines']];
-  let current = 'polls';
-  sections.forEach(([key, selector]) => { const section = document.querySelector(selector); if (section && section.getBoundingClientRect().top <= 150) current = key; });
-  setTopNavActive(current);
-}, { passive: true });
-document.querySelector('#announcementBackHome').addEventListener('click', goHome);
-document.querySelector('#archiveBackHome').addEventListener('click', goHome);
-document.querySelector('#announcementListTop').addEventListener('click', backAnnouncementList);
-document.querySelector('#announcementList').addEventListener('click', (event) => {
-  const link = event.target.closest('[data-announcement-id]'); if (link) { event.preventDefault(); openAnnouncementDetail(link.dataset.announcementId); }
-});
-document.querySelector('#announcementDetailView').addEventListener('click', (event) => { if (event.target.closest('#announcementDetailBack')) goBackWithinApp(); });
-
-function saveAdminOperations() {
-  // Operational records are now persisted by their typed Supabase table at the point of each action.
-}
-
-function logAdminAction(action, target, reason = '') {
-  adminOperations.audit.unshift({ action, target, reason, at: new Date().toISOString(), operator: 'ìš´ì˜ ê´€ë¦¬ìž' });
-  if(isVerifiedAdmin&&memberSession?.user) memberAuth?.from('admin_audit_log').insert({actor_id:memberSession.user.id,action,target,reason}).then(({error})=>{if(error)console.warn('ìš´ì˜ ë¡œê·¸ ì €ìž¥ ì‹¤íŒ¨:',error.message);});
-  saveAdminOperations();
-}
-
-async function refreshAnnouncementsFromSupabase(admin=false) {
-  if(!memberAuth)return;
-  let query=memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at').order('pinned',{ascending:false}).order('created_at',{ascending:false});
-  if(!admin)query=query.eq('published',true);
-  const {data,error}=await query;
-  if(error){console.warn('ê³µì§€ ë™ê¸°í™” ì‹¤íŒ¨:',error.message);return;}
-  if (!admin && isVerifiedAdmin) return;
-  adminOperations.announcements=(data||[]).map(row=>({id:row.id,category:row.category,title:row.title,summary:row.summary,body:row.body,published:row.published,pinned:row.pinned,createdAt:row.created_at}));
-  renderAnnouncementTicker();renderAnnouncementList();
-}
-
-async function refreshAdminOperations() {
-  if(!memberAuth)throw new Error('Supabase ì„¤ì •ì´ ì—†ìŠµë‹ˆë‹¤.');
-  if(!memberSession?.user){const {data}=await memberAuth.auth.getSession();memberSession=data?.session||null;}
-  if(!memberSession?.user)throw new Error('ìš´ì˜ìž ì¸ì¦ ì„¸ì…˜ì´ ì—†ìŠµë‹ˆë‹¤. ë‹¤ì‹œ ë¡œê·¸ì¸í•´ ì£¼ì„¸ìš”.');
-  const queries=await Promise.all([
-    memberAuth.from('member_profiles').select('user_id,nickname,status,trust_level,created_at').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('user_reports').select('*').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('user_inquiries').select('*').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('partnership_inquiries').select('*').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at').order('created_at',{ascending:false}),
-    memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('admin_audit_log').select('action,target,reason,created_at').order('created_at',{ascending:false}).limit(200),
-    memberAuth.from('admin_site_state').select('payload').eq('state_key','editorial').maybeSingle()
-  ]);
-  const failed=queries.find(x=>x.error);if(failed)throw failed.error;
-  const [members,reports,inquiries,partners,notices,talk,suggestions,posts,audit,siteState]=queries.map(x=>x.data||[]);
-  if(siteState?.payload) {
-    Object.assign(editorialState,siteState.payload);
-    const savedHistory = Array.isArray(editorialState.history) ? editorialState.history : [];
-    editorialState.history = savedHistory.filter((entry) => entry.status !== 'ë¯¸ì„ íƒ');
-    if (editorialState.history.length !== savedHistory.length) saveEditorialState();
-  }
-  memberTotalCount=members.length;
-  const targetMap=new Map([...talk.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}]),...posts.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}])]);
-  adminOperations.members=members.map(x=>({id:x.user_id,nickname:x.nickname,authRef:x.user_id,joined:new Date(x.created_at).toLocaleDateString('ko-KR'),status:({active:'ì •ìƒ',warned:'ì£¼ì˜',suspended:'7ì¼ ì •ì§€',deleted:'íƒˆí‡´'})[x.status]||'ì •ìƒ',role:x.trust_level==='trusted'?'ì‹ ë¢° íšŒì›':'ì¼ë°˜ íšŒì›',reports:reports.filter(r=>targetMap.get(r.target_id)?.owner===x.user_id).length}));
-  adminOperations.reports=reports.map(x=>{const target=targetMap.get(x.target_id)||{};return {id:x.id,memberId:target.owner||'',nickname:target.nickname||'ìµëª… ìž‘ì„±ìž',area:x.target_type==='open_talk_post'?'ìžìœ ê²Œì‹œíŒ':'í† ë¡  ê²Œì‹œê¸€',summary:x.details,reason:x.reason,count:1,status:({pending:'ë¯¸ê²€í† ',reviewing:'ê²€í†  ì¤‘',resolved:'ì¡°ì¹˜ ì™„ë£Œ',dismissed:'ìœ„ë°˜ ì•„ë‹˜'})[x.status],postStatus:({published:'ê³µê°œ',hidden:'ìˆ¨ê¹€',removed:'ì‚­ì œë¨'})[target.status]||'ê³µê°œ',postId:x.target_id,postTitle:target.title,issueId:x.target_type==='open_talk_post'?'open-talk':`topic-${posts.find(p=>p.id===x.target_id)?.topic_id||''}`,reportedAt:x.created_at};});
-  adminOperations.inquiries=inquiries.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.sender,memberId:x.user_id,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'ë¯¸ë‹µë³€',answered:'ë‹µë³€ ì™„ë£Œ',closed:'ì™„ë£Œ'})[x.status],message:x.message,reply:x.admin_note,answeredAt:x.answered_at,createdAt:x.created_at}));
-  adminOperations.partnerships=partners.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.organization,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'ë¯¸í™•ì¸',reviewing:'ê²€í†  ì¤‘',answered:'ë‹µë³€ ì¤‘',closed:'ì™„ë£Œ'})[x.status],message:x.message,reply:x.admin_note,createdAt:x.created_at}));
-  adminOperations.announcements=notices.map(x=>({id:x.id,category:x.category,title:x.title,summary:x.summary,body:x.body,published:x.published,pinned:x.pinned,createdAt:x.created_at}));
-  adminOperations.openTalkPosts=talk.map(x=>({id:x.id,category:x.category,title:x.title,body:x.body,author:x.author_nickname,memberRef:x.author_id,status:({published:'ê³µê°œ',hidden:'ìˆ¨ê¹€',removed:'ì‚­ì œë¨'})[x.status],createdAt:x.created_at,comments:[]}));
-  adminOperations.topicSuggestions=suggestions.map(x=>({id:x.id,category:x.category,title:x.title,rationale:x.rationale,forText:x.for_text,againstText:x.against_text,sender:x.author_nickname || 'ì°¸ì—¬ìž',memberRef:x.author_id,interestCount:0,status:({pending:x.qualified_at?'ê²€í†  ëŒ€ê¸°':'ë°˜ì‘ ëª¨ì§‘ ì¤‘',approved:'ì±„íƒ',rejected:x.review_note==='ê¸°ê°„ ë§Œë£Œ Â· ëª©í‘œ ë¯¸ë‹¬'?x.review_note:'ë°˜ë ¤',withdrawn:'ì² íšŒ'})[x.status],createdAt:x.created_at,reviewNote:x.review_note,qualifiedAt:x.qualified_at}));
-  adminDiscussionPosts=posts.map(x=>({id:x.id,issueId:`topic-${x.topic_id}`,stance:x.stance,kind:x.kind,title:x.title,content:x.body,author:x.author_nickname,createdAt:x.created_at,status:x.status==='published'?'ê³µê°œ':x.status==='hidden'?'ìˆ¨ê¹€':'ì‚­ì œë¨'}));
-  const {data:talkComments}=await memberAuth.from('open_talk_comments').select('id,post_id,author_nickname,body,created_at').order('created_at');
-  for(const row of talkComments||[]){const post=adminOperations.openTalkPosts.find(x=>x.id===row.post_id);if(post)post.comments.push({id:row.id,author:row.author_nickname,text:row.body,createdAt:row.created_at});}
-  adminOperations.audit=audit.map(x=>({action:x.action,target:x.target,reason:x.reason,at:x.created_at,operator:'ìš´ì˜ ê´€ë¦¬ìž'}));
-}
-
-function saveEditorialState() {
-  editorialState.activeIssueIds = activeIssueIds;
-  localStorage.setItem(editorialStorageKey, JSON.stringify(editorialState));
-  if(isVerifiedAdmin&&memberSession?.user)memberAuth?.from('admin_site_state').upsert({state_key:'editorial',payload:editorialState,updated_by:memberSession.user.id,updated_at:new Date().toISOString()},{onConflict:'state_key'}).then(({error})=>{if(error)console.warn('íŽ¸ì§‘ ìƒíƒœ ì„œë²„ ì €ìž¥ ì‹¤íŒ¨:',error.message);});
-}
-
-function getIssueData(issueId) {
-  return issues[issueId] || archivedSampleIssues[issueId] || null;
-}
-
-function getIssueArchiveRecord(issueId) {
-  const publishedArchive = publishedArchiveTopics.find((topic) => topic.id === issueId);
-  if (publishedArchive) return { id: issueId, archivedAt: publishedArchive.archivedAt || publishedArchive.publishedAt };
-  return editorialState.archived.find((record) => record.id === issueId) || null;
-}
-
-function getPersistedTopicUuid(issueId) {
-  const direct = String(issueId).match(/^topic-([0-9a-f-]{36})$/i);
-  if (direct) return direct[1];
-  const approved = editorialState.approved.find((entry) => entry.id === issueId);
-  const history = editorialState.history.find((entry) => entry.status === 'ìŠ¹ì¸' && entry.title === approved?.issue?.title);
-  return /^[0-9a-f-]{36}$/i.test(history?.draftId || '') ? history.draftId : null;
-}
-
-function voteKey(issueId = activeIssueId) {
-  return `${storagePrefix}vote:${issueId}`;
-}
-
-function syncSeoMetadata(issueId = null, historyMode = 'none') {
-  const issue = issueId ? getIssueData(issueId) : null;
-  const baseUrl = new URL(memberAppRootUrl);
-  if (issue && String(issueId).startsWith('topic-')) {
-    const slug = String(issue.title).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 64).replace(/-$/g, '');
-    baseUrl.pathname = `${baseUrl.pathname.replace(/\/$/, '')}/topics/${encodeURIComponent(`${slug}-${String(issueId).slice(6)}`)}/`;
-  } else if (issue) baseUrl.searchParams.set('issue', issueId);
-  const canonicalUrl = baseUrl.href;
-  const title = issue ? `${issue.title} | ì‹œì„ ` : 'ì‹œì„  â€” ë‹¤ë¥¸ ê´€ì ì´ ëª¨ì´ëŠ” ê³³';
-  const description = (issue ? `${issue.intro} ì—¬ëŸ¬ ê´€ì ì˜ ê·¼ê±°ë¥¼ ì‚´íŽ´ë³´ê³  ì˜ê²¬ì„ ë‚˜ëˆ ë³´ì„¸ìš”.` : 'ì‚¬íšŒ ìŸì ì„ ì—¬ëŸ¬ ê´€ì ì—ì„œ ì‚´íŽ´ë³´ê³  ê·¼ê±°ì™€ í•¨ê»˜ ëŒ€í™”í•˜ëŠ” ì»¤ë®¤ë‹ˆí‹°, ì‹œì„ .').slice(0, 160);
-  document.title = title;
-  document.querySelector('meta[name="description"]').content = description;
-  document.querySelector('meta[property="og:title"]').content = title;
-  document.querySelector('meta[property="og:description"]').content = description;
-  document.querySelector('meta[property="og:url"]').content = canonicalUrl;
-  document.querySelector('link[rel="canonical"]').href = canonicalUrl;
-  const websiteUrl = `${window.location.origin}${window.location.pathname}`;
-  const schema = issue
-    ? { '@context': 'https://schema.org', '@type': 'Article', headline: issue.title, description, articleSection: issue.category, articleBody: `${issue.intro} ${(issue.facts || []).join(' ')} ${(issue.cardFor || '')} ${(issue.cardAgainst || '')}`.slice(0, 5000), url: canonicalUrl, mainEntityOfPage: canonicalUrl, isPartOf: { '@type': 'WebSite', name: 'ì‹œì„ ', url: websiteUrl } }
-    : { '@context': 'https://schema.org', '@type': 'WebSite', name: 'ì‹œì„ ', url: websiteUrl, description };
-  document.querySelector('#seoStructuredData').textContent = JSON.stringify(schema);
-  if (historyMode === 'push') window.history.pushState({ issueId, siseonRoute: 'issue' }, '', routeUrl('issue', { issueId }));
-  if (historyMode === 'replace') window.history.replaceState({ ...(window.history.state || {}), issueId, siseonRoute: issueId ? 'issue' : (window.history.state?.siseonRoute || 'home') }, '', issueId ? routeUrl('issue', { issueId }) : memberAppRootUrl);
-}
-
-let publishedTopicsPromise;
-let publishedArchiveTopics = [];
-function loadPublishedTopics() {
-  if (!publishedTopicsPromise) publishedTopicsPromise = (async () => {
-    const config = window.SISEON_SUPABASE_CONFIG;
-    if (!config?.url || !config?.publishableKey) return [];
-    const response = await fetch(`${config.url.replace(/\/$/, '')}/functions/v1/content-admin`, {
-      method: 'POST', headers: { apikey: config.publishableKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'topics-public' })
-    });
-    if (!response.ok) throw new Error('ê³µê°œ ì•ˆê±´ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.');
-    const { topics = [] } = await response.json();
-    const mapped = topics.map((row) => {
-      const id = `topic-${row.id}`;
-      return { id, aiPerspectives:row.ai_perspectives === true, voteOptions:row.vote_options || ['ì°¬ì„±','ë°˜ëŒ€','íŒë‹¨ ë³´ë¥˜'], isHypothetical:row.is_hypothetical, generationMode:row.generation_mode, category: row.category, title: row.title, intro: row.intro, facts: row.facts || [], source: row.source, sourceUrl: row.source_url,
-        forArguments: [['ì£¼ìš” ë…¼ê±°', row.for_text]], againstArguments: [['ì£¼ìš” ë…¼ê±°', row.against_text]], cardFor: row.for_text, cardAgainst: row.against_text,
-        demoResults: [0, 0, 0], samplePosts: [], publishedAt: row.published_at || row.decided_at, expiresAt: row.expires_at, topicUuid: row.id, status: row.status, archivedAt: row.archived_at };
-    });
-    publishedArchiveTopics = mapped.filter((item) => item.status === 'archived');
-    return mapped;
-  })();
-  return publishedTopicsPromise;
-}
-
-async function openIssue(issueId, historyMode = 'push') {
-  let issue = getIssueData(issueId);
-  if (!issue && String(issueId).startsWith('topic-')) {
-    const topics = await loadPublishedTopics();
-    issue = topics.find((item) => item.id === issueId);
-    if (issue) {
-      issues[issueId] = issue;
-      if (issue.status !== 'archived') activeIssueIds = [issueId, ...activeIssueIds.filter((id) => id !== issueId)].slice(0, 30);
-      renderPollCards();
-      syncPollCarousel();
-    }
-  }
-  if (!issue) return;
-  const archiveRecord = getIssueArchiveRecord(issueId);
-  activeIssueId = issueId;
-  activeIssueIsArchived = Boolean(archiveRecord || (issue.expiresAt && Date.parse(issue.expiresAt) <= Date.now()));
-  const readOnlyAt = issue.publishedAt ? new Date(issue.publishedAt) : null;
-  if (readOnlyAt && !Number.isNaN(readOnlyAt.getTime())) readOnlyAt.setTime(readOnlyAt.getTime() + 90 * 24 * 60 * 60 * 1000);
-  activeIssueIsReadOnly = Boolean(readOnlyAt && Date.now() >= readOnlyAt.getTime());
-  setTopNavActive('polls');
-  syncSeoMetadata(issueId, historyMode);
-  renderIssueContent();
-  homeView.classList.add('hidden'); pollBoardView.classList.add('hidden');
-  document.querySelector('#adminView').classList.add('hidden');
-  announcementsView?.classList.add('hidden'); archiveView?.classList.add('hidden');
-  openTalkView?.classList.add('hidden'); topicSuggestionsView?.classList.add('hidden');
-  issueView.classList.remove('hidden');
-  window.scrollTo({ top: 0, behavior: 'instant' });
-  await loadMemberIssueData(issueId);
-  renderVoteState();
-  resumePendingAuthVote();
-}
-
-function openLogin(afterLogin = null) {
-  pendingMemberAction = typeof afterLogin === 'function' ? afterLogin : null;
-  if (memberSession?.user && !isMemberSignedIn()) { openNicknameSetup(); return; }
-  if (!loginDialog.open) loginDialog.showModal();
-}
-
-function castDemoVote(choice) {
-  return castMemberVote(choice);
-}
-
-const memberVoteChangesUsed = new Set();
-
-function mapIssuePost(row) {
-  return {id:row.id, stance:row.stance, kind:row.kind, title:row.title, content:row.body,
-     author:row.author_nickname, createdAt:row.created_at, likes:Number(row.likes || 0)};
-}
-
-async function loadMemberIssueData(issueId, { voteOnly = false } = {}) {
-  const topicId = getPersistedTopicUuid(issueId);
-  if (!topicId || !memberAuth) return;
-  if (activeIssueId === issueId && activeIssueIsArchived) {
-    const {data, error} = await memberAuth.rpc('get_closed_poll_discussion', {p_topic_id:topicId});
-    if (error) { showUserActionToast('ë§ˆê°ëœ ì•ˆê±´ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.'); return; }
-    memberVoteResults.set(issueId, data.counts);
-    issuePostsCache.set(issueId, data.posts.map(mapIssuePost));
-    const comments = {};
-    for (const row of data.comments) (comments[row.post_id] ||= []).push({
-      id:row.id, author:row.author_nickname, text:row.body, createdAt:row.created_at
-    });
-    issueCommentsCache.set(issueId, comments);
-    if (activeIssueId === issueId) renderVoteState();
-    return;
-  }
-  if (!isMemberSignedIn()) return;
-  const userId = memberSession.user.id;
-  const { data: ownVote, error: voteError } = await memberAuth.from('topic_votes').select('choice,changed_at').eq('topic_id', topicId).eq('user_id', userId).maybeSingle();
-  if (memberSession?.user?.id !== userId) return;
-  if (voteError) {
-    if (voteOnly) throw voteError;
-    console.warn('íˆ¬í‘œ ì—¬ë¶€ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:', voteError.message);
-    return;
-  }
-  if (ownVote?.choice) memberVoteChoices.set(issueId, ownVote.choice); else memberVoteChoices.delete(issueId);
-  if (ownVote?.changed_at) memberVoteChangesUsed.add(issueId); else memberVoteChangesUsed.delete(issueId);
-  if (voteOnly) return;
-  const choice = ownVote?.choice;
-  if (choice || activeIssueIsArchived) {
-    const { data: counts, error: resultError } = await memberAuth.rpc('get_beta_poll_results', { p_topic_id: topicId });
-    if (!resultError) memberVoteResults.set(issueId, counts || []);
-    else console.warn('íˆ¬í‘œ ê²°ê³¼ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:', resultError.message);
-  }
-  if (choice || activeIssueIsArchived) {
-    const { data: posts, error: postError } = await memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,created_at').eq('topic_id', topicId).eq('status','published').order('created_at',{ascending:false});
-    if (postError) console.warn('í† ë¡  ê¸€ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:', postError.message);
-    const mapped = (posts || []).map((row) => ({ id: row.id, stance: row.stance, kind: row.kind, title: row.title, content: row.body, sourceUrl: row.source_url, author: row.author_nickname, createdAt: row.created_at }));
-    issuePostsCache.set(issueId, mapped);
-    const ids = (posts || []).map((row) => row.id);
-    issueCommentsCache.set(issueId, {});
-    if (ids.length) {
-      const { data: comments, error: commentError } = await memberAuth.from('issue_comments').select('id,post_id,author_nickname,body,created_at').in('post_id', ids).eq('status','published').order('created_at');
-      if (commentError) console.warn('ëŒ“ê¸€ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:', commentError.message);
-      for (const row of comments || []) (issueCommentsCache.get(issueId)[row.post_id] ||= []).push({ id: row.id, author: row.author_nickname, text: row.body, createdAt: row.created_at });
-    }
-  }
-  if (activeIssueId === issueId) renderVoteState();
-}
-
-async function loadHomepageVoteStatuses() {
-  if (!isMemberSignedIn() || !memberAuth) return;
-  const entries = activeIssueIds.map((issueId) => [issueId, getPersistedTopicUuid(issueId)]).filter(([, topicId]) => topicId);
-  const topicIds = [...new Set(entries.map(([, topicId]) => topicId))];
-  if (!topicIds.length) return;
-  const userId = memberSession.user.id;
-  const cacheKey = `${userId}:${topicIds.slice().sort().join(',')}`;
-  if (homepageVoteStatusCacheKey === cacheKey) {
-    entries.forEach(([issueId]) => renderHomepageVoteState(issueId));
-    return;
-  }
-  const { data, error } = await memberAuth.from('topic_votes').select('topic_id,choice,changed_at').eq('user_id', userId).in('topic_id', topicIds);
-  if (error) throw error;
-  if (memberSession?.user?.id !== userId) return;
-  const issueByTopicId = new Map(entries.map(([issueId, topicId]) => [topicId, issueId]));
-  entries.forEach(([issueId]) => { memberVoteChoices.delete(issueId); memberVoteChangesUsed.delete(issueId); });
-  for (const vote of data || []) {
-    const issueId = issueByTopicId.get(vote.topic_id);
-    if (!issueId) continue;
-    memberVoteChoices.set(issueId, vote.choice);
-    if (vote.changed_at) memberVoteChangesUsed.add(issueId);
-  }
-  homepageVoteStatusCacheKey = cacheKey;
-  entries.forEach(([issueId]) => renderHomepageVoteState(issueId));
-}
-
-function renderHomepageVoteState(issueId) {
-  const card = [...document.querySelectorAll('#activePollList .poll-card-story')].find((item) => item.dataset.issueId === issueId);
-  if (!card) return;
-  const choice = memberVoteChoices.get(issueId);
-  const changed = memberVoteChangesUsed.has(issueId);
-  const signedIn = isMemberSignedIn();
-  const status = card.querySelector('.poll-story-status');
-  if (status) status.textContent = !signedIn
-    ? 'ë¡œê·¸ì¸ í›„ ë©”ì¸ì—ì„œ ë°”ë¡œ íˆ¬í‘œí•  ìˆ˜ ìžˆì–´ìš”.'
-    : choice ? `íˆ¬í‘œ ì™„ë£Œ Â· ${choice}${changed ? ' Â· ì„ íƒ ë³€ê²½ ì™„ë£Œ' : ' Â· í•œ ë²ˆ ë³€ê²½ ê°€ëŠ¥'}`
-      : 'ì„ íƒì§€ë¥¼ ëˆ„ë¥´ë©´ ë°”ë¡œ íˆ¬í‘œë©ë‹ˆë‹¤.';
-  card.querySelectorAll('[data-home-vote]').forEach((button) => {
-    const selected = choice === button.dataset.homeVote;
-    button.classList.toggle('selected', selected);
-    button.setAttribute('aria-pressed', String(selected));
-    button.disabled = card.dataset.voting === 'true' || Boolean(signedIn && choice && (selected || changed));
-  });
-}
-
-async function castMemberVote(choice, issueId = activeIssueId) {
-  const topicId = getPersistedTopicUuid(issueId);
-  if (!memberAuth || !memberSession?.user || !topicId) { showUserActionToast('íˆ¬í‘œ ì„œë²„ ì—°ê²°ì„ í™•ì¸í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤.'); return false; }
-  const previous = memberVoteChoices.get(issueId);
-  const issue = getIssueData(issueId);
-  const archived = issueId === activeIssueId
-    ? activeIssueIsArchived
-    : Boolean(getIssueArchiveRecord(issueId) || (issue?.expiresAt && Date.parse(issue.expiresAt) <= Date.now()));
-  if (archived || previous === choice || memberVoteChangesUsed.has(issueId)) return false;
-  if (previous && !window.confirm('ì´ ì•ˆê±´ì—ì„œ íˆ¬í‘œ ë³€ê²½ì€ í•œ ë²ˆë§Œ í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤. ì„ íƒì„ ë°”ê¿€ê¹Œìš”?')) return false;
-  const voterId = memberSession.user.id;
-  const { error } = previous
-    ? await memberAuth.rpc('change_topic_vote', {p_topic_id:topicId, p_choice:choice})
-    : await memberAuth.from('topic_votes').insert({ topic_id: topicId, user_id: voterId, choice });
-  if (memberSession?.user?.id !== voterId) return false;
-  if (!error && previous) memberVoteChangesUsed.add(issueId);
-  if (error) {
-    showUserActionToast(error.code === '23505' ? 'ì´ë¯¸ ì´ ì•ˆê±´ì— íˆ¬í‘œí–ˆìŠµë‹ˆë‹¤. ê°™ì€ ì¹´ì¹´ì˜¤ ê³„ì •ìœ¼ë¡œ ìž¬ê°€ìž…í•´ë„ ë‹¤ì‹œ íˆ¬í‘œí•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤.' : `íˆ¬í‘œë¥¼ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);
-    await loadMemberIssueData(issueId);
-    renderHomepageVoteState(issueId);
-    return false;
-  }
-  memberVoteChoices.set(issueId, choice);
-  pendingVote = null;
-  renderHomepageVoteState(issueId);
-  if (activeIssueId === issueId) {
-    renderVoteState();
-    try { await loadMemberIssueData(issueId); }
-    catch (error) { console.warn('ì €ìž¥í•œ íˆ¬í‘œì˜ ê²°ê³¼ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:', error.message); }
-  }
-  return true;
-}
-
-function stanceInfo(choice) {
-  if (choice === 'ì°¬ì„±') return { className: 'for', label: 'ì°¬ì„± ì˜ê²¬', icon: '+' };
-  if (choice === 'ë°˜ëŒ€') return { className: 'against', label: 'ë°˜ëŒ€ ì˜ê²¬', icon: 'âˆ’' };
-  return { className: 'hold', label: escapeSiteText(choice || 'íŒë‹¨ ë³´ë¥˜'), icon: 'â€¦' };
-}
-
-function opinionTag(choice) {
-  const stance = stanceInfo(choice);
-  return `<span class="tag ${stance.className}"><i class="opinion-icon">${stance.icon}</i>${stance.label}</span>`;
-}
-
-function readLocalList(key) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) || '[]');
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-}
-
-function savedPostsKey(issueId) {
-  return `${storagePrefix}posts:${issueId}`;
-}
-
-function savedCommentsKey(issueId, postId) {
-  return `${storagePrefix}comments:${issueId}:${postId}`;
-}
-
-function appendCommentElement(list, comment) {
-  const entry = document.createElement('p');
-  entry.className = 'comment-entry';
-  const author = document.createElement('b');
-  author.textContent = comment.author || 'ì°¸ì—¬ìž';
-  const text = document.createElement('span');
-  text.textContent = comment.text || '';
-  entry.append(author, text);
-  list.append(entry);
-}
-
-function createDiscussionPost(post) {
-  const article = document.createElement('article');
-  article.className = 'discussion-post';
-  article.dataset.postId = post.id;
-  article.dataset.postAuthor = post.author || 'ì‹œì—° ì‚¬ìš©ìž';
-  article.dataset.postTitle = post.title || '';
-  article.dataset.stance = post.stance;
-  article.dataset.kind = post.kind || 'opinion';
-  article.append(createOpinionTag(stanceInfo(post.stance)));
-  if (post.kind && post.kind !== 'opinion') {
-    const kindTag = document.createElement('span'); kindTag.className = 'tag discussion-kind-tag';
-    kindTag.textContent = ({ question: 'ì§ˆë¬¸', source: 'ìžë£Œ', correction: 'ì •ì • ìš”ì²­' })[post.kind] || 'í† ë¡ ';
-    article.append(kindTag);
-  }
-
-  const titleButton = document.createElement('button');
-  titleButton.className = 'post-title-toggle';
-  titleButton.type = 'button';
-  titleButton.setAttribute('aria-expanded', 'false');
-  titleButton.setAttribute('aria-controls', `post-body-${post.id}`);
-  const title = document.createElement('span');
-  title.textContent = post.title;
-  const icon = document.createElement('span');
-  icon.className = 'post-toggle-icon';
-  icon.setAttribute('aria-hidden', 'true');
-  icon.textContent = 'âŒ„';
-  titleButton.append(title, icon);
-
-  const meta = document.createElement('p');
-  meta.className = 'discussion-post-meta';
-  const initialComments = (post.initialComments || []).map((text) => ({ author: 'ì°¸ì—¬ìž', text }));
-  const savedComments = issueCommentsCache.get(activeIssueId)?.[post.id] || [];
-  const commentCount = initialComments.length + savedComments.length;
-  meta.dataset.commentCount = String(commentCount);
-  meta.textContent = `${post.author || 'ì°¸ì—¬ìž'} Â· ëŒ“ê¸€ ${commentCount}`;
-
-  const postTools = document.createElement('div');
-  postTools.className = 'discussion-post-tools';
-  const reportButton = document.createElement('button');
-  reportButton.type = 'button';
-  reportButton.className = 'post-report-button';
-  reportButton.dataset.reportPost = 'true';
-  reportButton.textContent = 'ì‹ ê³ í•˜ê¸°';
-  reportButton.setAttribute('aria-label', `${post.title} ê²Œì‹œê¸€ ì‹ ê³ í•˜ê¸°`);
-  postTools.append(meta, reportButton);
-  if (article.dataset.kind === 'opinion') postTools.append(createReactionBar('issue', post.id));
-
-  const expanded = document.createElement('div');
-  expanded.className = 'post-expanded hidden';
-  expanded.id = `post-body-${post.id}`;
-  const body = document.createElement('p');
-  body.className = 'post-body';
-  body.textContent = post.content;
-  expanded.append(body);
-
-  const form = document.createElement('form');
-  form.className = 'comment-form';
-  const textarea = document.createElement('textarea');
-  textarea.name = 'comment';
-  textarea.rows = 3;
-  textarea.maxLength = 1000;
-  textarea.required = true;
-  textarea.placeholder = 'ëŒ“ê¸€ì„ ìž…ë ¥í•˜ì„¸ìš”';
-  textarea.setAttribute('aria-label', `${post.title} ëŒ“ê¸€`);
-  const formFooter = document.createElement('div');
-  formFooter.className = 'comment-form-footer';
-  const hint = document.createElement('small');
-  hint.textContent = 'ìµœëŒ€ 1,000ìž';
-  const submit = document.createElement('button');
-  submit.type = 'submit';
-  submit.className = 'primary-button';
-  submit.textContent = 'ëŒ“ê¸€ ë“±ë¡';
-  formFooter.append(hint, submit);
-  form.append(textarea, formFooter);
-
-  const comments = document.createElement('div');
-  comments.className = 'comment-list';
-  comments.setAttribute('aria-live', 'polite');
-  [...initialComments, ...savedComments].forEach((comment) => appendCommentElement(comments, comment));
-  expanded.append(form, comments);
-  article.append(titleButton, postTools, expanded);
-  return article;
-}
-
-const storyPilotTopicId = '4479877f-d1a2-42f1-8477-832d1dd33b2b';
-const storyTopicCovers = new Map([
-  ['d9d2ea66-4b9b-4d00-aebb-ded72cdf5f16', ['story-covers/d9d2ea66.png', 'ë¹ˆ ë²•ì •']],
-  ['d5fb44f6-a6da-4933-a5ec-3049d1ddcd50', ['story-covers/d5fb44f6.png', 'ì¹´íŽ˜ì—ì„œ ë§ˆì£¼ ì•‰ì€ ë‘ ì¹œêµ¬']],
-  ['5fef57f0-5238-4ce1-9a81-319d4cce9636', ['story-covers/5fef57f0.png', 'íˆ¬ìž ì„ íƒì„ ìƒì§•í•˜ëŠ” ë´‰íˆ¬ì™€ ì„œë¥˜']],
-  ['b790979c-3571-4804-8d66-38cb584689f0', ['story-covers/b790979c.png', 'ë´‰íˆ¬ì™€ ìµëª… ì‹ ê³ í•¨']],
-  ['3ac2079c-bb3f-4c1d-9eef-713e1373f57e', ['story-covers/3ac2079c.png', 'ì»¤í”¼ ì»µê³¼ íˆ¬í‘œí•¨']],
-  ['193b0974-2c69-4618-8a46-537d6bb03b2c', ['story-covers/193b0974.png', 'ì‹œí—˜ìž¥ ì±…ìƒê³¼ ê°ì‹œ ì¹´ë©”ë¼']],
-  ['0e09b51f-d119-4a1b-9552-5f332e17d712', ['story-covers/0e09b51f.png', 'ë¼ë©´ê³¼ í†µì¡°ë¦¼']],
-  ['d76c1429-c56c-45c0-85ed-f5092113588a', ['story-covers/d76c1429.png', 'ê±´ì„¤ìš© ì•ˆì „ëª¨ì™€ ê¸‰ì—¬ ì„œë¥˜']],
-  ['79570e18-b8a9-4dce-9cac-14365aa0b968', ['story-covers/79570e18.png', 'ê¸‰ì—¬ ë´‰íˆ¬ì™€ ê³„ì‚°ê¸°']],
-  ['b969bbf2-5a9f-4f3c-9fdf-27825785b993', ['story-covers/b969bbf2.png', 'ì €ì¸µ ë„ì‹œí˜• ì£¼íƒ']],
-  ['45369efa-dbdc-42f7-aeb2-6276a2429a8e', ['story-covers/45369efa.png', 'ê¸°í‘œì†Œì™€ íˆ¬í‘œí•¨']],
-  ['fa000787-852e-4f75-8641-f076f390a461', ['story-covers/fa000787.png', 'ë…¸í›„ ì•„íŒŒíŠ¸ì™€ ê³µì‚¬ í˜„ìž¥']],
-  ['6cead7ec-ec05-4885-a4db-a7ba970f5b0d', ['story-covers/6cead7ec.png', 'ìž‘ì€ ì›ë£¸ ë‚´ë¶€']],
-  ['6104a7e3-a722-4a00-8dd5-0f910dfd3a3b', ['story-covers/6104a7e3.png', 'ìŠ¤ë§ˆíŠ¸í°ì˜ ë‰´ìŠ¤ ëª©ë¡']],
-  ['470e7e11-8d23-4c5b-b2a4-0e6f73072701', ['story-covers/470e7e11.png', 'ì•ˆì „ êµìœ¡ ìž¥ë¹„']],
-  ['1acc8330-a145-4d2a-977a-e6df161e76e7', ['story-covers/1acc8330.png', 'ê²€ì²´ ìš©ê¸°ê°€ ë†“ì¸ ì—°êµ¬ì‹¤']],
-  ['ae11d1d3-49d1-4033-a052-83b9bc31a2de', ['story-covers/ae11d1d3.png', 'ê¸°ì‚¬ì™€ í† ë¡ ì„ ìƒì§•í•˜ëŠ” íŽ¸ì§‘ ì±…ìƒ']],
-]);
-
-function mountStoryPilot(detail, issue, options, topicUuid) {
-  const story = document.createElement('section');
-  story.className = 'story-pilot';
-  story.setAttribute('aria-label', 'ì•ˆê±´ ì‚¬ì§„ê³¼ í•µì‹¬ ë¬¸êµ¬');
-  story.innerHTML = `<figure><div class="story-pilot-photo">
-    <img alt="" width="1672" height="941"><div class="story-pilot-overlay" aria-hidden="true"></div>
-    </div><figcaption>AI ìƒì„± ì˜ˆì‹œ ì´ë¯¸ì§€</figcaption></figure>
-    <div class="story-pilot-controls"><button type="button" aria-label="ì´ì „ ì‚¬ì§„">â€¹</button><div><span aria-live="polite"></span><div class="story-pilot-dots" aria-hidden="true"></div></div><button type="button" aria-label="ë‹¤ìŒ ì‚¬ì§„">â€º</button></div>`;
-  if (topicUuid === storyPilotTopicId) {
-    const reading = document.createElement('div');
-    reading.className = 'story-pilot-reading';
-    const sections = [
-      {
-        title: 'ê³µì§ ì°¸ì—¬ë¥¼ ì œí•œí•´ì•¼ í• ê¹Œ?',
-        text: issue.intro || 'ê¹€ê±´í¬ ì—¬ì‚¬ì˜ ë¶€íŒ¨ ì‚¬ê±´ì„ ê³„ê¸°ë¡œ ëŒ€í†µë ¹ ë°°ìš°ìžê°€ ê³µì§ì„ ë§¡ëŠ” ê²½ìš°ì— ëŒ€í•œ ê·œì œ í•„ìš”ì„±ì´ ì œê¸°ë˜ê³  ìžˆìŠµë‹ˆë‹¤. ì œí•œ ì—¬ë¶€ë¥¼ ë‘ê³  ë…¼ì˜ê°€ í™œë°œí•©ë‹ˆë‹¤.'
-      },
-      {
-        title: 'ì„ íƒì´ ê°ˆë¦¬ëŠ” ì§€ì ',
-        text: 'ë°°ìš°ìžì˜ ê³µì§ ì°¸ì—¬ë¥¼ ì œí•œí• ì§€, ì œí•œ ì—†ì´ ìœ ì§€í• ì§€ ì„ íƒí•´ ë³´ì„¸ìš”.',
-        options: options.slice(0, 2)
-      },
-      {
-        title: 'ì–´ë–¤ ê¸°ì¤€ì„ ì ìš©í• ê¹Œ?',
-        text: 'ê³µì§ì˜ ì±…ìž„ì„±ê³¼ ë°°ìš°ìžì˜ ì§ì—… ì„ íƒ ìžìœ ë¥¼ ì–´ë–¤ ê¸°ì¤€ìœ¼ë¡œ í•¨ê»˜ ë³¼ì§€ ìƒê°í•´ ë³´ì„¸ìš”. ì•„ëž˜ì—ì„œ ê° ì„ íƒì˜ ì´ìœ ë¥¼ ì½ê³  ì˜ê²¬ì„ ë‚¨ê¸¸ ìˆ˜ ìžˆìŠµë‹ˆë‹¤.'
-      }
-    ];
-    sections.forEach(({ title, text, options: choices }) => {
-      const section = document.createElement('section');
-      const heading = document.createElement('h2');
-      heading.textContent = title;
-      section.append(heading);
-      if (text) {
-        const paragraph = document.createElement('p');
-        paragraph.textContent = text;
-        section.append(paragraph);
-      }
-      if (choices?.length) {
-        const list = document.createElement('ul');
-        choices.forEach((choice) => {
-          const item = document.createElement('li');
-          item.textContent = choice;
-          list.append(item);
-        });
-        section.append(list);
-      }
-      reading.append(section);
-    });
-    story.append(reading);
-  }
-  const cover = storyTopicCovers.get(topicUuid);
-  const slides = topicUuid === storyPilotTopicId ? [
-    { image: 'story-public-role.png', alt: 'ë¹ˆ íšŒì˜ì‹¤', headline: 'ê³µì§ ì°¸ì—¬ë¥¼\nì œí•œí•´ì•¼ í• ê¹Œ?' },
-    { image: 'story-public-role-choices.png', alt: 'ì±…ìƒ ì–‘ìª½ì— ë†“ì¸ ë¬¸ì„œì² ', headline: 'ì œí•œí•œë‹¤ vs\nì œí•œ ì—†ì´ ìœ ì§€í•œë‹¤' },
-    { image: 'story-public-role-decision.png', alt: 'ë¹„ì–´ ìžˆëŠ” ê³µì²­íšŒ ë°œì–¸ëŒ€', headline: 'ê³µì •ì„±ê³¼ ì§ì—… ìžìœ ,\nì–´ë–¤ ê¸°ì¤€ì„ ì ìš©í• ê¹Œ?' }
-  ] : cover ? [{ image: cover[0], alt: cover[1], headline: issue.title }] : [];
-  if (!slides.length) return;
-  const photo = story.querySelector('img');
-  photo.addEventListener('error', () => {
-    story.querySelector('figure').hidden = true;
-    story.querySelector('.story-pilot-controls').hidden = true;
-  });
-  const [previous, next] = story.querySelectorAll('button');
-  let index = 0;
-  const show = () => {
-    const { image, alt, headline } = slides[index];
-    const src = new URL(`assets/${image}`, memberAppRootUrl).href;
-    if (photo.src !== src) photo.src = src;
-    photo.alt = alt;
-    story.querySelector('.story-pilot-overlay').textContent = headline;
-    story.querySelector('.story-pilot-controls span').textContent = `ì‚¬ì§„ ${index + 1} / ${slides.length}`;
-    story.querySelector('.story-pilot-dots').replaceChildren(...slides.map((_, i) => {
-      const dot = document.createElement('i');
-      dot.classList.toggle('current', i === index);
-      return dot;
-    }));
-    previous.disabled = index === 0;
-    next.disabled = index === slides.length - 1;
-  };
-  const move = (direction) => {
-    index = Math.max(0, Math.min(slides.length - 1, index + direction));
-    show();
-  };
-  previous.addEventListener('click', () => move(-1));
-  next.addEventListener('click', () => move(1));
-  let start;
-  story.querySelector('figure').addEventListener('touchstart', (event) => {
-    const touch = event.touches[0];
-    start = [touch.clientX, touch.clientY];
-  }, { passive: true });
-  story.querySelector('figure').addEventListener('touchend', (event) => {
-    if (!start) return;
-    const touch = event.changedTouches[0];
-    const dx = touch.clientX - start[0], dy = touch.clientY - start[1];
-    start = null;
-    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy)) move(dx < 0 ? 1 : -1);
-  }, { passive: true });
-  show();
-  detail.querySelector('h1').after(story);
-}
-
-function renderIssueContent() {
-  const issue = getIssueData(activeIssueId);
-  const archiveRecord = activeIssueIsArchived ? getIssueArchiveRecord(activeIssueId) : null;
-  const archivedDate = archiveRecord?.archivedAt ? new Date(archiveRecord.archivedAt).toLocaleDateString('ko-KR') : '';
-  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-  const options = issue.voteOptions || ['ì°¬ì„±','ë°˜ëŒ€','íŒë‹¨ ë³´ë¥˜'];
-  
-  const standard = JSON.stringify(options) === JSON.stringify(['ì°¬ì„±','ë°˜ëŒ€','íŒë‹¨ ë³´ë¥˜']);
-  const facts = issue.facts.map((fact) => `<li>${escapeHtml(fact)}</li>`).join('');
-  const argumentCards = (items, side, title) => `<article class="argument-card ${side}"><h3><span>${side === 'for' ? '+' : 'âˆ’'}</span> ${escapeHtml(title)}</h3><div class="argument-body"><ol class="argument-points">${items.flatMap(([heading, text]) => splitReadablePoints(text).map((point) => ({ heading, point }))).map(({ heading, point }) => `<li>${heading && heading !== 'ì£¼ìš” ë…¼ê±°' ? `<b>${escapeHtml(heading)}</b>` : ''}<p>${escapeHtml(point)}</p></li>`).join('')}</ol><small>ê° í•­ëª©ì€ í† ë¡ ìš© ê´€ì ì´ë©°, ì‚¬ì‹¤ì€ ì¶œì²˜ì—ì„œ í™•ì¸í•´ ì£¼ì„¸ìš”.</small></div></article>`;
-  const detail = document.querySelector('#issueView .issue-content');
-  detail.innerHTML = `
-    <div class="issue-meta"><span class="category">${escapeHtml(issue.category)}</span><span>${activeIssueIsArchived ? `${activeIssueIsReadOnly ? 'ì§€ë‚œ íˆ¬í‘œ Â· ì½ê¸° ì „ìš©' : 'ì§€ë‚œ íˆ¬í‘œ Â· ëŒ“ê¸€ ê°€ëŠ¥'}${archivedDate ? ` Â· ë³´ê´€ ${archivedDate}` : ''}` : `íˆ¬í‘œ ë§ˆê° ${formatPollDeadline(issue)}`}</span><span>Â·</span><span>ì½ëŠ” ì‹œê°„ 3ë¶„</span></div>
-    <h1>${escapeHtml(issue.title)}</h1>${renderReadableParagraphs(issue.intro, 'issue-intro')}
-    <section class="facts-card"><div class="card-eyebrow">${issue.isHypothetical ? 'ê°€ìƒ ìƒí™© Â· ì„ íƒì˜ ì¡°ê±´' : 'ì•ˆê±´ ì•ˆë‚´'}</div><h2>ë°°ê²½</h2><ul>${facts}</ul></section>
-    <h2 class="subhead">ì„ íƒ ì „ì— ì½ì–´ë³¼ ì´ìœ </h2>${issue.aiPerspectives ? '<p>AI ìž‘ì„± ê´€ì  Â· ìš´ì˜ìž ê²€í† </p>' : ''}<div class="arguments">${argumentCards(issue.forArguments, 'for', options[0] || 'ì²« ë²ˆì§¸ ê´€ì ')}${argumentCards(issue.againstArguments, 'against', options[1] || 'ë‘ ë²ˆì§¸ ê´€ì ')}</div>
-    <section class="vote-card"><div class="card-eyebrow">${activeIssueIsArchived ? 'ARCHIVE RESULTS' : 'YOUR VOICE'}</div><h2>${activeIssueIsArchived ? 'ì§€ë‚œ íˆ¬í‘œ ê²°ê³¼' : 'ë‹¹ì‹ ì˜ ìƒê°ì€ ì–´ë–¤ê°€ìš”?'}</h2><p>${activeIssueIsArchived ? 'íˆ¬í‘œê°€ ì¢…ë£Œëœ ì£¼ì œì˜ ê²°ê³¼ì™€ í† ë¡  ê¸°ë¡ìž…ë‹ˆë‹¤.' : 'íˆ¬í‘œí•˜ë©´ ê²°ê³¼ì™€ í† ë¡ ì´ ì—´ë¦½ë‹ˆë‹¤. ë§ˆê° ì „ê¹Œì§€ ì„ íƒì„ í•œ ë²ˆ ë°”ê¿€ ìˆ˜ ìžˆì–´ìš”.'}</p><div class="vote-options ${activeIssueIsArchived ? 'hidden' : ''}">${options.map((option,index)=>`<button data-vote="${escapeHtml(option)}" class="${index === 0 ? 'for' : index === 1 ? 'against' : 'hold'}"><span>${index+1}</span> ${escapeHtml(option)}</button>`).join('')}</div><div id="voteMessage" class="vote-message">${activeIssueIsArchived ? 'ì§€ë‚œ íˆ¬í‘œ ê²°ê³¼ì™€ í† ë¡ ì„ ë³´ê³  ìžˆìŠµë‹ˆë‹¤.' : 'íˆ¬í‘œ í›„ ê²°ê³¼ì™€ í† ë¡ ì´ ì—´ë¦½ë‹ˆë‹¤.'}</div><div id="postVoteResults" class="hidden"></div></section>
-    <section class="discussion hidden" id="discussionSection"><div class="discussion-title"><div class="card-eyebrow">COMMUNITY VOICES</div><h2>ì´ ì´ìŠˆì˜ í† ë¡ </h2><p class="discussion-demo-note">ìž…ìž¥ ê¸€ê³¼ ì§ˆë¬¸Â·ìžë£ŒÂ·ì •ì • ìš”ì²­ì„ ë‚˜ëˆ„ì–´ ì‚´íŽ´ë³´ì„¸ìš”.</p></div><div class="tabs"><button class="active" data-discussion-filter="all">ì „ì²´</button>${standard ? '<button data-discussion-filter="for">ì°¬ì„± ìž…ìž¥</button><button data-discussion-filter="against">ë°˜ëŒ€ ìž…ìž¥</button>' : ''}<button data-discussion-filter="question">ì§ˆë¬¸ Â· ìžë£Œ</button><button data-discussion-filter="correction">ì •ì • ìš”ì²­</button></div><div id="discussionPosts" class="discussion-post-list"></div><button class="primary-button write-button" id="writeButton">ì˜ê²¬ ë‚¨ê¸°ê¸° <span>â†’</span></button></section>`;
-  const topicUuid = getPersistedTopicUuid(activeIssueId);
-  const storyLayout = Boolean(topicUuid && !activeIssueIsArchived);
-  detail.classList.toggle('issue-story-layout', storyLayout);
-  if (storyLayout) {
-    mountStoryPilot(detail, issue, options, topicUuid);
-    if (topicUuid === storyPilotTopicId) detail.querySelector('.issue-intro')?.remove();
-    const factsCard = detail.querySelector('.facts-card');
-    const argumentsBlock = detail.querySelector('.arguments');
-    const perspectiveHeading = detail.querySelector('.subhead');
-    const check = document.createElement('section');
-    check.className = 'story-before-vote';
-    check.innerHTML = '<h2>ì„ íƒ ì „ í™•ì¸</h2>';
-    factsCard.before(check);
-    const perspectiveNote = perspectiveHeading.nextElementSibling;
-    check.append(factsCard, perspectiveHeading);
-    if (perspectiveNote !== argumentsBlock) check.append(perspectiveNote);
-    check.append(argumentsBlock);
-  }
-  if (topicUuid) {
-    const share = document.createElement('button');
-    share.type = 'button';
-    share.className = 'text-link';
-    share.textContent = 'ê³µìœ í•˜ê¸°';
-    detail.querySelector('.issue-meta').append(share);
-    const fallbackShare = new URL(memberAppRootUrl);
-    fallbackShare.searchParams.set('share', topicUuid);
-    const topicPage = new URL(`topics/${encodeURIComponent(topicUuid)}/`, memberAppRootUrl);
-    let shareUrl = fallbackShare.href;
-    // Newly published polls may precede the next GitHub Pages build.
-    void fetch(topicPage.href, { method: 'HEAD', cache: 'no-cache', redirect: 'error' })
-      .then(response => { if (response.ok) shareUrl = topicPage.href; })
-      .catch(() => {});
-    share.addEventListener('click', async () => {
-      const url = shareUrl;
-      try {
-        if (navigator.share) {
-          const desktop = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-          await navigator.share(desktop ? { title: issue.title, text: issue.title, url } : { url });
-          return;
-        }
-        await navigator.clipboard.writeText(`${issue.title}\n${url}`);
-        showUserActionToast('ì•ˆê±´ ì œëª©ê³¼ ê³µìœ  ë§í¬ë¥¼ ë³µì‚¬í–ˆìŠµë‹ˆë‹¤.');
-      } catch (error) {
-        if (error.name !== 'AbortError') window.prompt('ì•ˆê±´ ì œëª©ê³¼ ê³µìœ  ë§í¬ë¥¼ ë³µì‚¬í•´ ì£¼ì„¸ìš”.', `${issue.title} ${url}`);
-      }
-    });
-  }
-  renderPrivateDiscussion();
-}
-
-function renderPrivateDiscussion() {
-  const postList = document.querySelector('#discussionPosts');
-  if (!postList) return;
-  postList.replaceChildren();
-  const isMember = isMemberSignedIn();
-  const hasVoted = Boolean(memberVoteChoices.get(activeIssueId));
-  if (!activeIssueIsArchived && (!isMember || !hasVoted)) return;
-  const issue = getIssueData(activeIssueId);
-  if (!issue) return;
-  const unavailablePostIds = new Set([...adminOperations.reports.filter((report) => report.issueId === activeIssueId && report.postStatus !== 'ê³µê°œ').map((report) => report.postId), ...adminOperations.hiddenDiscussionPosts]);
-  [...(issuePostsCache.get(activeIssueId) || [])]
-    .filter((post) => !unavailablePostIds.has(post.id))
-    .forEach((post) => postList.append(createDiscussionPost(post)));
-  const popular = document.createElement('section');
-  popular.className = 'popular-opinions hidden';
-  postList.prepend(popular);
-  refreshPostReactions(postList, 'issue');
-  applyDiscussionFilter('all');
-  if (activeIssueIsReadOnly || !isMember) postList.querySelectorAll('.comment-form').forEach(form => form.classList.add('hidden'));
-  if (!isMember && !activeIssueIsReadOnly) {
-    const login = document.createElement('button'); login.type = 'button';
-    login.textContent = 'ë¡œê·¸ì¸ í›„ ëŒ“ê¸€ ë‚¨ê¸°ê¸°'; login.addEventListener('click', () => openLogin());
-    postList.prepend(login);
-  }
-}
-
-function applyDiscussionFilter(filter) {
-  const popular = document.querySelector(".popular-opinions");
-  if (popular) popular.hidden = false;
-  document.querySelectorAll('#discussionSection [data-discussion-filter]').forEach((button) => button.classList.toggle('active', button.dataset.discussionFilter === filter));
-  document.querySelectorAll('#discussionPosts .discussion-post').forEach((post) => {
-    const kind = post.dataset.kind; const stance = post.dataset.stance;
-    const show = filter === 'all' || (filter === 'for' && stance === 'ì°¬ì„±' && kind === 'opinion') || (filter === 'against' && stance === 'ë°˜ëŒ€' && kind === 'opinion') || (filter === 'question' && ['question','source'].includes(kind)) || (filter === 'correction' && kind === 'correction');
-    post.classList.toggle('hidden', !show);
-  });
-}
-
-function renderVoteState() {
-  if (!activeIssueId) return;
-  const isMember = isMemberSignedIn();
-  if (activeIssueIsArchived) {
-    renderDemoResults(memberVoteResults.has(activeIssueId));
-    document.querySelector('#discussionSection').classList.remove('hidden');
-    document.querySelectorAll('#issueView .vote-options').forEach((options) => options.classList.add('hidden'));
-    document.querySelector('#voteMessage').textContent = activeIssueIsReadOnly ? 'ì•ˆê±´ ê³µê°œì¼ë¡œë¶€í„° 90ì¼ì´ ì§€ë‚˜ ì½ê¸° ì „ìš©ìœ¼ë¡œ ì—´ëžŒ ì¤‘ìž…ë‹ˆë‹¤.' : 'íˆ¬í‘œê°€ ì¢…ë£Œëœ ì£¼ì œìž…ë‹ˆë‹¤. ê²°ê³¼ì™€ í† ë¡ ì„ í™•ì¸í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.';
-    renderPrivateDiscussion();
-    const writeButton = document.querySelector('#writeButton');
-    writeButton.classList.add('hidden');
-    return;
-  }
-  const choice = memberVoteChoices.get(activeIssueId);
-  const canSeePrivate = Boolean(isMember && choice);
-  const discussion = document.querySelector('#discussionSection');
-  const message = document.querySelector('#voteMessage');
-  const voteButtons = [...document.querySelectorAll('#issueView [data-vote]')];
-  renderDemoResults(canSeePrivate);
-  discussion.classList.toggle('hidden', !isMember);
-  const discussionNote = discussion.querySelector('.discussion-demo-note');
-  if (discussionNote) discussionNote.textContent = !isMember
-    ? 'ë¡œê·¸ì¸ í›„ íˆ¬í‘œí•˜ë©´ ê²°ê³¼ì™€ í† ë¡  ê¸€ì„ í™•ì¸í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.'
-    : choice ? 'ìž…ìž¥ ê¸€ê³¼ ì§ˆë¬¸Â·ìžë£ŒÂ·ì •ì • ìš”ì²­ì„ ë‚˜ëˆ„ì–´ ì‚´íŽ´ë³´ì„¸ìš”.' : 'íˆ¬í‘œë¥¼ ë§ˆì¹˜ë©´ ì´ê³³ì—ì„œ ê²°ê³¼ì™€ í† ë¡ ì„ í™•ì¸í•˜ê³  ì˜ê²¬ì„ ë‚¨ê¸¸ ìˆ˜ ìžˆìŠµë‹ˆë‹¤.';
-  discussion.querySelector('.tabs')?.classList.toggle('hidden', !canSeePrivate);
-  document.querySelector('#discussionPosts')?.classList.toggle('hidden', !canSeePrivate);
-  document.querySelector('#writeButton')?.classList.toggle('hidden', !canSeePrivate || activeIssueIsReadOnly);
-  voteButtons.forEach((button) => {
-    button.disabled = Boolean(choice && (button.dataset.vote === choice || memberVoteChangesUsed.has(activeIssueId)));
-    button.setAttribute('aria-pressed', String(choice === button.dataset.vote));
-  });
-  message.textContent = !isMember
-    ? 'ë¡œê·¸ì¸í•˜ë©´ íˆ¬í‘œí•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤. ì•ˆê±´ê³¼ ì–‘ìª½ ì˜ê²¬ì€ ê³µê°œë˜ì–´ ìžˆìŠµë‹ˆë‹¤.'
-    : choice ? `íˆ¬í‘œ ì™„ë£Œ: ${choice}. ê²°ê³¼ì™€ í† ë¡ ì´ ì—´ë ¸ìŠµë‹ˆë‹¤.` : 'íˆ¬í‘œ í›„ ê²°ê³¼ì™€ í† ë¡ ì´ ì—´ë¦½ë‹ˆë‹¤.';
-  renderPrivateDiscussion();
-}
-
-function renderDemoResults(visible) {
-  const target = document.querySelector('#postVoteResults');
-  target.replaceChildren();
-  target.classList.toggle('hidden', !visible);
-  if (!visible) return;
-  const rows = memberVoteResults.get(activeIssueId) || [];
-  const counts = Object.fromEntries(rows.map((row) => [row.choice, Number(row.vote_count)]));
-  const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
-  const percent = (choice) => total ? Math.round((counts[choice] || 0) * 100 / total) : 0;
-  const options = getIssueData(activeIssueId)?.voteOptions || ['ì°¬ì„±','ë°˜ëŒ€','íŒë‹¨ ë³´ë¥˜'];
-  target.innerHTML = `<div class="result-heading"><strong>í˜„ìž¬ ê²°ê³¼</strong><span>ì´ ${total}í‘œ</span></div>${options.map(option=>`<div class="option-result"><div><b>${escapeSiteText(option)}</b><span>${counts[option] || 0}í‘œ Â· ${percent(option)}%</span></div><progress max="100" value="${percent(option)}" aria-label="${escapeSiteText(option)}"></progress></div>`).join('')}<small>ë² íƒ€í…ŒìŠ¤íŠ¸ ë™ì•ˆ AI í‘œê°€ í•©ê³„ì— í¬í•¨ë  ìˆ˜ ìžˆìŠµë‹ˆë‹¤. ì „ì²´ ì—¬ë¡ ì„ ëŒ€í‘œí•˜ì§€ ì•ŠìŠµë‹ˆë‹¤. ë°˜ì˜¬ë¦¼ìœ¼ë¡œ í•©ê³„ê°€ 100%ì™€ ë‹¤ë¥¼ ìˆ˜ ìžˆìŠµë‹ˆë‹¤.</small>`;
-
-}
-
-function renderPollCards() {
-  const list = document.querySelector('#activePollList');
-  const countBadge = document.querySelector('.count-pill');
-  if (!list) return;
-  const entries = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
-  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-  list.replaceChildren(...entries.map(([id, issue], index) => {
-    const card = document.createElement('article');
-    const topicId = getPersistedTopicUuid(id);
-    const cover = topicId === storyPilotTopicId
-      ? ['story-public-role.png', 'ê³µì§ ì°¸ì—¬ ê·œë²”ì„ ë…¼ì˜í•˜ëŠ” ê³µê³µ íšŒì˜ì‹¤']
-      : storyTopicCovers.get(topicId);
-    const options = issue.voteOptions?.length ? issue.voteOptions : ['ì°¬ì„±', 'ë°˜ëŒ€'];
-    const headline = topicId === storyPilotTopicId ? 'ê³µì§ ì°¸ì—¬ë¥¼\nì œí•œí•´ì•¼ í• ê¹Œ?' : issue.title;
-    const coverContent = cover
-      ? `<img src="assets/${escapeHtml(cover[0])}" alt="${escapeHtml(cover[1])}">`
-      : '<span class="poll-story-cover-fallback" aria-hidden="true"></span>';
-    card.className = 'poll-card poll-card-story';
-    card.dataset.issueId = id;
-    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> ì§„í–‰ ì¤‘ì¸ íˆ¬í‘œ <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><a class="poll-story-cover" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">${coverContent}<span class="poll-story-cover-overlay"><span>í•œëˆˆì— ë³´ëŠ” ìŸì </span><strong>${escapeHtml(headline).replace(/\n/g, '<br>')}</strong></span></a><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>í•µì‹¬ ì„ íƒ</span></div>${renderReadableParagraphs(issue.intro, 'poll-summary')}<p class="poll-story-question">ë‹¹ì‹ ì´ë¼ë©´ ì–´ë–¤ ì„ íƒì„ í• ê¹Œìš”?</p><div class="poll-story-options" role="group" aria-label="íˆ¬í‘œ ì„ íƒì§€">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">ë¡œê·¸ì¸ í›„ ë©”ì¸ì—ì„œ ë°”ë¡œ íˆ¬í‘œí•  ìˆ˜ ìžˆì–´ìš”.</p><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">ë°°ê²½ê³¼ ì–‘ìª½ ì´ìœ  ë³´ê¸° <span>â†’</span></a></div></div>`;
-    return card;
-  }));
-  if (countBadge) countBadge.textContent = `${entries.length}ê°œ`;
-  list.scrollLeft = 0;
-  syncPollCarousel();
-  entries.forEach(([id]) => renderHomepageVoteState(id));
-  if (isMemberSignedIn()) loadHomepageVoteStatuses().catch((error) => console.warn('ë©”ì¸ íˆ¬í‘œ ìƒíƒœë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:', error.message));
-}
-
-function formatPollDeadline(issue) {
-  const expiresAt = issue?.expiresAt ? new Date(issue.expiresAt) : null;
-  if (!expiresAt || Number.isNaN(expiresAt.getTime())) return 'ë§ˆê°ì¼ í™•ì¸ ì¤‘';
-  const remaining = expiresAt.getTime() - Date.now();
-  if (remaining <= 0) return 'íˆ¬í‘œ ì¢…ë£Œ';
-  const day = 24 * 60 * 60 * 1000;
-  if (remaining < 60 * 60 * 1000) return `D-day Â· ${Math.max(1, Math.ceil(remaining / 60000))}ë¶„`;
-  if (remaining < day) return `D-day Â· ${Math.ceil(remaining / (60 * 60 * 1000))}ì‹œê°„`;
-  return `D-${Math.ceil(remaining / day)}`;
-}
-
-function refreshPollDeadlines() {
-  const expiredIds = activeIssueIds.filter((id) => {
-    const expiresAt = issues[id]?.expiresAt ? Date.parse(issues[id].expiresAt) : NaN;
-    return Number.isFinite(expiresAt) && expiresAt <= Date.now();
-  });
-  if (expiredIds.length) {
-    expiredIds.forEach((id) => {
-      const issue = issues[id];
-      const archivedAt = issue.expiresAt;
-      issues[id] = { ...issue, status: 'archived', archivedAt };
-      publishedArchiveTopics = [issues[id], ...publishedArchiveTopics.filter((item) => item.id !== id)];
-    });
-    activeIssueIds = activeIssueIds.filter((id) => !expiredIds.includes(id));
-    renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
-    if (activeIssueId && expiredIds.includes(activeIssueId)) {
-      activeIssueIsArchived = true;
-      const readOnlyAt = new Date(issues[activeIssueId].archivedAt).getTime() + 90 * 24 * 60 * 60 * 1000;
-      activeIssueIsReadOnly = Date.now() >= readOnlyAt;
-      renderIssueContent(); renderVoteState();
-    }
-    return;
-  }
-  document.querySelectorAll('[data-poll-deadline]').forEach((element) => {
-    const issue = issues[element.dataset.pollDeadline];
-    if (issue) element.textContent = formatPollDeadline(issue);
-  });
-}
-window.setInterval(refreshPollDeadlines, 60 * 1000);
-
-function renderEditorialArchives() {
-  const list = document.querySelector('#archive .archive-list');
-  if (!list) return;
-  list.replaceChildren();
-  list.querySelectorAll('[data-editorial-archive="true"]').forEach((row) => row.remove());
-  list.querySelectorAll('[data-server-archive="true"]').forEach((row) => row.remove());
-  [...publishedArchiveTopics].slice(0, 100).forEach((issue, index) => {
-    const row = document.createElement('a');
-    row.className = 'archive-row'; row.href = `?issue=${encodeURIComponent(issue.id)}`; row.dataset.openIssue = issue.id; row.dataset.serverArchive = 'true';
-    const main = document.createElement('div'); main.className = 'archive-main';
-    const title = document.createElement('strong'); title.textContent = issue.title;
-    const meta = document.createElement('span'); meta.textContent = `ë³´ê´€í•¨ ì´ë™ ${new Date(issue.archivedAt || issue.publishedAt || Date.now()).toLocaleDateString('ko-KR')} Â· ${issue.category}`;
-    const note = document.createElement('small'); note.textContent = 'ìŠ¹ì¸ëœ íˆ¬í‘œ Â· ë³´ê´€ ì¤‘';
-    main.append(title, meta, note);
-    const arrow = document.createElement('div'); arrow.className = 'archive-arrow'; arrow.textContent = 'â†—';
-    const number = document.createElement('div'); number.className = 'archive-icon'; number.textContent = String(index + 1).padStart(2, '0');
-    row.append(number, main, arrow); list.append(row);
-  });
-  if (!list.children.length) {
-    const empty = document.createElement('div'); empty.className = 'community-empty'; empty.textContent = 'ì•„ì§ ë³´ê´€ëœ íˆ¬í‘œê°€ ì—†ìŠµë‹ˆë‹¤.'; list.append(empty);
-  }
-  const fullList = document.querySelector('#archivePageList');
-  if (fullList) fullList.replaceChildren(...[...list.children].map((row) => row.cloneNode(true)));
-}
-
-async function managePollFromAdmin(issueId, managementAction, button) {
-  const issue = getIssueData(issueId);
-  if (!issue || !isVerifiedAdmin) return;
-  const isArchive = managementAction === 'archive';
-  const label = isArchive ? 'ì§€ë‚œ íˆ¬í‘œ ë³´ê´€í•¨ìœ¼ë¡œ ì´ë™' : 'ì‚­ì œ';
-  const confirmText = isArchive
-    ? `â€œ${issue.title}â€ì„(ë¥¼) ì§„í–‰ ì¤‘ì¸ íˆ¬í‘œì—ì„œ ë‚´ë¦¬ê³  ì§€ë‚œ íˆ¬í‘œ ë³´ê´€í•¨ìœ¼ë¡œ ì´ë™í• ê¹Œìš”?`
-    : `â€œ${issue.title}â€ì„(ë¥¼) ì‚­ì œí• ê¹Œìš”? ì‚­ì œí•œ ì•ˆê±´ì€ ì‚¬ìš©ìž í™”ë©´ê³¼ ê²€ìƒ‰ìš© ì‚¬ì´íŠ¸ë§µì—ì„œ ë‚´ë ¤ê°‘ë‹ˆë‹¤.`;
-  if (!window.confirm(confirmText)) return;
-  const uuid = getPersistedTopicUuid(issueId);
-  const originalText = button?.textContent;
-  if (button) { button.disabled = true; button.textContent = isArchive ? 'ì´ë™ ì¤‘â€¦' : 'ì‚­ì œ ì¤‘â€¦'; }
-  try {
-    if (uuid) {
-      if (!window.SISEON_TOPIC_ADMIN?.manage) throw new Error('íˆ¬í‘œ ê´€ë¦¬ APIê°€ ì—†ìŠµë‹ˆë‹¤. content-automation.jsë¥¼ ìµœì‹  ë²„ì „ìœ¼ë¡œ ë°°í¬í•´ ì£¼ì„¸ìš”.');
-      await window.SISEON_TOPIC_ADMIN.manage(uuid, managementAction);
-    }
-    const canonicalId = uuid ? `topic-${uuid}` : issueId;
-    if (uuid && canonicalId !== issueId) {
-      issues[canonicalId] = { ...issue, id: canonicalId, topicUuid: uuid };
-      delete issues[issueId];
-      editorialState.approved = editorialState.approved.filter((entry) => entry.id !== issueId);
-    }
-    activeIssueIds = activeIssueIds.filter((id) => id !== issueId && id !== canonicalId);
-    if (isArchive) {
-      const archivedAt = new Date().toISOString();
-      if (uuid) {
-        publishedArchiveTopics = [
-          { ...issues[canonicalId], id: canonicalId, topicUuid: uuid, status: 'archived', archivedAt },
-          ...publishedArchiveTopics.filter((entry) => entry.id !== canonicalId)
-        ];
-      } else {
-        editorialState.archived.unshift({ id: canonicalId, title: issue.title, category: issue.category, archivedAt });
-      }
-      editorialState.history.unshift({ status: 'ë³´ê´€', draftId: uuid || canonicalId, title: issue.title, category: issue.category, at: archivedAt });
-    } else {
-      publishedArchiveTopics = publishedArchiveTopics.filter((entry) => entry.id !== canonicalId);
-      editorialState.archived = editorialState.archived.filter((entry) => entry.id !== canonicalId && entry.id !== issueId);
-      editorialState.approved = editorialState.approved.filter((entry) => entry.id !== canonicalId && entry.id !== issueId);
-      delete issues[canonicalId]; delete issues[issueId];
-      editorialState.history.unshift({ status: 'ì‚­ì œ', draftId: uuid || canonicalId, title: issue.title, category: issue.category, at: new Date().toISOString() });
-    }
-    saveEditorialState();
-    logAdminAction(isArchive ? 'íˆ¬í‘œë¥¼ ì§€ë‚œ ë³´ê´€í•¨ìœ¼ë¡œ ì´ë™' : 'íˆ¬í‘œ ì‚­ì œ', issue.title, `íˆ¬í‘œ ID: ${uuid || issueId}`);
-    renderPollCards(); renderPollBoard(); renderEditorialArchives();
-    renderAdminPage('polls');
-    renderAdminDashboard();
-  } catch (error) {
-    window.alert(`${label} ì²˜ë¦¬ì— ì‹¤íŒ¨í–ˆìŠµë‹ˆë‹¤.\n\n${error.message || error}`);
-    if (button) { button.disabled = false; button.textContent = originalText; }
-  }
-}
-
-document.querySelector('#activePollList').addEventListener('click', (event) => {
-  const voteButton = event.target.closest('[data-home-vote]');
-  if (voteButton) {
-    event.preventDefault();
-    const issueId = voteButton.dataset.issueId;
-    const choice = voteButton.dataset.homeVote;
-    if (!isMemberSignedIn()) {
-      pendingVote = choice;
-      openIssue(issueId).then(() => openLogin());
-      return;
-    }
-    const card = voteButton.closest('.poll-card-story');
-    if (!card || card.dataset.voting === 'true') return;
-    card.dataset.voting = 'true';
-    renderHomepageVoteState(issueId);
-    const voterId = memberSession.user.id;
-    loadMemberIssueData(issueId, { voteOnly: true }).then(async () => {
-      if (memberSession?.user?.id !== voterId) return;
-      renderHomepageVoteState(issueId);
-      const previous = memberVoteChoices.get(issueId);
-      if (previous === choice) {
-        showUserActionToast(`ì´ë¯¸ â€œ${choice}â€ì— íˆ¬í‘œí–ˆì–´ìš”.`);
-        return;
-      }
-      if (previous && memberVoteChangesUsed.has(issueId)) {
-        showUserActionToast('ì´ ì•ˆê±´ì˜ íˆ¬í‘œ ë³€ê²½ì€ ì´ë¯¸ ì‚¬ìš©í–ˆìŠµë‹ˆë‹¤.');
-        return;
-      }
-      if (await castMemberVote(choice, issueId)) showUserActionToast(`â€œ${choice}â€ì— íˆ¬í‘œí–ˆì–´ìš”.`);
-    }).catch((error) => showUserActionToast(`íˆ¬í‘œ ìƒíƒœë¥¼ í™•ì¸í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`)).finally(() => {
-      delete card.dataset.voting;
-      renderHomepageVoteState(issueId);
-    });
-    return;
-  }
-  const link = event.target.closest('[data-open-issue]');
-  if (link) { event.preventDefault(); openIssue(link.dataset.openIssue); }
-});
-document.querySelector('#archive .archive-list').addEventListener('click', (event) => {
-  const row = event.target.closest('[data-open-issue]');
-  if (row) { event.preventDefault(); openIssue(row.dataset.openIssue); }
-});
-document.querySelector('#archivePageList').addEventListener('click', (event) => {
-  const row = event.target.closest('[data-open-issue]');
-  if (row) { event.preventDefault(); openIssue(row.dataset.openIssue); }
-});
-
-const adminView = document.querySelector('#adminView');
-const adminEntryButton = document.querySelector('#adminEntryButton');
-const editorialForm = document.querySelector('#editorialForm');
-const editorialFieldNames = ['category', 'title', 'intro', 'facts', 'imageKeywords', 'forText', 'againstText'];
-let isVerifiedAdmin = false;
-let requestedAdminPage = new URLSearchParams(window.location.search).get('adminPage') === 'announcements' ? 'announcements' : 'overview';
-
-function showAdminView(pushHistory = true) {
-  document.querySelector('#publicSharedPoll')?.classList.add('hidden');
-  document.querySelector('#siteInfoView').classList.add('hidden');
-  document.querySelector('#memberView').classList.add('hidden');
-  if (!isVerifiedAdmin) {
-    const dialog = document.querySelector('#adminLoginDialog');
-    if (dialog && !dialog.open) dialog.showModal();
-    return;
-  }
-  homeView.classList.add('hidden');
-  pollBoardView.classList.add('hidden');
-  issueView.classList.add('hidden');
-  announcementsView.classList.add('hidden'); archiveView.classList.add('hidden');
-  openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden');
-  adminView.classList.remove('hidden');
-  currentAdminPage = requestedAdminPage;
-  requestedAdminPage = 'overview';
-  renderAdminPage(currentAdminPage);
-  refreshAdminOperations().then(()=>{renderAdminDashboard();renderAdminPage(currentAdminPage);}).catch((error)=>{console.error('ê´€ë¦¬ìž ë°ì´í„°ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤:',error);showUserActionToast(`ìš´ì˜ ë°ì´í„°ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);renderAdminDashboard();});
-  if (pushHistory || currentAdminPage === 'announcements') pushAppRoute('admin', { adminPage: currentAdminPage }, !pushHistory);
-  window.scrollTo({ top: 0, behavior: 'instant' });
-}
-
-function currentDraftFromForm() {
-  const values = Object.fromEntries(new FormData(editorialForm).entries());
-  const savedMetadata = editorialState.pending.find((draft) => draft.id === activeDraftId) || {};
-  return {
-    ...savedMetadata,
-    imageKeywords: values.imageKeywords.split(/[,\n]/).map(value => value.trim()).filter(Boolean).slice(0, 5),
-    voteOptions: [...editorialForm.querySelectorAll('[name="voteOption"]')].map(input => input.value.normalize('NFC').trim()),
-    id: activeDraftId || editorialState.pending[0]?.id || `editorial-${Date.now()}`,
-    category: values.category.trim(), title: values.title.trim(), intro: values.intro.trim(),
-    facts: values.facts.split('\n').map((fact) => fact.trim()).filter(Boolean),
-    source: savedMetadata.source || '', sourceUrl: savedMetadata.sourceUrl || '',
-    forText: values.forText.trim(), againstText: values.againstText.trim()
-  };
-}
-
-function updateAdminPreview() {
-  if (!editorialForm || editorialForm.classList.contains('hidden')) return;
-  const draft = currentDraftFromForm();
-  document.querySelector('#previewCategory').textContent = draft.category || 'ì¹´í…Œê³ ë¦¬';
-  document.querySelector('#previewTitle').textContent = draft.title || 'íˆ¬í‘œ ì œëª©';
-  document.querySelector('#previewIntro').textContent = draft.intro || 'ì£¼ì œ ì„¤ëª…';
-  document.querySelector('#previewRecency').textContent = draft.trendingReason ? `ìµœê·¼ ì´ìŠˆ ê·¼ê±°: ${draft.trendingReason}` : 'ìµœê·¼ ì´ìŠˆ ê·¼ê±°ê°€ ë³„ë„ë¡œ ê¸°ë¡ë˜ì§€ ì•Šì•˜ìŠµë‹ˆë‹¤. ë³´ë„ ë‚ ì§œì™€ ì¶œì²˜ì˜ ì‹œì˜ì„±ì„ í™•ì¸í•´ ì£¼ì„¸ìš”.';
-  document.querySelector('#previewFor').textContent = [draft.voteOptions[0], draft.forText].filter(Boolean).join(' Â· ');
-  document.querySelector('#previewAgainst').textContent = [draft.voteOptions[1], draft.againstText].filter(Boolean).join(' Â· ');
-  const facts = document.querySelector('#previewFacts');
-  facts.replaceChildren(...(draft.facts.length ? draft.facts : ['ë°°ê²½ì„ ìž…ë ¥í•´ ì£¼ì„¸ìš”.']).map((fact) => {
-    const item = document.createElement('li'); item.textContent = fact; return item;
-  }));
-}
-
-function renderEditorialHistory() {
-  const container = document.querySelector('#editorialHistory');
-  const records = [...editorialState.history].filter((record) => record.status !== 'ë¯¸ì„ íƒ').reverse();
-  container.replaceChildren();
-  if (!records.length) {
-    const empty = document.createElement('p'); empty.className = 'history-empty'; empty.textContent = 'ì•„ì§ ìŠ¹ì¸í•˜ê±°ë‚˜ ë°˜ë ¤í•œ ê¸°ë¡ì´ ì—†ìŠµë‹ˆë‹¤.'; container.append(empty); return;
-  }
-  records.slice(0, 12).forEach((record) => {
-    const row = document.createElement('article'); row.className = 'history-row';
-    const marker = document.createElement('span'); marker.className = `history-status ${record.status.startsWith('ìŠ¹ì¸') ? 'approved' : 'rejected'}`; marker.textContent = record.status;
-    const details = document.createElement('div');
-    const title = document.createElement('strong'); title.textContent = record.title;
-    const meta = document.createElement('small'); meta.textContent = `${record.category} Â· ${new Date(record.at).toLocaleString('ko-KR')}${record.replacedTitle ? ` Â· ë³´ê´€í•¨ ì´ë™: ${record.replacedTitle}` : ''}`;
-    details.append(title, meta); row.append(marker, details); container.append(row);
-  });
-}
-
-function renderAdminDashboard() {
-  renderAdminPage(currentAdminPage);
-}
-
-function escapeAdminHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-}
-
-function safeHttpsUrl(value) {
-  const url = String(value || '').trim();
-  return /^https:\/\//i.test(url) ? url : '';
-}
-
-function renderReviewQueue() {
-  const queue = document.querySelector('#reviewQueueList');
-  const categoryFilter = document.querySelector('#reviewCategoryFilter');
-  const categories = [...new Set(editorialState.pending.map((draft) => draft.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
-  categoryFilter.innerHTML = ['ì „ì²´ ë¶„ì•¼', ...categories].map((category) => `<option value="${escapeAdminHtml(category)}">${escapeAdminHtml(category)}</option>`).join('');
-  if (activeReviewCategory !== 'ì „ì²´ ë¶„ì•¼' && !categories.includes(activeReviewCategory)) activeReviewCategory = 'ì „ì²´ ë¶„ì•¼';
-  categoryFilter.value = activeReviewCategory;
-  const visibleDrafts = editorialState.pending.filter((draft) => activeReviewCategory === 'ì „ì²´ ë¶„ì•¼' || draft.category === activeReviewCategory);
-  document.querySelector('#pendingCount').textContent = String(editorialState.pending.length);
-  document.querySelector('#navPendingCount').textContent = String(editorialState.pending.length);
-  if (!visibleDrafts.some((draft) => draft.id === activeDraftId)) activeDraftId = visibleDrafts[0]?.id || null;
-  const pendingMarkup = visibleDrafts.map((draft) => {
-    const batch = draft.batchId ? editorialState.pending.filter((item) => item.batchId === draft.batchId) : [];
-    const batchPosition = batch.findIndex((item) => item.id === draft.id) + 1;
-    const batchLabel = draft.dataSignals?.generationMode === 'manual' ? 'ìš´ì˜ìž ì§ì ‘ ìž‘ì„± Â· ê²€í†  í•„ìš”' : batch.length ? `ì´ë²ˆ ìƒì„± í›„ë³´ ${batch.length}ê°œ ì¤‘ ${batchPosition}ë²ˆ` : 'AI ê²€í†  ì•ˆê±´';
-    const recency = draft.trendingReason ? `<small>ì£¼ì œ ì„ ì • ì´ìœ  Â· ${escapeAdminHtml(draft.trendingReason)}</small>` : '';
-    const selectedField = (draft.dataSignals?.manualReviewRequired ? '<small>ê´€ë¦¬ìž ì§ì ‘ ìŠ¹ì¸ í•„ìš” Â· ìžë™ ìŠ¹ì¸ ì œì™¸</small>' : '') + (draft.selectedField ? `<small>í›„ë³´ ìƒì„± ë¶„ì•¼ Â· ${escapeAdminHtml(draft.selectedField)}</small>` : '');
-    const reviewNote = [draft.dataSignals?.aiProvider ? `ìƒì„± AI: ${draft.dataSignals.aiProvider} Â· ${draft.dataSignals.aiModel || ''}` : '', draft.dataSignals?.editorialReview].filter(Boolean).join('\n');
-    const guidelineNote = draft.dataSignals?.guidelineVersion ? `<small>ìž‘ì„± ì§€ì¹¨ Â· ${escapeAdminHtml(draft.dataSignals.guidelineVersion)}</small>` : '<small>ìƒˆ ìž‘ì„± ì§€ì¹¨ ì ìš© ì „ í›„ë³´</small>';
-    const bingEvidence = `${guidelineNote}${reviewNote ? `<details><summary>AI íŽ¸ì§‘ ê²€í†  ì˜ê²¬</summary><p style="white-space:pre-wrap">${escapeAdminHtml(reviewNote)}</p></details>` : ''}`;
-    return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} Â· ìš´ì˜ìž ê²€í†  í•„ìš”</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<details><summary>íŽ¸ì§‘ ì •ë³´</summary>${selectedField}${recency}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? 'ê²€í†  ì¤‘' : 'ê²€í† í•˜ê¸°'} <span>â†’</span></button></article>`;
-  }).join('') || `<div class="empty-draft">${editorialState.pending.length ? 'ì„ íƒí•œ ë¶„ì•¼ì˜ ê²€í†  ëŒ€ê¸° ì•ˆê±´ì´ ì—†ìŠµë‹ˆë‹¤.' : 'ê²€í†  ëŒ€ê¸° ì•ˆê±´ì´ ì—†ìŠµë‹ˆë‹¤.'}</div>`;
-  const scheduledMarkup = scheduledTopicQueue.length ? `<section class="scheduled-topic-queue"><h3>ì˜ˆì•½ ê³µê°œ ì•ˆê±´ ${scheduledTopicQueue.length}ê±´</h3>${scheduledTopicQueue.map((topic) => `<article><strong>${escapeAdminHtml(topic.title)}</strong><span>${escapeAdminHtml(topic.category)} Â· ${new Date(topic.scheduled_for).toLocaleString('ko-KR')} ê³µê°œ ì˜ˆì •</span></article>`).join('')}</section>` : '';
-  queue.innerHTML = `${pendingMarkup}${scheduledMarkup}`;
-  const draft = visibleDrafts.find((item) => item.id === activeDraftId);
-  if (draft && activeDraftId !== draft.id) activeDraftId = draft.id;
-  document.querySelector('#adminReviewWorkflow').classList.toggle('hidden', currentAdminPage !== 'reviews');
-  document.querySelector('#adminPageContent').classList.toggle('hidden', currentAdminPage === 'reviews');
-  editorialForm.classList.toggle('hidden', !draft);
-  document.querySelector('.admin-preview-panel').classList.toggle('hidden', !draft);
-  document.querySelector('#emptyDraftState').classList.toggle('hidden', Boolean(draft));
-  document.querySelector('#draftStatus').classList.toggle('hidden', !draft);
-  if (draft) {
-    editorialFieldNames.forEach((name) => {
-      const field = editorialForm.elements.namedItem(name);
-      field.value = name === 'facts' ? draft.facts.join('\n') : name === 'imageKeywords' ? (draft.imageKeywords || []).join(', ') : draft[name] || '';
-    });
-    renderDraftVoteOptions(draft.voteOptions);
-    updateAdminPreview();
-  }
-  renderEditorialHistory();
-}
-
-window.addEventListener('siseon-topic-candidates-loaded', (event) => {
-  const candidates = Array.isArray(event.detail?.candidates) ? event.detail.candidates : [];
-  scheduledTopicQueue = Array.isArray(event.detail?.scheduled) ? event.detail.scheduled : [];
-  editorialState.pending = candidates;
-  const selectedDraftStillPending = candidates.some((draft) => draft.id === activeDraftId);
-  activeDraftId = selectedDraftStillPending ? activeDraftId : (candidates[0]?.id || null);
-  saveEditorialState();
-  if (currentAdminPage === 'reviews') renderReviewQueue();
-});
-
-window.addEventListener('siseon-topic-candidates-error', (event) => {
-  const status = document.querySelector('#topicGenerationStatus');
-  if (status) status.textContent = event.detail?.message || 'Supabase ì•ˆê±´ ëŒ€ê¸°ì—´ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.';
-});
-
-const rssResults = document.querySelector('#topicRssResults');
-const rssDirections = document.querySelector('#topicRssDirections');
-let discoveredNews = [];
-const selectedTopicNews = new Map();
-const rssSelection = document.querySelector('#topicRssSelection');
-const rssSelectionSummary = document.querySelector('#topicSelectionSummary');
-const finishTopicSelection = document.querySelector('#finishTopicSelection');
-const editTopicSelection = document.querySelector('#editTopicSelection');
-
-function showTopicSelection(expanded) {
-  rssSelection.classList.toggle('hidden', !expanded);
-  rssSelectionSummary.classList.toggle('hidden', expanded);
-  editTopicSelection.setAttribute('aria-expanded', String(expanded));
-}
-
-finishTopicSelection.addEventListener('click', () => {
-  if (!selectedTopicNews.size) return;
-  document.querySelector('#topicSelectionCount').textContent = `ì£¼ì œ ${selectedTopicNews.size}ê°œ ì„ íƒ ì™„ë£Œ`;
-  showTopicSelection(false);
-  (rssDirections.querySelector('input') || editTopicSelection).focus();
-});
-
-editTopicSelection.addEventListener('click', () => {
-  showTopicSelection(true);
-  rssResults.querySelector('input:checked')?.focus();
-});
-
-document.querySelector('#discoverTopicNews')?.addEventListener('click', async event => {
-  const button = event.currentTarget;
-  const status = document.querySelector('#topicGenerationStatus');
-  button.disabled = true;
-  const mode = document.querySelector('#topicGenerationMode').value;
-  status.textContent = mode === 'community' ? 'ì‹¤ì‹œê°„ ë² ìŠ¤íŠ¸ì—ì„œ í† ë¡  ì†Œìž¬ë¥¼ ì°¾ê³  ê³µê°œ ëŒ“ê¸€ì„ ê²€í† í•˜ê³  ìžˆìŠµë‹ˆë‹¤â€¦' : 'êµ­ë‚´ ì–¸ë¡ ì‚¬ì˜ ìµœê·¼ ë³´ë„ì—ì„œ íŒë‹¨í•  ë§Œí•œ ì†Œìž¬ë¥¼ ì°¾ê³  ìžˆìŠµë‹ˆë‹¤â€¦';
-  try {
-    const result = await window.SISEON_TOPIC_ADMIN.discover(document.querySelector('#topicGenerationKeyword').value, document.querySelector('#topicGenerationField').value, mode);
-    if (mode !== document.querySelector('#topicGenerationMode').value) return;
-    discoveredNews = result.articles || [];
-    selectedTopicNews.clear();
-    finishTopicSelection.disabled = true;
-    showTopicSelection(true);
-    rssDirections.replaceChildren();
-    const commentPreview = item => {
-      const review = item.commentReview;
-      if (mode !== 'community') return '';
-      if (review?.status === 'ready') return `<small><strong>ì§ˆë¬¸ ë°©í–¥</strong> ${escapeAdminHtml(review.direction)}</small><small>${escapeAdminHtml(review.views.join(' / '))} Â· ê³µê°œ ëŒ“ê¸€ ${review.reviewed}ê°œ ê²€í† </small>`;
-      return '<small>' + (review?.status === 'no_split' ? 'ê³µê°œ ëŒ“ê¸€ì—ì„œ ëšœë ·í•œ ëŒ€ë¦½ì„ í™•ì¸í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.' : 'ê³µê°œ ì›ë¬¸ì´ë‚˜ ëŒ“ê¸€ì„ ì¶©ë¶„ížˆ ì½ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.') + '</small>';
-    };
-    const rows = discoveredNews.map((item, index) =>
-      `<div class="topic-news-choice"><label><input type="checkbox" value="${index}"><span><strong>${escapeAdminHtml(item.title)}</strong><small>${escapeAdminHtml(item.source)}${mode === 'community' && item.description ? ' Â· ' + escapeAdminHtml(item.description) : ''}</small>${item.decision ? '<small>íŒë‹¨í•  ê²°ì • Â· ' + escapeAdminHtml(item.decision) + '</small>' : ''}${commentPreview(item)}</span></label><a href="${escapeAdminHtml(item.url)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeAdminHtml(item.title)} ì›ë¬¸">ì›ë¬¸ â†—</a></div>`
-    );
-    rssResults.innerHTML = rows.length
-      ? rows.slice(0, 8).join('') + (rows.length > 8 ? `<details><summary>ì£¼ì œ ${rows.length - 8}ê°œ ë” ë³´ê¸°</summary>${rows.slice(8).join('')}</details>` : '')
-      : '<p>ì¡°ê±´ì— ë§žëŠ” ì†Œìž¬ê°€ ì—†ìŠµë‹ˆë‹¤. ê²€ìƒ‰ì–´ë¥¼ ë°”ê¾¸ê±°ë‚˜ ë‹¤ë¥¸ ë¶„ì•¼ë¡œ ë‹¤ì‹œ ìˆ˜ì§‘í•´ ì£¼ì„¸ìš”.</p>';
-    status.textContent =  `${mode === 'community' ? 'í† ë¡  ì†Œìž¬' : 'ìµœê·¼ ê¸°ì‚¬'} ${discoveredNews.length}ê±´ Â· ${(result.warnings || []).join(' Â· ')}`;
-  } catch (error) { status.textContent = 'ìˆ˜ì§‘ ì‹¤íŒ¨: ' + error.message; }
-  finally { button.disabled = false; }
-});
-
-rssResults?.addEventListener('change', event => {
-  const input = event.target;
-  if (!input.matches('input[type=checkbox]')) return;
-  const index = Number(input.value);
-  const article = discoveredNews[index];
-  if (!article) return;
-  if (input.checked) {
-    if (selectedTopicNews.size >= 5) {
-      input.checked = false;
-      document.querySelector('#topicGenerationStatus').textContent = 'ì£¼ì œëŠ” ìµœëŒ€ 5ê°œê¹Œì§€ ì„ íƒí•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.';
-      return;
-    }
-    const group = document.createElement('fieldset');
-    group.innerHTML = `<legend>${escapeAdminHtml(article.title)}</legend><label>íˆ¬í‘œ ì œëª©<input data-draft-title maxlength="240" placeholder="ì˜ˆ: í‡´ê·¼ í›„ ìƒì‚¬ ì¹´í†¡, ì§€ê¸ˆ ë‹µí• ê¹Œ ë‚´ì¼ ë‹µí• ê¹Œ? (ì„ íƒ)"></label><label>ì§ˆë¬¸ ë°©í–¥<textarea data-draft-direction maxlength="600" rows="2"></textarea></label>`;
-    selectedTopicNews.set(index, { article, group });
-    rssDirections.append(group);
-    if (article.commentReview?.status === 'ready') {
-      group.querySelector('[data-draft-direction]').value = article.commentReview.direction;
-    }
-  } else {
-    selectedTopicNews.get(index)?.group.remove();
-    selectedTopicNews.delete(index);
-  }
-  finishTopicSelection.disabled = selectedTopicNews.size === 0;
-});
-
-document.querySelector('#generateTopicCandidatesButton')?.addEventListener('click', async (event) => {
-  const button = event.currentTarget;
-  const status = document.querySelector('#topicGenerationStatus');
-  const api = window.SISEON_TOPIC_ADMIN;
-  if (!api) { status.textContent = 'ê´€ë¦¬ìž Supabase ì—°ê²°ì„ ë¨¼ì € í™•ì¸í•´ ì£¼ì„¸ìš”.'; return; }
-  const newsMode = ['news','community'].includes(document.querySelector('#topicGenerationMode').value);
-  if (newsMode && !selectedTopicNews.size) { status.textContent = 'ìµœê·¼ ë³´ë„ë¥¼ ìˆ˜ì§‘í•œ ë’¤ ì£¼ì œë¥¼ í•˜ë‚˜ ì´ìƒ ì„ íƒí•´ ì£¼ì„¸ìš”.'; return; }
-  const selectedNews = newsMode ? [...selectedTopicNews.values()].map(({article, group}) => ({
-    ...article, draftTitle: group.querySelector('[data-draft-title]').value,
-    direction: group.querySelector('[data-draft-direction]').value
-  })) : undefined;
-  const topicField = document.querySelector('#topicGenerationField').value;
-  button.disabled = true; status.textContent = 'ì„ íƒí•œ ë°©ì‹ìœ¼ë¡œ ì§ˆë¬¸ê³¼ ì„ íƒì§€ë¥¼ ë§Œë“¤ê³  ìžˆìŠµë‹ˆë‹¤â€¦';
-  try {
-    const result = await api.generate({ topicField, selectedNews, generationMode: document.querySelector('#topicGenerationMode').value, topicKeyword: document.querySelector('#topicGenerationKeyword').value, sourceText: document.querySelector('#topicGenerationSourceText').value, sourceUrl: document.querySelector('#topicGenerationSourceUrl').value, brief: document.querySelector('#topicGenerationBrief').value, existingTitles: activeIssueIds.map((id) => issues[id]?.title).filter(Boolean) });
-    status.textContent = `í›„ë³´ ${result.generatedCount}ê°œë¥¼ ì¶”ê°€í–ˆìŠµë‹ˆë‹¤. ì§ˆë¬¸Â·ì„ íƒì§€Â·ê°€ìƒ í‘œì‹œì™€ ì°¸ê³  ìžë£Œë¥¼ í™•ì¸í•´ ì£¼ì„¸ìš”.${result.discoveryWarnings?.length ? " ì¼ë¶€ ê²€ìƒ‰ì— ì‹¤íŒ¨í•˜ì—¬ ìˆ˜ì§‘ëœ ìžë£Œë§Œ ì‚¬ìš©í–ˆìŠµë‹ˆë‹¤." : ""}`;
-    renderReviewQueue();
-  } catch (error) {
-    status.textContent = `ìƒì„±ì— ì‹¤íŒ¨í–ˆìŠµë‹ˆë‹¤: ${error.message}`;
-  } finally { button.disabled = false; }
-});
-
-document.querySelector('#registerManualTopicButton')?.addEventListener('click', async (event) => {
-  const button = event.currentTarget;
-  const status = document.querySelector('#topicGenerationStatus');
-  const api = window.SISEON_TOPIC_ADMIN;
-  const title = document.querySelector('#manualTopicTitle').value.trim();
-  const intro = document.querySelector('#manualTopicIntro').value.trim();
-  const facts = document.querySelector('#manualTopicFacts').value.split('\n').map(value => value.trim()).filter(Boolean);
-  const voteOptions = document.querySelector('#manualTopicOptions').value.split('\n').map(value => value.normalize('NFC').trim()).filter(Boolean);
-  const forText = document.querySelector('#manualTopicFor').value.trim();
-  const againstText = document.querySelector('#manualTopicAgainst').value.trim();
-  const category = document.querySelector('#topicGenerationField').value;
-  const required = [['ì•ˆê±´ ì œëª©', title], ['ë°°ê²½ê³¼ ì§ˆë¬¸', intro], ['ì°¬ì„± ê´€ì ', forText], ['ë°˜ëŒ€ ê´€ì ', againstText]];
-  const missing = required.find(([, value]) => !value);
-  if (missing || category === 'ì „ì²´ ë¶„ì•¼' || facts.length < 2 || facts.length > 3 || voteOptions.length < 2 || voteOptions.length > 5) {
-    status.textContent = missing ? missing[0] + 'ì„ ìž…ë ¥í•´ ì£¼ì„¸ìš”.' : category === 'ì „ì²´ ë¶„ì•¼' ? 'ì§ì ‘ ìž…ë ¥ ì•ˆê±´ì˜ ë¶„ì•¼ë¥¼ ì„ íƒí•´ ì£¼ì„¸ìš”.' : facts.length < 2 || facts.length > 3 ? 'ì‚¬ì‹¤ ë˜ëŠ” ê°€ì • ì¡°ê±´ì„ 2~3ê°œ ìž…ë ¥í•´ ì£¼ì„¸ìš”.' : 'íˆ¬í‘œ ì„ íƒì§€ëŠ” 2~5ê°œ ìž…ë ¥í•´ ì£¼ì„¸ìš”.';
-    return;
-  }
-  if (!api?.createManual) { status.textContent = 'ì§ì ‘ ìž…ë ¥ ì €ìž¥ ê¸°ëŠ¥ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. íŽ˜ì´ì§€ë¥¼ ìƒˆë¡œê³ ì¹¨í•´ ì£¼ì„¸ìš”.'; return; }
-  button.disabled = true;
-  status.textContent = 'ì§ì ‘ ìž‘ì„±í•œ ì£¼ì œ ì¹´ë“œë¥¼ ê²€í†  ëŒ€ê¸° ëª©ë¡ì— ë“±ë¡í•˜ê³  ìžˆìŠµë‹ˆë‹¤â€¦';
-  try {
-    await api.createManual({ category, title, intro, facts, voteOptions, forText, againstText });
-    document.querySelector('#manualTopicTitle').value = '';
-    document.querySelector('#manualTopicIntro').value = '';
-    document.querySelector('#manualTopicFacts').value = '';
-    document.querySelector('#manualTopicOptions').value = '';
-    document.querySelector('#manualTopicFor').value = '';
-    document.querySelector('#manualTopicAgainst').value = '';
-    status.textContent = 'ì£¼ì œ ì¹´ë“œ ì´ˆì•ˆì„ Supabase ê²€í†  ëŒ€ê¸° ëª©ë¡ì— ë“±ë¡í–ˆìŠµë‹ˆë‹¤. ìŠ¹ì¸ ì „ì—ëŠ” ê³µê°œë˜ì§€ ì•ŠìŠµë‹ˆë‹¤.';
-  } catch (error) {
-    status.textContent = 'ì§ì ‘ ìž…ë ¥ ì´ˆì•ˆ ë“±ë¡ì— ì‹¤íŒ¨í–ˆìŠµë‹ˆë‹¤: ' + error.message;
-  } finally { button.disabled = false; }
-});
-
-function renderMembersTable() {
-  const body = document.querySelector('#memberTableBody');
-  if (!body) return;
-  const query = document.querySelector('#memberSearch')?.value.trim().toLowerCase() || '';
-  const status = document.querySelector('#memberStatusFilter')?.value || 'ì „ì²´';
-  const members = adminOperations.members.filter((member) => (status === 'ì „ì²´' || member.status === status) && `${member.nickname} ${member.id}`.toLowerCase().includes(query));
-  body.innerHTML = members.map((member) => `<tr><td><strong>${escapeAdminHtml(member.nickname)}</strong><small>${escapeAdminHtml(member.id)}</small></td><td>${escapeAdminHtml(member.joined)}</td><td><span class="admin-status ${member.status === 'ì •ìƒ' ? 'status-good' : member.status === '7ì¼ ì •ì§€' ? 'status-blocked' : 'status-warn'}">${escapeAdminHtml(member.status)}</span></td><td>${member.reports}ê±´</td><td><select class="member-role-select" data-member-role="${escapeAdminHtml(member.id)}" aria-label="${escapeAdminHtml(member.nickname)} ê¶Œí•œ"><option ${!member.role || member.role === 'ì¼ë°˜ íšŒì›' ? 'selected' : ''}>ì¼ë°˜ íšŒì›</option><option ${member.role === 'ì‹ ë¢° íšŒì›' ? 'selected' : ''}>ì‹ ë¢° íšŒì›</option></select></td><td class="row-actions"><button data-admin-action="warn-member" data-id="${member.id}">ê²½ê³ </button><button data-admin-action="suspend-member" data-id="${member.id}">7ì¼ ì •ì§€</button>${member.status === '7ì¼ ì •ì§€' ? `<button data-admin-action="restore-member" data-id="${member.id}">ì •ì§€ í•´ì œ</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="table-empty">ê²€ìƒ‰ ê²°ê³¼ê°€ ì—†ìŠµë‹ˆë‹¤.</td></tr>';
-}
-
-function renderAdminPage(page = currentAdminPage) {
-  currentAdminPage = page;
-  document.querySelectorAll('.admin-nav').forEach((button) => button.classList.toggle('active', button.dataset.adminPage === page));
-  const pollNavCount = document.querySelector('#navPollCount');
-  if (pollNavCount) pollNavCount.textContent = String(activeIssueIds.length);
-  document.querySelector('#navPendingCount').textContent = String(editorialState.pending.length);
-  const reportNav = document.querySelector('[data-admin-page="reports"] .nav-alert');
-  if (reportNav) reportNav.textContent = String(adminOperations.reports.filter((item) => item.status === 'ë¯¸ê²€í† ').length);
-  const inquiryNav = document.querySelector('[data-admin-page="inquiries"] b');
-  if (inquiryNav) inquiryNav.textContent = String(adminOperations.inquiries.filter((item) => item.status !== 'ì™„ë£Œ').length);
-  const partnerNav = document.querySelector('[data-admin-page="partnerships"] b');
-  if (partnerNav) partnerNav.textContent = String(adminOperations.partnerships.filter((item) => item.status !== 'ì™„ë£Œ').length);
-  const topicNav = document.querySelector('#navTopicSuggestionCount');
-  if (topicNav) topicNav.textContent = String(adminOperations.topicSuggestions.filter((item) => item.status === 'ê²€í†  ëŒ€ê¸°').length);
-  const talkNav = document.querySelector('#navOpenTalkCount');
-  if (talkNav) talkNav.textContent = String(adminOperations.openTalkPosts.filter((item) => item.status === 'ê³µê°œ').length);
-  const content = document.querySelector('#adminPageContent');
-  if (page === 'reviews') { renderReviewQueue(); return; }
-  document.querySelector('#adminReviewWorkflow').classList.add('hidden');
-  content.classList.remove('hidden');
-  if (page === 'withdrawals') { renderWithdrawals(content); return; }
-  const latestAudit = [...editorialState.history.map((entry) => ({ action: `ì•ˆê±´ ${entry.status}`, target: entry.title, at: entry.at })), ...adminOperations.audit].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 5);
-  const auditRows = (entries) => entries.length ? entries.map((entry) => `<div class="activity-row"><span class="activity-dot"></span><div><strong>${escapeAdminHtml(entry.action)} Â· ${escapeAdminHtml(entry.target)}</strong><small>${escapeAdminHtml(entry.operator || 'ìš´ì˜ íŽ¸ì§‘')} Â· ${new Date(entry.at).toLocaleString('ko-KR')}${entry.reason ? ` Â· ${escapeAdminHtml(entry.reason)}` : ''}</small></div></div>`).join('') : '<p class="table-empty">ì•„ì§ ìš´ì˜ ê¸°ë¡ì´ ì—†ìŠµë‹ˆë‹¤.</p>';
-  const header = (eyebrow, title, description, action = '') => `<div class="admin-page-heading"><div><span class="section-kicker">${eyebrow}</span><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
-  if (page === 'content-automation') {
-    const issueId = history.state?.promoIssueId;
-    const issue = issueId && getIssueData(issueId);
-    if (!issue) { renderAdminPage('polls'); return; }
-    content.innerHTML = `<button class="table-action" type="button" data-admin-page="polls">â† íˆ¬í‘œ ê´€ë¦¬</button>
-      ${header('PROMOTION', escapeAdminHtml(issue.title), 'ì´ ì•ˆê±´ì˜ ì±„ë„ë³„ ì´ˆì•ˆ, ì˜ˆì•½ê³¼ ë°œí–‰ ê²°ê³¼ë¥¼ í™•ì¸í•©ë‹ˆë‹¤.', `<div class="poll-promo-actions"><button class="primary-button" type="button" data-poll-promo="${escapeAdminHtml(issueId)}">ìƒˆ í™ë³´ ì´ˆì•ˆ ë§Œë“¤ê¸°</button> <button class="primary-button" type="button" data-poll-naver-draft="${escapeAdminHtml(issueId)}">ë„¤ì´ë²„ ë¸”ë¡œê·¸ ì´ˆì•ˆ ë§Œë“¤ê¸°</button></div>`)}
-      <section class="admin-card"><div id="contentAutomationRoot" data-issue-id="${escapeAdminHtml(issueId)}"><p>í™ë³´ ê¸°ë¡ì„ ë¶ˆëŸ¬ì˜¤ëŠ” ì¤‘ìž…ë‹ˆë‹¤.</p></div></section>`;
-    window.SISEON_CONTENT_AUTOMATION?.loadContents();
-    return;
-  } else if (page === 'api-settings') {
-    content.innerHTML = `${header('API & CHANNEL SETTINGS', 'API ì„¤ì •', 'ì‚¬ì´íŠ¸ ê¸°ëŠ¥ê³¼ ë§ˆì¼€íŒ… ì±„ë„ ì—°ê²°ì„ ë¶„ë¦¬í•´ ê´€ë¦¬í•©ë‹ˆë‹¤. í‚¤ì™€ í† í°ì€ ì„œë²„ì— ì•”í˜¸í™”í•´ ë³´ê´€í•©ë‹ˆë‹¤.')}<section class="admin-card"><div id="apiSettingsRoot"><p>ì—°ê²° ìƒíƒœë¥¼ í™•ì¸í•˜ê³  ìžˆìŠµë‹ˆë‹¤.</p></div></section>`;
-    window.SISEON_CONTENT_AUTOMATION?.renderApiSettings();
-    return;
-  } else if (page === 'overview') {
-    const openReports = adminOperations.reports.filter((item) => item.status === 'ë¯¸ê²€í† ').length;
-    const unanswered = adminOperations.inquiries.filter((item) => item.status === 'ë¯¸ë‹µë³€').length;
-    const openPartners = adminOperations.partnerships.filter((item) => item.status !== 'ì™„ë£Œ').length;
-    content.innerHTML = `${header('OPERATIONS OVERVIEW', 'ìš´ì˜ ëŒ€ì‹œë³´ë“œ', 'ì˜¤ëŠ˜ì˜ ì»¤ë®¤ë‹ˆí‹° í˜„í™©ê³¼ ìš°ì„  ì²˜ë¦¬í•  ì—…ë¬´ë¥¼ í™•ì¸í•˜ì„¸ìš”.', '<span class="today-date">Supabase ìš´ì˜ ë°ì´í„°</span>')}<div class="overview-metrics"><button class="overview-metric" data-admin-page="members"><span>ì´ íšŒì›ìˆ˜</span><strong>${memberTotalCount.toLocaleString('ko-KR')}<small>ëª…</small></strong><em>ì¸ì¦ íšŒì› í”„ë¡œí•„ ì§‘ê³„</em><i>íšŒì› ê´€ë¦¬ â†’</i></button><button class="overview-metric" data-admin-page="polls"><span>ì§„í–‰ ì¤‘ì¸ íˆ¬í‘œ</span><strong>${activeIssueIds.length}<small>ê±´</small></strong><em>30ì¼ ìš´ì˜ Â· ìŠ¹ì¸ ì‹œ 30ê°œ ìœ ì§€</em><i>íˆ¬í‘œ ê´€ë¦¬ â†’</i></button><button class="overview-metric attention" data-admin-page="reviews"><span>ê²€í† í•  AI ì•ˆê±´</span><strong>${editorialState.pending.length}<small>ê±´</small></strong><em>ê´€ë¦¬ìž ìŠ¹ì¸ ì „ì—ëŠ” ê³µê°œë˜ì§€ ì•ŠìŒ</em><i>ì•ˆê±´ ê²€í†  â†’</i></button><button class="overview-metric" data-admin-page="inquiries"><span>íšŒì› ë¬¸ì˜ ì ‘ìˆ˜</span><strong>${adminOperations.inquiries.length}<small>ê±´</small></strong><em>ë¯¸ë‹µë³€ ${unanswered}ê±´</em><i>ë¬¸ì˜ í™•ì¸ â†’</i></button><button class="overview-metric" data-admin-page="partnerships"><span>ì œíœ´ ë¬¸ì˜ ì ‘ìˆ˜</span><strong>${adminOperations.partnerships.length}<small>ê±´</small></strong><em>ë¯¸ì™„ë£Œ ${openPartners}ê±´</em><i>ì œíœ´ ê²€í†  â†’</i></button><button class="overview-metric attention" data-admin-page="reports"><span>ë¯¸ê²€í†  ì‹ ê³ </span><strong>${openReports}<small>ê±´</small></strong><em>ëª¨ìš•Â·í˜ì˜¤ í‘œí˜„ ì‹ ê³  í¬í•¨</em><i>ì‹ ê³  ì²˜ë¦¬ â†’</i></button></div><section class="admin-card" data-today-traffic style="margin-top:14px"><div class="admin-card-heading"><h2>ì˜¤ëŠ˜ ë°©ë¬¸ìž</h2><strong data-visit-total>â€”</strong></div><p class="admin-footnote">í•œêµ­ ì‹œê°„ ê¸°ì¤€ Â· ë¸Œë¼ìš°ì €ë³„ í•˜ë£¨ ì²« ìœ ìž…</p><h3>ìœ ìž… ê²½ë¡œ</h3><div class="activity-list" data-visit-paths aria-live="polite">ë°©ë¬¸ í†µê³„ë¥¼ ë¶ˆëŸ¬ì˜¤ëŠ” ì¤‘ìž…ë‹ˆë‹¤.</div></section><div class="overview-columns"><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">NEEDS ATTENTION</span><h2>ë¨¼ì € í™•ì¸í•  ì—…ë¬´</h2></div></div><button class="priority-link" data-admin-page="reviews"><span class="priority-mark">âœ¦</span><span><strong>AI ì¶”ì²œ ì•ˆê±´ ê²€í† </strong><small>${editorialState.pending.length}ê±´ Â· ì¶œì²˜ì™€ ì–‘ì¸¡ ê´€ì ì„ í™•ì¸í•˜ê³  ìŠ¹ì¸</small></span><b>â†’</b></button><button class="priority-link" data-admin-page="reports"><span class="priority-mark danger">âš‘</span><span><strong>íšŒì› ì‹ ê³  ê²€í† </strong><small>${openReports}ê±´ Â· ëª¨ìš•Â·í˜ì˜¤Â·ë„ë°° ì‹ ê³  ëŒ€ê¸°</small></span><b>â†’</b></button><button class="priority-link" data-admin-page="inquiries"><span class="priority-mark">âœ‰</span><span><strong>ë¯¸ë‹µë³€ ë¬¸ì˜</strong><small>${unanswered}ê±´ Â· ì ‘ìˆ˜ ìˆœìœ¼ë¡œ í™•ì¸</small></span><b>â†’</b></button><button class="priority-link" data-admin-page="partnerships"><span class="priority-mark">â—‡</span><span><strong>ì œíœ´ ë¬¸ì˜ í™•ì¸</strong><small>${openPartners}ê±´ Â· í˜‘ë ¥ ì œì•ˆ ê²€í† </small></span><b>â†’</b></button></section><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">RECENT ACTIVITY</span><h2>ìµœê·¼ ìš´ì˜ ê¸°ë¡</h2></div><button data-admin-page="audit">ì „ì²´ ë³´ê¸° â†’</button></div><div class="activity-list">${auditRows(latestAudit)}</div></section></div>`;
-    void renderTodayTraffic(content.querySelector('[data-today-traffic]'));
-  } else if (page === 'reviews') {
-    document.querySelector('#adminPageContent').classList.add('hidden');
-    renderReviewQueue();
-    return;
-  } else if (page === 'polls') {
-    content.innerHTML = `${header('POLL MANAGEMENT', 'íˆ¬í‘œ ê´€ë¦¬', `ì§„í–‰ ì¤‘ì¸ ì•ˆê±´ ${activeIssueIds.length}ê±´ Â· ì•ˆê±´ë³„ë¡œ ë³´ê´€ ë˜ëŠ” ì‚­ì œë¥¼ ì„ íƒí•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.`)}<div class="table-toolbar"><span>ì§„í–‰ ì¤‘ <b>${activeIssueIds.length}</b>ê±´</span><input id="pollSearch" placeholder="íˆ¬í‘œ ì œëª© ê²€ìƒ‰" aria-label="íˆ¬í‘œ ê²€ìƒ‰" /></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ì£¼ì œ</th><th>ë¶„ì•¼</th><th>ìƒíƒœ</th><th>ì¶œì²˜</th><th>ê´€ë¦¬</th></tr></thead><tbody>${activeIssueIds.map((id) => { const item = issues[id]; return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>${formatPollDeadline(item)} ë§ˆê° Â· ì§„í–‰ ì¤‘</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status status-good">ì§„í–‰ ì¤‘</span></td><td>${escapeAdminHtml(item.source)}</td><td><div class="row-actions"><button data-poll-promo-manage="${escapeAdminHtml(id)}" class="table-action">í™ë³´ ê´€ë¦¬</button><button data-poll-management="archive" data-id="${escapeAdminHtml(id)}" class="table-action">ì§€ë‚œ íˆ¬í‘œë¡œ ì´ë™</button><button data-poll-management="delete" data-id="${escapeAdminHtml(id)}" class="table-action danger-action" style="color:#a74d3a;border-color:#ead1ca">ì‚­ì œ</button></div><button type="button" class="table-action" data-beta-tally="${escapeAdminHtml(id)}">íšŒì›Â·AI ì§‘ê³„ ë³´ê¸°</button><div class="poll-promo-status" role="status" data-beta-tally-result></div><div class="poll-promo-status" data-promo-status="${escapeAdminHtml(id)}">í™ë³´ ìƒíƒœ í™•ì¸ ì¤‘</div></td></tr>`; }).join('')}</tbody></table></div><p class="admin-footnote">â€˜ì§€ë‚œ íˆ¬í‘œë¡œ ì´ë™â€™ì€ ê³µê°œ íˆ¬í‘œ ëª©ë¡ì—ì„œ ë‚´ë¦¬ê³  ë³´ê´€í•¨ì— ë‚¨ê¹ë‹ˆë‹¤. â€˜ì‚­ì œâ€™ëŠ” ì‚¬ìš©ìž í™”ë©´ê³¼ ê²€ìƒ‰ìš© íŽ˜ì´ì§€ì—ì„œ ë‚´ë¦½ë‹ˆë‹¤. ìŠ¹ì¸ëœ Supabase ì•ˆê±´ì€ ì„œë²„ì— ì €ìž¥ë˜ë©°, ì„œë²„ ìž‘ì—… ì‹œ ìš´ì˜ ê¸°ë¡ë„ ë‚¨ìŠµë‹ˆë‹¤.</p>`;
-    window.SISEON_CONTENT_AUTOMATION?.loadContents();
-  } else if (page === 'archive') {
-    content.innerHTML = `${header('PAST CONVERSATIONS', 'ì§€ë‚œ íˆ¬í‘œ ë³´ê´€í•¨', 'ì¢…ë£Œëœ íˆ¬í‘œì˜ ê²°ê³¼ì™€ í† ë¡ ì„ í™•ì¸í•©ë‹ˆë‹¤. ë³´ê´€ ê¸°ê°„ì´ ì§€ë‚œ íˆ¬í‘œëŠ” ì½ê¸° ì „ìš©ìœ¼ë¡œ í‘œì‹œë©ë‹ˆë‹¤.')}<div class="archive-list admin-archive-list" id="adminArchiveList"></div>`;
-    const adminList = document.querySelector('#adminArchiveList');
-    const archiveRows = document.querySelector('#archivePageList');
-    if (adminList && archiveRows) adminList.replaceChildren(...[...archiveRows.children].map((row) => row.cloneNode(true)));
-    if (adminList && !adminList.children.length) adminList.innerHTML = '<div class="community-empty">ë³´ê´€ëœ íˆ¬í‘œê°€ ì—†ìŠµë‹ˆë‹¤.</div>';
-  } else if (page === 'members') {
-    content.innerHTML = `${header('COMMUNITY MEMBERS', 'íšŒì› ê´€ë¦¬', 'íšŒì›ë³„ ì‹ ê³  ì´ë ¥ê³¼ ì œìž¬ ìƒíƒœë¥¼ ì‚´íŽ´ë³´ê³  í•„ìš”í•œ ì¡°ì¹˜ë¥¼ ê¸°ë¡í•©ë‹ˆë‹¤.')}<div class="member-summary"><span>íšŒì› <b>${memberTotalCount.toLocaleString('ko-KR')}ëª…</b></span><span>ì •ìƒ <b>${adminOperations.members.filter((m) => m.status === 'ì •ìƒ').length}ëª…</b></span><span>ì£¼ì˜Â·ì •ì§€ <b>${adminOperations.members.filter((m) => m.status !== 'ì •ìƒ').length}ëª…</b></span></div><div class="table-toolbar"><input id="memberSearch" placeholder="ë‹‰ë„¤ìž„ ë˜ëŠ” íšŒì› ë²ˆí˜¸ ê²€ìƒ‰" aria-label="íšŒì› ê²€ìƒ‰" /><select id="memberStatusFilter"><option>ì „ì²´</option><option>ì •ìƒ</option><option>ê²€í†  ì¤‘</option><option>ì£¼ì˜</option><option>7ì¼ ì •ì§€</option></select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>íšŒì›</th><th>ê°€ìž…ì¼</th><th>ìƒíƒœ</th><th>ì‹ ê³ </th><th>ê¶Œí•œ</th><th>ì¡°ì¹˜</th></tr></thead><tbody id="memberTableBody"></tbody></table></div><p class="admin-footnote">ì œìž¬ ì¡°ì¹˜ì—ëŠ” êµ¬ì²´ì ì¸ ìš´ì˜ ì‚¬ìœ ë¥¼ ë‚¨ê¸°ê³ , íšŒì›ì—ê²Œ ì•ˆë‚´í•  ì´ì˜ ì œê¸° ì ˆì°¨ë¥¼ ì œê³µí•˜ì„¸ìš”.</p>`;
-    renderMembersTable();
-  } else if (page === 'reports') {
-    content.innerHTML = `${header('SAFETY & MODERATION', 'ì‹ ê³ Â·ê²Œì‹œê¸€ ê´€ë¦¬', 'ì‹ ê³  ë§¥ë½ì„ í™•ì¸í•˜ê³  ê²Œì‹œê¸€ê³¼ íšŒì›ì— ê°ê° ë¹„ë¡€í•œ ì¡°ì¹˜ë¥¼ ì ìš©í•˜ì„¸ìš”.')}<div class="moderation-guidance"><strong>ê²€í†  ê¸°ì¤€</strong><span>ë¹„íŒ ì˜ê²¬ê³¼ ì¸ê²© ëª¨ë…ì„ êµ¬ë¶„í•˜ê³ , í‘œí˜„ì˜ ë§¥ë½Â·ë°˜ë³µì„±Â·í”¼í•´ ì •ë„ë¥¼ ì‚´í•€ ë’¤ ì‚¬ìœ ë¥¼ ê¸°ë¡í•©ë‹ˆë‹¤.</span></div><div class="report-list">${adminOperations.reports.map((report) => `<article class="report-card"><div class="report-card-top"><span class="report-reason">${escapeAdminHtml(report.reason)}</span><span class="admin-status ${report.status === 'ë¯¸ê²€í† ' ? 'status-warn' : 'status-good'}">${escapeAdminHtml(report.status)}</span></div>${report.postTitle ? `<p class="reported-object">ì‹ ê³  ëŒ€ìƒ ê¸€: ${escapeAdminHtml(report.postTitle)}</p>` : ''}<h2>${escapeAdminHtml(report.summary)}</h2><p>${escapeAdminHtml(report.area)} Â· ìž‘ì„±ìž ${escapeAdminHtml(report.nickname)} Â· ì‹ ê³  ${report.count}ê±´ Â· ê²Œì‹œê¸€ ${escapeAdminHtml(report.postStatus)}</p><details class="report-detail"><summary>ì‹ ê³  ë§¥ë½ê³¼ ê²€í†  ì•ˆë‚´</summary><p>ì‹ ê³ ëœ ì›ë¬¸ì€ ì‹œì—° í™”ë©´ì—ì„œ ì¼ë¶€ ê°€ë ¤ì ¸ ìžˆìŠµë‹ˆë‹¤. ì•žë’¤ ëŒ€í™”, ë°˜ë³µ ì—¬ë¶€, ëŒ€ìƒì´ ëœ íšŒì›ì˜ ì„¤ëª…ê³¼ ê¸°ì¡´ ìš´ì˜ ê¸°ë¡ì„ í•¨ê»˜ í™•ì¸í•œ ë’¤ ì¡°ì¹˜í•˜ì„¸ìš”. ì´ ì˜ˆì‹œ ë°ì´í„°ì—ëŠ” ì‹¤ì œ íšŒì› ê²Œì‹œë¬¼ì´ í¬í•¨ë˜ì–´ ìžˆì§€ ì•ŠìŠµë‹ˆë‹¤.</p></details><div class="report-actions"><button data-admin-action="dismiss-report" data-id="${report.id}">ìœ„ë°˜ ì•„ë‹˜</button>${report.postStatus !== 'ê³µê°œ' ? `<button data-admin-action="restore-post" data-id="${report.id}">ê²Œì‹œê¸€ ë³µêµ¬</button>` : `<button data-admin-action="hide-post" data-id="${report.id}">ê²Œì‹œê¸€ ìˆ¨ê¹€</button><button data-admin-action="delete-post" data-id="${report.id}">ì‚­ì œ ì²˜ë¦¬</button>`}<button class="danger-action" data-admin-action="suspend-member" data-id="${escapeAdminHtml(report.memberId)}">íšŒì› ì œìž¬ ê²€í† </button></div></article>`).join('')}</div>`;
-  } else if (page === 'inquiries' || page === 'partnerships') {
-    const isInquiry = page === 'inquiries'; const items = isInquiry ? adminOperations.inquiries : adminOperations.partnerships;
-    content.innerHTML = `${header(isInquiry ? 'SUPPORT INBOX' : 'PARTNERSHIPS', isInquiry ? 'íšŒì› ë¬¸ì˜' : 'ì œíœ´ ë¬¸ì˜', isInquiry ? 'ì ‘ìˆ˜ ë‚´ìš©ì„ í™•ì¸í•˜ê³  ë‹µë³€ ì§„í–‰ ìƒíƒœë¥¼ ê´€ë¦¬í•˜ì„¸ìš”.' : 'í˜‘ë ¥ ëª©ì ê³¼ ê¸°ëŒ€ íš¨ê³¼ë¥¼ í™•ì¸í•˜ê³  ë‚´ë¶€ ê²€í†  ìƒíƒœë¥¼ ê¸°ë¡í•˜ì„¸ìš”.')}<div class="table-toolbar"><span>ì „ì²´ <b>${items.length}</b>ê±´ ì ‘ìˆ˜</span><select id="inboxStatusFilter"><option>ì „ì²´</option><option>ë¯¸ë‹µë³€</option><option>ë‹µë³€ ì¤‘</option><option>ë¯¸í™•ì¸</option><option>ê²€í†  ì¤‘</option><option>ì™„ë£Œ</option></select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ì ‘ìˆ˜ ë‚´ìš©</th><th>ë¶„ë¥˜</th><th>ë³´ë‚¸ ì‚¬ëžŒ</th><th>ì ‘ìˆ˜ ì‹œê°</th><th>ìƒíƒœÂ·ì²˜ë¦¬</th></tr></thead><tbody>${items.map((item) => `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>ì ‘ìˆ˜ë²ˆí˜¸ ${escapeAdminHtml(item.id)}</small><details class="inbox-message"><summary>ì ‘ìˆ˜ ë‚´ìš©${item.reply ? ' Â· ë‹µë³€/ë©”ëª¨ í™•ì¸' : ' ë³´ê¸°'}</summary><p>${escapeAdminHtml(item.message || 'ê¸°ì¡´ ì‹œì—° ë¬¸ì˜ì˜ ìƒì„¸ ë³¸ë¬¸ìž…ë‹ˆë‹¤.')}</p>${item.reply ? `<p class="saved-reply"><b>ìš´ì˜ ë‹µë³€Â·ë©”ëª¨</b>${escapeAdminHtml(item.reply)}</p>` : ''}</details></td><td>${escapeAdminHtml(item.type)}</td><td>${escapeAdminHtml(item.sender)}</td><td>${escapeAdminHtml(item.received)}</td><td><span class="admin-status status-warn">${escapeAdminHtml(item.status)}</span><div class="row-actions"><button data-admin-action="progress-${page}" data-id="${item.id}">ê²€í†  ì‹œìž‘</button><button data-admin-action="${isInquiry ? 'reply-inquiries' : 'note-partnerships'}" data-id="${item.id}">${isInquiry ? 'ë‹µë³€í•˜ê¸°' : 'ë‚´ë¶€ ë©”ëª¨'}</button><button data-admin-action="complete-${page}" data-id="${item.id}">ì™„ë£Œ ì²˜ë¦¬</button></div></td></tr>`).join('')}</tbody></table></div>`;
-  } else if (page === 'announcements') {
-    const edit = adminOperations.announcements.find((item) => item.id === editingAnnouncementId);
-    const categories = [...new Set(['ìš´ì˜ ì›ì¹™','ì´ìš© ì•ˆë‚´','ì‹ ê³ ì™€ ì œìž¬','íˆ¬í‘œ ì•ˆë‚´','ì•ˆì „ê³¼ ê°œì¸ì •ë³´','ì„œë¹„ìŠ¤ ì†Œì‹','ì„œë¹„ìŠ¤ ê³µì§€',edit?.category].filter(Boolean))];
-    content.innerHTML = `${header('PUBLIC INFORMATION', 'ê³µì§€ì‚¬í•­ ê´€ë¦¬', 'ê²Œì‹œí•  ê³µì§€ë¥¼ ìž‘ì„±í•˜ê³  ì‚¬ìš©ìž í™”ë©´ ë…¸ì¶œê³¼ ìƒë‹¨ ê³ ì •ì„ ê´€ë¦¬í•©ë‹ˆë‹¤.')}<div class="admin-announcement-layout"><form class="announcement-editor" id="announcementEditor"><h2>${edit ? 'ê³µì§€ ìˆ˜ì •' : 'ìƒˆ ê³µì§€ ìž‘ì„±'}</h2><label for="announcementTitle">ì œëª©</label><input id="announcementTitle" name="title" maxlength="100" required value="${escapeAdminHtml(edit?.title || '')}" placeholder="ê³µì§€ ì œëª©"/><label for="announcementCategory">ë¶„ë¥˜</label><select id="announcementCategory" name="category">${categories.map(category => `<option ${edit?.category === category ? 'selected' : ''}>${escapeAdminHtml(category)}</option>`).join('')}</select><label for="announcementSummary">ëª©ë¡ ìš”ì•½</label><input id="announcementSummary" name="summary" maxlength="180" required value="${escapeAdminHtml(edit?.summary || '')}" placeholder="ëª©ë¡ê³¼ ìƒë‹¨ ê³µì§€ì— ë³´ì¼ í•œ ì¤„ ìš”ì•½"/><label for="announcementBody">ë³¸ë¬¸</label><textarea id="announcementBody" name="body" required placeholder="ê³µì§€ ë‚´ìš©ì„ ìž…ë ¥í•˜ì„¸ìš”">${escapeAdminHtml(edit?.body || '')}</textarea><label class="announcement-check"><input type="checkbox" name="pinned" ${edit?.pinned ? 'checked' : ''}/> ìƒë‹¨ ê³µì§€ë¡œ ê³ ì •</label><div class="announcement-editor-actions"><button class="primary-button" type="submit">${edit ? 'ìˆ˜ì • ì €ìž¥' : 'ì €ìž¥í•˜ê³  ê²Œì‹œ'}</button>${edit ? '<button type="button" data-announcement-action="cancel-edit">ì·¨ì†Œ</button>' : ''}</div><p class="admin-footnote">ê²Œì‹œëœ ê³µì§€ëŠ” ì‚¬ìš©ìž í™”ë©´ ìƒë‹¨ í•œ ì¤„ ê³µì§€ì™€ ê³µì§€ ëª©ë¡ì— ë°”ë¡œ ë°˜ì˜ë©ë‹ˆë‹¤.</p></form><section class="announcement-admin-list"><h2>ë“±ë¡ ê³µì§€ ${adminOperations.announcements.length}ê±´</h2>${[...adminOperations.announcements].sort((a,b) => new Date(b.createdAt)-new Date(a.createdAt)).map((item) => `<article class="announcement-admin-item"><strong>${escapeAdminHtml(item.title)}</strong><small>${escapeAdminHtml(item.category)} Â· ${item.published ? 'ê²Œì‹œ ì¤‘' : 'ë‚´ë¦¼'}${item.pinned ? ' Â· ìƒë‹¨ ê³ ì •' : ''}</small><div class="announcement-row-actions"><button data-announcement-action="edit" data-id="${escapeAdminHtml(item.id)}">ìˆ˜ì •</button><button data-announcement-action="toggle-publish" data-id="${escapeAdminHtml(item.id)}">${item.published ? 'ê²Œì‹œ ë‚´ë¦¬ê¸°' : 'ê²Œì‹œí•˜ê¸°'}</button><button data-announcement-action="toggle-pin" data-id="${escapeAdminHtml(item.id)}">${item.pinned ? 'ê³ ì • í•´ì œ' : 'ìƒë‹¨ ê³ ì •'}</button><button type="button" class="danger-action" data-announcement-action="delete" data-id="${escapeAdminHtml(item.id)}">ì‚­ì œ</button></div></article>`).join('')}</section></div>`;
-  } else if (page === 'topic-suggestions') {
-    const pending = adminOperations.topicSuggestions.filter((item) => item.status === 'ê²€í†  ëŒ€ê¸°');
-    content.innerHTML = `${header('COMMUNITY EDITORIAL', 'ì´ìš©ìž ì£¼ì œ ì œì•ˆ', `ê²€í†  ëŒ€ê¸° ${pending.length}ê±´ Â· 15ì¼ ë§ˆê° Â· ì‹¤ì œ íšŒì› 10ëª… ëª©í‘œ`)}<div class="moderation-guidance"><strong>ê²€í†  ê¸°ì¤€</strong><span>ë§ˆê° ì‹œ ëª©í‘œë¥¼ ë‹¬ì„±í•œ ì œì•ˆì€ ì•ˆê±´ í›„ë³´ë¡œ ìžë™ ë“±ë¡ë©ë‹ˆë‹¤. ë§ˆê° í›„ 5ì¼ ì•ˆì— ì±„íƒ ì—¬ë¶€ë¥¼ ì•ˆë‚´í•˜ì„¸ìš”.</span></div><div class="topic-admin-list">${adminOperations.topicSuggestions.map((item) => `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === 'ê²€í†  ëŒ€ê¸°' ? 'status-warn' : item.status === 'íŽ¸ì§‘ ê²€í†  ì¤‘' ? 'status-good' : ''}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.rationale)}</p><div class="suggestion-balance"><p><b>ì°¬ì„± ê´€ì </b>${escapeAdminHtml(item.forText)}</p><p><b>ë°˜ëŒ€ ê´€ì </b>${escapeAdminHtml(item.againstText)}</p></div><small>ì œì•ˆ ${escapeAdminHtml(item.sender || 'ìµëª…')} Â· ê´€ì‹¬ ${item.interestCount}ëª… / ëª©í‘œ 10ëª…${item.qualifiedAt ? ' Â· ì•ˆë‚´ ê¸°í•œ ' + new Date(Date.parse(item.qualifiedAt) + 5 * 86400000).toLocaleDateString('ko-KR') : ''} Â· ${new Date(item.createdAt).toLocaleString('ko-KR')}${safeHttpsUrl(item.sourceUrl) ? ` Â· <a href="${escapeAdminHtml(safeHttpsUrl(item.sourceUrl))}" target="_blank" rel="noopener noreferrer">ì¶œì²˜ í™•ì¸ â†—</a>` : ' Â· ì°¸ê³  ì¶œì²˜ ì—†ìŒ'}</small>${item.reviewNote ? `<p>ê²€í†  ë©”ëª¨: ${escapeAdminHtml(item.reviewNote)}</p>` : ''}${item.status === 'ê²€í†  ëŒ€ê¸°' ? `<div class="row-actions"><button data-admin-jump="reviews">ì•ˆê±´ í›„ë³´ ê²€í† </button></div>` : ''}</article>`).join('') || '<div class="community-empty">ë“±ë¡ëœ ì œì•ˆì´ ì—†ìŠµë‹ˆë‹¤.</div>'}</div>`;
-  } else if (page === 'discussion-management') {
-    const submittedPosts = adminDiscussionPosts.map(item=>({...item,issueTitle:issues[item.issueId]?.title||'ì´ìŠˆ í† ë¡ '}));
-    content.innerHTML = `${header('DISCUSSION REVIEW', 'ì´ìŠˆ í† ë¡  ê¸€', 'ì´ìš©ìžê°€ ìž‘ì„±í•œ ì°¬ë°˜ ê¸€Â·ì§ˆë¬¸Â·ìžë£ŒÂ·ì •ì • ìš”ì²­ì„ í™•ì¸í•˜ê³  ê²Œì‹œ ìƒíƒœë¥¼ ê´€ë¦¬í•©ë‹ˆë‹¤.')}<div class="moderation-guidance"><strong>ê²€í†  ê¸°ì¤€</strong><span>ì£¼ìž¥ ë¹„íŒì€ í—ˆìš©í•˜ê³  ì¸ê²© ê³µê²©Â·í˜ì˜¤Â·ê°œì¸ì •ë³´ ë…¸ì¶œì€ ì œí•œí•©ë‹ˆë‹¤. ì‹ ê³  ì—¬ë¶€ì™€ ë³„ê°œë¡œ ì¡°ì¹˜ ì‚¬ìœ ë¥¼ ê¸°ë¡í•˜ê³ , ìˆ¨ê¸´ ê¸€ì€ ê²€í†  í›„ ë³µêµ¬í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.</span></div><div class="topic-admin-list">${submittedPosts.map((item) => { const hidden = adminOperations.hiddenDiscussionPosts.includes(item.id) || adminOperations.reports.some((report) => report.issueId === item.issueId && report.postId === item.id && report.postStatus !== 'ê³µê°œ'); const kind = ({ opinion: 'ìž…ìž¥ ê¸€', question: 'ì§ˆë¬¸', source: 'ìžë£Œ', correction: 'ì •ì • ìš”ì²­' })[item.kind || 'opinion']; return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(kind)}</span><span class="admin-status ${hidden ? 'status-warn' : 'status-good'}">${hidden ? 'ìˆ¨ê¹€' : 'ê³µê°œ'}</span></div><small>${escapeAdminHtml(item.issueTitle)} Â· ${escapeAdminHtml(item.stance)} Â· ${escapeAdminHtml(item.author || 'ì°¸ì—¬ìž')} Â· ${new Date(item.createdAt || Date.now()).toLocaleString('ko-KR')}</small><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.content)}</p><div class="row-actions"><button data-discussion-action="${hidden ? 'restore' : 'hide'}" data-issue-id="${escapeAdminHtml(item.issueId)}" data-id="${escapeAdminHtml(item.id)}">${hidden ? 'ê²Œì‹œê¸€ ë³µêµ¬' : 'ê²Œì‹œê¸€ ìˆ¨ê¹€'}</button></div></article>`; }).join('') || '<div class="community-empty">ì•„ì§ ì´ìš©ìžê°€ ìž‘ì„±í•œ ì´ìŠˆ í† ë¡  ê¸€ì´ ì—†ìŠµë‹ˆë‹¤.</div>'}</div>`;
-  } else if (page === 'open-talk') {
-    content.innerHTML = `${header('COMMUNITY MODERATION', 'ìžìœ ê²Œì‹œíŒ ê´€ë¦¬', 'ê³µê°œ ìƒíƒœì™€ ì‹ ê³  ë‚´ì—­ì„ ì‚´íŽ´ë³´ê³  ê²Œì‹œê¸€ ì¡°ì¹˜ë¥¼ ê´€ë¦¬í•©ë‹ˆë‹¤.')}<div class="moderation-guidance"><strong>ìš´ì˜ ê¸°ì¤€</strong><span>ì´ìš©ìž íˆ¬í‘œë¡œ ì œìž¬í•˜ì§€ ì•ŠìŠµë‹ˆë‹¤. ì‹ ê³  ë§¥ë½ì„ í™•ì¸í•˜ê³ , ê°™ì€ ê¸°ì¤€ìœ¼ë¡œ ê²Œì‹œë¬¼ ìˆ¨ê¹€Â·ë³µêµ¬ ì—¬ë¶€ë¥¼ ê²°ì •í•©ë‹ˆë‹¤.</span></div><div class="topic-admin-list">${[...adminOperations.openTalkPosts].sort((a,b) => new Date(b.createdAt)-new Date(a.createdAt)).map((item) => `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === 'ê³µê°œ' ? 'status-good' : 'status-warn'}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.body)}</p><small>${escapeAdminHtml(item.author)} Â· ${new Date(item.createdAt).toLocaleString('ko-KR')} Â· ëŒ“ê¸€ ${(item.comments || []).length}ê°œ Â· ì‹ ê³  ${adminOperations.reports.filter((report) => report.issueId === 'open-talk' && report.postId === item.id).length}ê±´</small><details class="report-detail"><summary>ëŒ“ê¸€ í™•ì¸</summary>${(item.comments || []).map((comment) => `<p><b>${escapeAdminHtml(comment.author)}</b> ${escapeAdminHtml(comment.text)}</p>`).join('') || '<p>ë“±ë¡ëœ ëŒ“ê¸€ì´ ì—†ìŠµë‹ˆë‹¤.</p>'}</details><div class="row-actions"><button data-open-talk-action="${item.status === 'ê³µê°œ' ? 'hide' : 'restore'}" data-id="${escapeAdminHtml(item.id)}">${item.status === 'ê³µê°œ' ? 'ê²Œì‹œê¸€ ìˆ¨ê¹€' : 'ê²Œì‹œê¸€ ë³µêµ¬'}</button><button data-admin-page="reports">ì‹ ê³ í•¨ ë³´ê¸°</button></div></article>`).join('') || '<div class="community-empty">ì•„ì§ ìžìœ í† ë¡  ê¸€ì´ ì—†ìŠµë‹ˆë‹¤.</div>'}</div>`;
-  } else {
-    const auditEntries = [...editorialState.history.map((entry) => ({ action: `ì•ˆê±´ ${entry.status}`, target: entry.title, reason: entry.replacedTitle ? `êµì²´ë˜ì–´ ë³´ê´€: ${entry.replacedTitle}` : '', operator: 'ìš´ì˜ ê´€ë¦¬ìž', at: entry.at })), ...adminOperations.audit];
-    content.innerHTML = `${header('AUDIT LOG', 'ìš´ì˜ ê¸°ë¡', 'íšŒì› ì œìž¬, ê²Œì‹œê¸€ ì¡°ì¹˜, ì•ˆê±´ ìŠ¹ì¸ê³¼ ê³ ê° ë¬¸ì˜ ìƒíƒœ ë³€ê²½ ê¸°ë¡ìž…ë‹ˆë‹¤.')}<div class="audit-filters"><span>ìµœê·¼ ì²˜ë¦¬ ë‚´ì—­ ${auditEntries.length}ê±´</span><button id="exportAuditButton">ê¸°ë¡ ë‚´ë ¤ë°›ê¸°</button></div><div class="audit-list">${auditRows(auditEntries.length ? auditEntries : latestAudit)}</div>`;
-  }
-}
-
-function saveCurrentDraft() {
-  if (!editorialState.pending.length) return null;
-  const draft = currentDraftFromForm();
-  const selectedIndex = editorialState.pending.findIndex((item) => item.id === activeDraftId);
-  editorialState.pending[selectedIndex < 0 ? 0 : selectedIndex] = draft;
-  saveEditorialState();
-  updateAdminPreview();
-  return draft;
-}
-
-async function handleAdminAction(action, id) {
-  if (action === 'warn-member' || action === 'suspend-member') {
-    const member = adminOperations.members.find((item) => item.id === id);
-    if (!member) return;
-    const reason = window.prompt(`${member.nickname} íšŒì› ${action === 'warn-member' ? 'ê²½ê³ ' : '7ì¼ ì´ìš© ì •ì§€'} ì‚¬ìœ ë¥¼ ìž…ë ¥í•´ ì£¼ì„¸ìš”.`);
-    if (!reason?.trim()) return;
-    member.status = action === 'warn-member' ? 'ì£¼ì˜' : '7ì¼ ì •ì§€';
-    await memberAuth.from('member_profiles').update({status:action==='warn-member'?'warned':'suspended'}).eq('user_id',member.id);
-    logAdminAction(action === 'warn-member' ? 'íšŒì› ê²½ê³ ' : 'íšŒì› 7ì¼ ì •ì§€', member.nickname, reason.trim());
-  } else if (action === 'restore-member') {
-    const member = adminOperations.members.find((item) => item.id === id);
-    if (!member || !window.confirm(`${member.nickname} íšŒì›ì˜ ì´ìš© ì •ì§€ë¥¼ í•´ì œí• ê¹Œìš”?`)) return;
-    member.status = 'ì •ìƒ';
-    await memberAuth.from('member_profiles').update({status:'active'}).eq('user_id',member.id);
-    logAdminAction('íšŒì› ì •ì§€ í•´ì œ', member.nickname, 'ìš´ì˜ìž í™•ì¸');
-  } else if (['hide-post', 'delete-post', 'restore-post', 'dismiss-report'].includes(action)) {
-    const report = adminOperations.reports.find((item) => item.id === id);
-    if (!report) return;
-    const actionLabel = action === 'hide-post' ? 'ê²Œì‹œê¸€ ìˆ¨ê¹€' : action === 'delete-post' ? 'ê²Œì‹œê¸€ ì‚­ì œ(ë³µêµ¬ ê°€ëŠ¥)' : action === 'restore-post' ? 'ê²Œì‹œê¸€ ë³µêµ¬' : 'ìœ„ë°˜ ì•„ë‹˜ ì²˜ë¦¬';
-    const reason = window.prompt(`${actionLabel} ì‚¬ìœ ë¥¼ ìž…ë ¥í•´ ì£¼ì„¸ìš”.`);
-    if (!reason?.trim()) return;
-    if (action !== 'dismiss-report') {
-      const table = report.issueId === 'open-talk' ? 'open_talk_posts' : 'issue_posts';
-      const status = action === 'hide-post' ? 'hidden' : action === 'delete-post' ? 'removed' : 'published';
-      const { error } = await memberAuth.from(table).update({ status }).eq('id', report.postId).select('id').single();
-      if (error) { showUserActionToast('ê²Œì‹œê¸€ ìƒíƒœë¥¼ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ì‹ ê³ ëŠ” ì•„ì§ ì²˜ë¦¬ë˜ì§€ ì•Šì•˜ìŠµë‹ˆë‹¤.'); return; }
-    }
-    const dbStatus = action === 'dismiss-report' ? 'dismissed' : 'resolved';
-    const { error: reportError } = await memberAuth.from('user_reports')
-      .update({ status: dbStatus, reviewed_at: new Date().toISOString(), reviewed_by: memberSession.user.id })
-      .eq('id', report.id).select('id').single();
-    if (reportError) {
-      showUserActionToast(action === 'dismiss-report' ? 'ì‹ ê³  ì²˜ë¦¬ ìƒíƒœë¥¼ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.' : 'ê²Œì‹œê¸€ì—ëŠ” ì¡°ì¹˜ê°€ ì ìš©ëì§€ë§Œ ì‹ ê³  ìƒíƒœ ì €ìž¥ì— ì‹¤íŒ¨í–ˆìŠµë‹ˆë‹¤. ê°™ì€ ì¡°ì¹˜ë¥¼ ë‹¤ì‹œ ì‹œë„í•´ ì£¼ì„¸ìš”.');
-      return;
-    }
-    if (action === 'hide-post') { report.postStatus = 'ìˆ¨ê¹€'; report.status = 'ì¡°ì¹˜ ì™„ë£Œ'; }
-    if (action === 'delete-post') { report.postStatus = 'ì‚­ì œë¨'; report.status = 'ì¡°ì¹˜ ì™„ë£Œ'; }
-    if (action === 'restore-post') { report.postStatus = 'ê³µê°œ'; report.status = 'ìž¬ê²€í†  ì™„ë£Œ'; }
-    if (report.issueId === 'open-talk') {
-      const openTalkPost = adminOperations.openTalkPosts.find((item) => item.id === report.postId);
-      if (openTalkPost && action === 'hide-post') openTalkPost.status = 'ìˆ¨ê¹€';
-      if (openTalkPost && action === 'delete-post') openTalkPost.status = 'ì‚­ì œë¨';
-      if (openTalkPost && action === 'restore-post') {
-        openTalkPost.status = 'ê³µê°œ';
-        adminOperations.reports.filter((item) => item.issueId === 'open-talk' && item.postId === openTalkPost.id).forEach((item) => { item.postStatus = 'ê³µê°œ'; item.status = 'ìž¬ê²€í†  ì™„ë£Œ'; });
-      }
-    } else if (report.postId) {
-      adminOperations.hiddenDiscussionPosts = adminOperations.hiddenDiscussionPosts.filter((postId) => postId !== report.postId);
-      if (action === 'hide-post' || action === 'delete-post') adminOperations.hiddenDiscussionPosts.push(report.postId);
-    }
-    if (action === 'dismiss-report') report.status = 'ìœ„ë°˜ ì•„ë‹˜';
-    logAdminAction(actionLabel, `${report.nickname} Â· ${report.area}`, reason.trim());
-  } else if (action.startsWith('progress-') || action.startsWith('complete-') || action.startsWith('reply-') || action.startsWith('note-')) {
-    const collection = action.endsWith('inquiries') ? adminOperations.inquiries : adminOperations.partnerships;
-    const item = collection.find((entry) => entry.id === id);
-    if (!item) return;
-    if (action === 'reply-inquiries') {
-      if (!item.memberId) { window.alert('ê³„ì •ê³¼ ì—°ê²°ë˜ì§€ ì•Šì€ ì˜ˆì „ ë¬¸ì˜ëŠ” ë§ˆì´íŽ˜ì´ì§€ë¡œ ë‹µë³€ì„ ì „ë‹¬í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤.'); return; }
-      openInquiryReply(item);
-      return;
-    }
-    if (action.startsWith('note-')) {
-      const reply = window.prompt(action.startsWith('reply-') ? 'ë‹µë³€ ì´ˆì•ˆ ë‚´ìš©ì„ ìž…ë ¥í•´ ì£¼ì„¸ìš”.' : 'ë‚´ë¶€ ê²€í†  ë©”ëª¨ë¥¼ ìž…ë ¥í•´ ì£¼ì„¸ìš”.', item.reply || '');
-      if (!reply?.trim()) return;
-      item.reply = reply.trim();
-      item.status = action.startsWith('reply-') ? 'ë‹µë³€ ì¤‘' : 'ê²€í†  ì¤‘';
-      const table=action.endsWith('inquiries')?'user_inquiries':'partnership_inquiries';
-      await memberAuth.from(table).update({status:action.startsWith('reply-')?'answered':'reviewing',admin_note:item.reply}).eq('id',item.id);
-      logAdminAction(action.startsWith('reply-') ? 'ë¬¸ì˜ ë‹µë³€ ì´ˆì•ˆ ì €ìž¥' : 'ì œíœ´ ê²€í†  ë©”ëª¨ ì €ìž¥', item.title, `${item.sender} Â· ${item.id}`);
-    } else {
-      item.status = action.startsWith('complete-') ? 'ì™„ë£Œ' : (action.endsWith('inquiries') ? 'ë‹µë³€ ì¤‘' : 'ê²€í†  ì¤‘');
-      const table=action.endsWith('inquiries')?'user_inquiries':'partnership_inquiries';
-      const status=action.startsWith('complete-')?'closed':action.endsWith('inquiries')?(item.answeredAt?'answered':'pending'):'reviewing';
-      await memberAuth.from(table).update({status}).eq('id',item.id);
-      logAdminAction(action.startsWith('complete-') ? 'ë¬¸ì˜ ì™„ë£Œ ì²˜ë¦¬' : 'ë¬¸ì˜ ê²€í†  ì‹œìž‘', item.title, `${item.sender} Â· ${item.id}`);
-    }
-  }
-  saveAdminOperations();
-  renderAdminPage(currentAdminPage);
-}
-
-document.querySelector('.admin-sidebar').addEventListener('click', (event) => {
-  const button = event.target.closest('[data-admin-page]');
-  if (button) { pushAppRoute('admin', { adminPage: button.dataset.adminPage }); renderAdminPage(button.dataset.adminPage); }
-});
-document.querySelector('#adminPageContent').addEventListener('click', async (event) => {
-  const tallyButton = event.target.closest('[data-beta-tally]');
-  if (tallyButton) {
-    const target = tallyButton.nextElementSibling;
-    const topicId = getPersistedTopicUuid(tallyButton.dataset.betaTally);
-    if (!topicId) { target.textContent = 'ì„œë²„ì— ì €ìž¥ëœ íˆ¬í‘œê°€ ì—†ìŠµë‹ˆë‹¤.'; return; }
-    tallyButton.disabled = true;
-    target.textContent = 'ì§‘ê³„ë¥¼ ë¶ˆëŸ¬ì˜¤ëŠ” ì¤‘ìž…ë‹ˆë‹¤.';
-    try {
-      const {data, error} = await memberAuth.rpc('admin_beta_poll_breakdown', { p_topic_id: topicId });
-      if (error) throw error;
-      target.textContent = data?.length
-        ? data.map(row => row.choice + ' Â· íšŒì› ' + row.member_votes + 'í‘œ, AI ' + row.ai_votes + 'í‘œ').join(' / ')
-        : 'ì§‘ê³„ëœ í‘œê°€ ì—†ìŠµë‹ˆë‹¤.';
-    } catch {
-      target.textContent = 'ì§‘ê³„ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ë‹¤ì‹œ ì‹œë„í•´ ì£¼ì„¸ìš”.';
-    } finally {
-      tallyButton.disabled = false;
-    }
-    return;
-  }
-
-  const pollManagementButton = event.target.closest('[data-poll-management]');
-  if (pollManagementButton) {
-    managePollFromAdmin(pollManagementButton.dataset.id, pollManagementButton.dataset.pollManagement, pollManagementButton);
-    return;
-  }
-  const promoManage = event.target.closest('[data-poll-promo-manage]');
-  if (promoManage) {
-    pushAppRoute('admin', { adminPage:'content-automation', promoIssueId:promoManage.dataset.pollPromoManage });
-    renderAdminPage('content-automation');
-    return;
-  }
-  const pollPromoButton = event.target.closest('[data-poll-promo], [data-poll-naver-draft]');
-  if (pollPromoButton) {
-    const naverOnly = pollPromoButton.hasAttribute('data-poll-naver-draft');
-    const issueId = naverOnly ? pollPromoButton.dataset.pollNaverDraft : pollPromoButton.dataset.pollPromo;
-    const issue = issues[issueId];
-    if (!issue) return;
-    const automation = window.SISEON_CONTENT_AUTOMATION;
-    if (!automation) { window.alert('ì½˜í…ì¸  ìžë™í™” ê¸°ëŠ¥ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. íŽ˜ì´ì§€ë¥¼ ìƒˆë¡œê³ ì¹¨í•´ ì£¼ì„¸ìš”.'); return; }
-    pollPromoButton.disabled = true;
-    (naverOnly ? Promise.resolve([]) : automation.getIntegrations()).then((rows) => {
-      const statuses = new Map(rows.map((row) => [row.provider, row]));
-      const providers = [
-        ['instagram','ì¸ìŠ¤íƒ€ê·¸ëž¨'], ['facebook','Facebook']
-      ];
-      const options = providers.map(([key,label]) => {
-        const row = statuses.get(key); const active = row?.status === 'connected';
-        return `<label class="promo-platform-choice ${active ? '' : 'inactive'}"><input type="checkbox" name="platform" value="${key}" ${active ? 'checked' : 'disabled'}><span class="connection-light ${active ? 'is-on' : 'is-off'}"></span>${label}<small>${active ? escapeAdminHtml(row.accountLabel || 'ì—°ê²°ë¨') : 'API ì„¤ì •ì—ì„œ ì—°ê²° í•„ìš”'}</small></label>`;
-      }).join('');
-      const dialog = document.createElement('dialog'); dialog.className = 'promo-compose-dialog';
-      dialog.innerHTML = `<form method="dialog" class="promo-dialog-close"><button aria-label="ë‹«ê¸°">Ã—</button></form><h2>${naverOnly ? 'ë„¤ì´ë²„ ë¸”ë¡œê·¸ ì´ˆì•ˆ ë§Œë“¤ê¸°' : 'íˆ¬í‘œ í™ë³´ ì½˜í…ì¸  ë§Œë“¤ê¸°'}</h2><p>${escapeAdminHtml(issue.title)}</p><form id="pollPromoForm">${naverOnly ? '<p class="admin-footnote">ê¸€ê³¼ ì‚¬ì§„ ì„¸ ìž¥ì„ ìƒì„±í•©ë‹ˆë‹¤. ë„¤ì´ë²„ ë¸”ë¡œê·¸ íŽ¸ì§‘ê¸°ì— ë³¸ë¬¸ì„ ë¶™ì—¬ë„£ê³  ì‚¬ì§„ì„ í‘œì‹œëœ ìœ„ì¹˜ì— ì¶”ê°€í•´ ì§ì ‘ ë°œí–‰í•˜ì„¸ìš”.</p>' : `<span class="section-kicker">ê²Œì‹œí•  ì±„ë„</span><div class="promo-platform-list">${options}</div><p class="admin-footnote">ì„ íƒí•œ ì±„ë„ë³„ ì´ˆì•ˆì„ ìƒì„±í•´ ê²€í†  ëŒ€ê¸° ìƒíƒœë¡œ ì €ìž¥í•©ë‹ˆë‹¤.</p>`}<div class="promo-dialog-actions"><button type="button" class="table-action" data-promo-cancel>ì·¨ì†Œ</button><button class="primary-button" type="submit">ì´ˆì•ˆ ìƒì„± ë° ê²€í† </button></div></form>`;
-      document.body.append(dialog); dialog.showModal();
-      dialog.addEventListener('close', () => dialog.remove());
-      dialog.querySelector('[data-promo-cancel]')?.addEventListener('click', () => dialog.close());
-      dialog.querySelector('#pollPromoForm')?.addEventListener('submit', async (submitEvent) => {
-        submitEvent.preventDefault();
-        const selected = naverOnly ? ['naver_blog'] : new FormData(submitEvent.currentTarget).getAll('platform');
-        if (!selected.length) { window.alert('ê²Œì‹œí•  ì±„ë„ì„ í•˜ë‚˜ ì´ìƒ ì„ íƒí•´ ì£¼ì„¸ìš”.'); return; }
-        const submit = submitEvent.submitter; submit.disabled = true; submit.textContent = 'ì´ˆì•ˆì„ ë§Œë“¤ê³  ìžˆìŠµë‹ˆë‹¤â€¦';
-        const facts = (issue.facts || []).map((fact) => `â€¢ ${fact}`).join('\n');
-        const forView = (issue.forArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
-        const againstView = (issue.againstArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
-        try {
-          const result = await automation.generateForPoll({ issueId, title: issue.title, summary: `${issue.intro}\n\ní™•ì¸ëœ ì‚¬ì‹¤\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = 'í™ë³´ ì´ë¯¸ì§€ë¥¼ ë§Œë“¤ê³  ìžˆìŠµë‹ˆë‹¤â€¦'; });
-          if (result.imageErrors?.length) window.alert('ê¸€ ì´ˆì•ˆì€ ì €ìž¥í–ˆìŠµë‹ˆë‹¤. ì´ë¯¸ì§€ëŠ” í™ë³´ ê´€ë¦¬ì—ì„œ ë‹¤ì‹œ ìƒì„±í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.\n' + result.imageErrors.join('\n'));
-          dialog.close();
-          if (history.state?.promoIssueId !== issueId) pushAppRoute('admin', {adminPage:'content-automation', promoIssueId:issueId});
-          renderAdminPage('content-automation');
-        } catch (error) { window.alert(error.message || 'ì½˜í…ì¸  ì´ˆì•ˆì„ ë§Œë“¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.'); submit.disabled = false; submit.textContent = 'ì´ˆì•ˆ ìƒì„± ë° ê²€í† '; }
-      });
-    }).catch((error) => window.alert(`ì—°ê²° ìƒíƒœë¥¼ í™•ì¸í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`)).finally(() => { pollPromoButton.disabled = false; });
-    return;
-  }
-  const discussionAction = event.target.closest('[data-discussion-action]');
-  if (discussionAction) {
-    const hidden = discussionAction.dataset.discussionAction === 'hide';
-    const reason = window.prompt(hidden ? 'í† ë¡  ê¸€ì„ ìˆ¨ê¸¸ ì‚¬ìœ ë¥¼ ê¸°ë¡í•´ ì£¼ì„¸ìš”.' : 'í† ë¡  ê¸€ ë³µêµ¬ ì‚¬ìœ ë¥¼ ê¸°ë¡í•´ ì£¼ì„¸ìš”.');
-    if (!reason?.trim()) return;
-    const postId = discussionAction.dataset.id;
-    const post = adminDiscussionPosts.find((item) => item.id === postId);
-    if (!post) return;
-    adminOperations.hiddenDiscussionPosts = adminOperations.hiddenDiscussionPosts.filter((id) => id !== postId);
-    if (hidden) adminOperations.hiddenDiscussionPosts.push(postId);
-    if (!hidden) adminOperations.reports.filter((report) => report.issueId === discussionAction.dataset.issueId && report.postId === postId && report.postStatus !== 'ê³µê°œ').forEach((report) => { report.postStatus = 'ê³µê°œ'; report.status = 'ìž¬ê²€í†  ì™„ë£Œ'; });
-    const update=await memberAuth.from('issue_posts').update({status:hidden?'hidden':'published'}).eq('id',postId);
-    if(update.error){showUserActionToast(`ê²Œì‹œë¬¼ ìƒíƒœë¥¼ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${update.error.message}`);return;}
-    post.status=hidden?'ìˆ¨ê¹€':'ê³µê°œ';
-    logAdminAction(hidden ? 'ì´ìŠˆ í† ë¡  ê¸€ ìˆ¨ê¹€' : 'ì´ìŠˆ í† ë¡  ê¸€ ë³µêµ¬', post.title, reason.trim());
-    saveAdminOperations(); renderAdminPage('discussion-management'); return;
-  }
-  const topicAction = event.target.closest('[data-topic-action]');
-  if (topicAction) {
-    const suggestion = adminOperations.topicSuggestions.find((item) => item.id === topicAction.dataset.id);
-    if (!suggestion || suggestion.status !== 'ê²€í†  ëŒ€ê¸°') return;
-    if (topicAction.dataset.topicAction === 'send-to-editorial') {
-      const draft = { id: `community-${suggestion.id}`, category: suggestion.category, title: suggestion.title, intro: suggestion.rationale, facts: ['ì´ìš©ìž ì œì•ˆ ë‚´ìš©ìž…ë‹ˆë‹¤. ê³µê°œ ì „ ê³µì‹ ìžë£Œì™€ ìµœì‹  í˜„í™©ì„ í™•ì¸í•´ ì£¼ì„¸ìš”.', 'ì°¬ë°˜ ê´€ì ê³¼ ì¶œì²˜ì˜ ì‹ ë¢°ì„±ì„ íŽ¸ì§‘ìžê°€ ë³„ë„ë¡œ ê²€í† í•´ì•¼ í•©ë‹ˆë‹¤.'], source: suggestion.sourceUrl ? 'ì œì•ˆìžê°€ ì œì¶œí•œ ì¶œì²˜ Â· íŽ¸ì§‘ìž í™•ì¸ í•„ìš”' : 'ì¶œì²˜ ì¶”ê°€ í•„ìš”', sourceUrl: suggestion.sourceUrl || '', forText: suggestion.forText, againstText: suggestion.againstText };
-      if (!editorialState.pending.some((item) => item.id === draft.id)) editorialState.pending.unshift(draft);
-      suggestion.status = 'íŽ¸ì§‘ ê²€í†  ì¤‘'; activeDraftId = draft.id; saveEditorialState();
-      await memberAuth.from('topic_suggestions').update({status:'approved'}).eq('id',suggestion.id);
-      logAdminAction('ì´ìš©ìž ì œì•ˆì„ íŽ¸ì§‘ ê²€í† ë¡œ ì „ë‹¬', suggestion.title, `ê´€ì‹¬ ${suggestion.interestCount}ëª… Â· ìˆ˜ë™ ì‚¬ì‹¤ í™•ì¸ í•„ìš”`);
-      saveAdminOperations(); renderHomeCommunityBoard(); renderAdminPage('reviews'); return;
-    }
-    const reason = window.prompt('ì œì•ˆ ë°˜ë ¤ ì‚¬ìœ ë¥¼ ê¸°ë¡í•´ ì£¼ì„¸ìš”.');
-    if (!reason?.trim()) return;
-    suggestion.status = 'ë°˜ë ¤'; suggestion.reviewNote = reason.trim();
-    await memberAuth.from('topic_suggestions').update({status:'rejected'}).eq('id',suggestion.id);
-    logAdminAction('ì´ìš©ìž ì£¼ì œ ì œì•ˆ ë°˜ë ¤', suggestion.title, reason.trim()); saveAdminOperations(); renderHomeCommunityBoard(); renderAdminPage('topic-suggestions'); return;
-  }
-  const talkAction = event.target.closest('[data-open-talk-action]');
-  if (talkAction) {
-    const post = adminOperations.openTalkPosts.find((item) => item.id === talkAction.dataset.id);
-    if (!post) return;
-    const hidden = talkAction.dataset.openTalkAction === 'hide';
-    const reason = window.prompt(hidden ? 'ìµëª… ê²Œì‹œê¸€ì„ ìˆ¨ê¸¸ ì‚¬ìœ ë¥¼ ê¸°ë¡í•´ ì£¼ì„¸ìš”.' : 'ê²Œì‹œê¸€ ë³µêµ¬ ì‚¬ìœ ë¥¼ ê¸°ë¡í•´ ì£¼ì„¸ìš”.');
-    if (!reason?.trim()) return;
-    post.status = hidden ? 'ìˆ¨ê¹€' : 'ê³µê°œ';
-    const {error}=await memberAuth.from('open_talk_posts').update({status:hidden?'hidden':'published'}).eq('id',post.id);
-    if(error){showUserActionToast(`ê²Œì‹œê¸€ ìƒíƒœë¥¼ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-    if (!hidden) adminOperations.reports.filter((report) => report.issueId === 'open-talk' && report.postId === post.id && report.postStatus !== 'ê³µê°œ').forEach((report) => { report.postStatus = 'ê³µê°œ'; report.status = 'ìž¬ê²€í†  ì™„ë£Œ'; });
-    logAdminAction(hidden ? 'ìžìœ ê²Œì‹œíŒ ê²Œì‹œê¸€ ìˆ¨ê¹€' : 'ìžìœ ê²Œì‹œíŒ ê²Œì‹œê¸€ ë³µêµ¬', post.title, reason.trim());
-    saveAdminOperations(); renderAdminPage('open-talk'); renderOpenTalkList(); renderHomeCommunityBoard(); return;
-  }
-  const announcementAction = event.target.closest('[data-announcement-action]');
-  if (announcementAction) {
-    if (!isVerifiedAdmin || !memberAuth) return;
-    const item = adminOperations.announcements.find(entry => entry.id === announcementAction.dataset.id);
-    const action = announcementAction.dataset.announcementAction;
-    if (action === 'cancel-edit' || (item && action === 'edit')) {
-      editingAnnouncementId = action === 'edit' ? item.id : null;
-      renderAdminPage('announcements');
-      if (editingAnnouncementId) document.querySelector('#announcementTitle')?.focus();
-      return;
-    }
-    if (!item || (action === 'delete' && !window.confirm('ì´ ê³µì§€ë¥¼ ì‚­ì œí• ê¹Œìš”? ì‚­ì œí•œ ê³µì§€ëŠ” ë³µêµ¬í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤.'))) return;
-    const fields = action === 'toggle-publish' ? {published:!item.published} : {pinned:!item.pinned};
-    announcementAction.disabled = true;
-    try {
-      const query = memberAuth.from('announcements');
-      const change = action === 'delete' ? query.delete() : query.update(fields);
-      const {error} = await change.eq('id',item.id).select('id').single();
-      if (error) throw error;
-      if (action === 'delete') {
-        adminOperations.announcements = adminOperations.announcements.filter(entry => entry.id !== item.id);
-        if (editingAnnouncementId === item.id) editingAnnouncementId = null;
-        logAdminAction('ê³µì§€ ì‚­ì œ',item.title);
-      } else {
-        Object.assign(item,fields);
-        logAdminAction(action === 'toggle-publish' ? (item.published ? 'ê³µì§€ ê²Œì‹œ' : 'ê³µì§€ ê²Œì‹œ ë‚´ë¦¼') : (item.pinned ? 'ê³µì§€ ìƒë‹¨ ê³ ì •' : 'ê³µì§€ ê³ ì • í•´ì œ'),item.title);
-      }
-      renderAnnouncementTicker();
-      renderAnnouncementList();
-      if (currentAdminPage === 'announcements') renderAdminPage('announcements');
-      if (action === 'delete') showUserActionToast('ê³µì§€ë¥¼ ì‚­ì œí–ˆìŠµë‹ˆë‹¤.');
-    } catch (error) {
-      showUserActionToast('ê³µì§€ë¥¼ ë³€ê²½í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ' + error.message);
-    } finally {
-      announcementAction.disabled = false;
-    }
-    return;
-  }
-  const pageButton = event.target.closest('[data-admin-page]');
-  if (pageButton) { pushAppRoute('admin', { adminPage: pageButton.dataset.adminPage }); renderAdminPage(pageButton.dataset.adminPage); return; }
-  const draftButton = event.target.closest('[data-review-draft]');
-  if (draftButton) { activeDraftId = draftButton.dataset.reviewDraft; renderAdminPage('reviews'); return; }
-  const actionButton = event.target.closest('[data-admin-action]');
-  if (actionButton) { handleAdminAction(actionButton.dataset.adminAction, actionButton.dataset.id); return; }
-  const issueButton = event.target.closest('[data-open-issue]');
-  if (issueButton) { openIssue(issueButton.dataset.openIssue); return; }
-  if (event.target.closest('#exportAuditButton')) {
-    const rows = [...editorialState.history.map((entry) => ({ action: `ì•ˆê±´ ${entry.status}`, target: entry.title, operator: 'ìš´ì˜ ê´€ë¦¬ìž', reason: entry.replacedTitle || '', at: entry.at })), ...adminOperations.audit];
-    const csv = ['ì²˜ë¦¬,ëŒ€ìƒ,ìš´ì˜ìž,ì‚¬ìœ ,ì‹œê°', ...rows.map((row) => [row.action, row.target, row.operator, row.reason, row.at].map((cell) => `"${String(cell || '').replace(/"/g, '""')}"`).join(','))].join('\n');
-    const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' })); link.download = 'siseon-admin-audit.csv'; link.click(); URL.revokeObjectURL(link.href);
-  }
-});
-
-document.querySelector('#adminPageContent').addEventListener('submit', async (event) => {
-  if (event.target.id !== 'announcementEditor') return;
-  event.preventDefault();
-  if (!isVerifiedAdmin || !memberAuth) return;
-  const editor = event.target;
-  const submit = editor.querySelector('[type="submit"]');
-  if (submit.disabled) return;
-  const values = Object.fromEntries(new FormData(event.target).entries());
-  const existing = adminOperations.announcements.find((item) => item.id === editingAnnouncementId);
-  const payload={category:values.category,title:values.title.trim(),summary:values.summary.trim(),body:values.body.trim(),published:existing?.published??true,pinned:values.pinned==='on'};
-  if (!payload.title || !payload.summary || !payload.body) { showUserActionToast('ì œëª©, ìš”ì•½, ë³¸ë¬¸ì„ ìž…ë ¥í•´ ì£¼ì„¸ìš”.'); return; }
-  submit.disabled = true;
-  let result;
-  try {
-    const table = memberAuth.from('announcements');
-    const save = existing ? table.update(payload).eq('id',existing.id) : table.insert({...payload,created_by:memberSession.user.id});
-    result = await save.select('id,created_at').single();
-    if (result.error) throw result.error;
-  } catch (error) {
-    showUserActionToast('ê³µì§€ë¥¼ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ' + error.message);
-    return;
-  } finally {
-    submit.disabled = false;
-  }
-  const item={id:result.data.id,...payload,createdAt:result.data.created_at};
-  if (existing) Object.assign(existing,item); else adminOperations.announcements.unshift(item);
-  logAdminAction(existing ? 'ê³µì§€ ìˆ˜ì •' : 'ê³µì§€ ìž‘ì„±Â·ê²Œì‹œ', item.title);
-  editingAnnouncementId = null; renderAnnouncementTicker(); renderAnnouncementList();
-  if (currentAdminPage === 'announcements') renderAdminPage('announcements');
-});
-document.querySelector('#reviewQueueList').addEventListener('click', (event) => {
-  const draftButton = event.target.closest('[data-review-draft]');
-  if (!draftButton) return;
-  activeDraftId = draftButton.dataset.reviewDraft;
-  renderAdminPage('reviews');
-});
-document.querySelector('#reviewCategoryFilter').addEventListener('change', (event) => {
-  activeReviewCategory = event.target.value || 'ì „ì²´ ë¶„ì•¼';
-  const matchingDraft = editorialState.pending.find((draft) => activeReviewCategory === 'ì „ì²´ ë¶„ì•¼' || draft.category === activeReviewCategory);
-  activeDraftId = matchingDraft?.id || null;
-  renderAdminPage('reviews');
-});
-document.querySelector('#adminPageContent').addEventListener('input', (event) => {
-  if (event.target.id === 'memberSearch') renderMembersTable();
-});
-document.querySelector('#adminPageContent').addEventListener('change', async (event) => {
-  if (event.target.id === 'memberStatusFilter') renderMembersTable();
-  if (event.target.matches('[data-member-role]')) {
-    const member = adminOperations.members.find((item) => item.id === event.target.dataset.memberRole);
-    if (!member) return;
-    const previousRole = member.role || 'ì¼ë°˜ íšŒì›';
-    member.role = event.target.value;
-    const {error}=await memberAuth.from('member_profiles').update({trust_level:member.role==='ì‹ ë¢° íšŒì›'?'trusted':'member'}).eq('user_id',member.id);
-    if(error){member.role=previousRole;showUserActionToast(`íšŒì› ê¶Œí•œì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);renderAdminPage('members');return;}
-    logAdminAction('íšŒì› ê¶Œí•œ ë³€ê²½', member.nickname, `${previousRole} â†’ ${member.role}`);
-    renderAdminPage('members');
-  }
-  if (event.target.id === 'inboxStatusFilter') {
-    const rows = [...document.querySelectorAll('.admin-table tbody tr')];
-    rows.forEach((row) => { const badge = row.querySelector('.admin-status'); row.hidden = event.target.value !== 'ì „ì²´' && badge?.textContent !== event.target.value; });
-  }
-});
-
-adminEntryButton.addEventListener('click', showAdminView);
-document.addEventListener('click', (event) => {
-  if (event.target.closest('[data-open-admin-login]')) {
-    event.preventDefault();
-    closeSiteMap();
-    const dialog = document.querySelector('#adminLoginDialog');
-    if (dialog && !dialog.open) dialog.showModal();
-  }
-  if (event.target.closest('[data-close-admin-login]')) document.querySelector('#adminLoginDialog')?.close();
-});
-window.addEventListener('siseon-admin-authenticated', () => {
-  const wasVerified = isVerifiedAdmin;
-  isVerifiedAdmin = true;
-  adminEntryButton.classList.remove('hidden');
-  const dialog = document.querySelector('#adminLoginDialog');
-  const isLoggingIn = Boolean(dialog?.open);
-  if (isLoggingIn) dialog.close();
-  if (!wasVerified || isLoggingIn) showAdminView();
-});
-window.addEventListener('siseon-admin-signed-out', () => {
-  isVerifiedAdmin = false;
-  adminEntryButton.classList.add('hidden');
-  adminView.classList.add('hidden');
-  restoreHomeView();
-});
-document.querySelector('#adminBackButton').addEventListener('click', () => {
-  goBackWithinApp();
-});
-editorialForm.addEventListener('input', updateAdminPreview);
-document.querySelector('#rewriteDraftButton').addEventListener('click', async (event) => {
-  const button = event.currentTarget;
-  const status = document.querySelector('#draftStatus');
-  const api = window.SISEON_TOPIC_ADMIN;
-  if (!activeDraftId || !api?.rewrite) {
-    status.textContent = 'ê²€í†  ëŒ€ê¸° ì•ˆê±´ê³¼ ê´€ë¦¬ìž ì—°ê²°ì„ í™•ì¸í•´ ì£¼ì„¸ìš”.';
-    return;
-  }
-  const draft = currentDraftFromForm();
-  const snapshot = JSON.stringify(draft);
-  button.disabled = true;
-  status.textContent = 'OpenRouterë¡œ ê°™ì€ ì•ˆê±´ì˜ ë‚´ìš©ì„ ë‹¤ì‹œ ì“°ëŠ” ì¤‘ìž…ë‹ˆë‹¤.';
-  try {
-    const { revision } = await api.rewrite(draft);
-    if (activeDraftId !== draft.id || JSON.stringify(currentDraftFromForm()) !== snapshot) {
-      status.textContent = 'ìš”ì²­ ì¤‘ ì•ˆê±´ì´ë‚˜ ìž…ë ¥ ë‚´ìš©ì´ ë°”ë€Œì–´ ìƒˆ ë¬¸ì•ˆì„ ì ìš©í•˜ì§€ ì•Šì•˜ìŠµë‹ˆë‹¤.';
-      return;
-    }
-    for (const [name, value] of Object.entries(revision)) editorialForm.elements.namedItem(name).value = value;
-    updateAdminPreview();
-    status.textContent = 'OpenRouter ìƒˆ ë¬¸ì•ˆì„ ë¶ˆëŸ¬ì™”ìŠµë‹ˆë‹¤. í™•ì¸ í›„ ìˆ˜ì • ì €ìž¥ì„ ëˆŒëŸ¬ ì£¼ì„¸ìš”.';
-  } catch (error) {
-    status.textContent = `AI ìƒˆë¡œê³ ì¹¨ ì‹¤íŒ¨: ${error.message}`;
-  } finally {
-    button.disabled = false;
-  }
-});
-
-document.querySelector('#saveDraftButton').addEventListener('click', async () => {
-  const draft = saveCurrentDraft();
-  if (!draft) return;
-  if (!window.SISEON_TOPIC_ADMIN) { document.querySelector('#draftStatus').textContent = 'Supabase ì•ˆê±´ ê²€í†  ì—°ê²°ì„ í™•ì¸í•´ ì£¼ì„¸ìš”.'; return; }
-  const saveButton = document.querySelector('#saveDraftButton');
-  saveButton.disabled = true;
-  document.querySelector('#draftStatus').textContent = 'ìˆ˜ì • ë‚´ìš©ì„ Supabaseì— ì €ìž¥í•˜ê³  ìžˆìŠµë‹ˆë‹¤â€¦';
-  try {
-    await window.SISEON_TOPIC_ADMIN.save(draft);
-    document.querySelector('#draftStatus').textContent = 'ìˆ˜ì • ë‚´ìš©ì´ Supabaseì— ì €ìž¥ëìŠµë‹ˆë‹¤.';
-  } catch (error) {
-    document.querySelector('#draftStatus').textContent = `ì €ìž¥ ì‹¤íŒ¨: ${error.message}`;
-    window.alert(`ì•ˆê±´ ìˆ˜ì • ë‚´ìš©ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.\n\n${error.message}`);
-  } finally { saveButton.disabled = false; }
-});
-document.querySelector('#rejectDraftButton').addEventListener('click', async () => {
-  const draft = saveCurrentDraft();
-  if (!draft) return;
-  if (!window.SISEON_TOPIC_ADMIN) { document.querySelector('#draftStatus').textContent = 'Supabase ì•ˆê±´ ê²€í†  ì—°ê²°ì„ í™•ì¸í•´ ì£¼ì„¸ìš”.'; return; }
-  try {
-    await window.SISEON_TOPIC_ADMIN.save(draft);
-    await window.SISEON_TOPIC_ADMIN.review(draft.id, 'reject', 'ìš´ì˜ìž ë°˜ë ¤');
-  } catch (error) { document.querySelector('#draftStatus').textContent = `ë°˜ë ¤ ì²˜ë¦¬ ì‹¤íŒ¨: ${error.message}`; return; }
-  editorialState.pending = editorialState.pending.filter((item) => item.id !== draft.id);
-  editorialState.history.push({ status: 'ë°˜ë ¤', draftId: draft.id, title: draft.title, category: draft.category, at: new Date().toISOString() });
-  activeDraftId = editorialState.pending[0]?.id || null;
-  saveEditorialState();
-  renderAdminDashboard();
-});
-document.querySelector('#approveDraftButton').addEventListener('click', async (event) => {
-  event.preventDefault();
-  document.querySelector('#draftStatus').textContent = 'ìŠ¹ì¸í•  ë‚´ìš©ì„ í™•ì¸í•˜ê³  ìžˆìŠµë‹ˆë‹¤â€¦';
-  const draft = currentDraftFromForm();
-  const requiredFields = [
-    ['ì¹´í…Œê³ ë¦¬', draft.category], ['íˆ¬í‘œ ì œëª©', draft.title], ['ì£¼ì œ ì„¤ëª…', draft.intro],
-    ['ì°¬ì„± ê´€ì ', draft.forText], ['ë°˜ëŒ€ ê´€ì ', draft.againstText]
-  ];
-  const missing = requiredFields.find(([, value]) => !String(value || '').trim());
-  const factsValid = draft.facts.length >= 2 && draft.facts.length <= 3;
-  if (missing || !factsValid) {
-    const reason = missing ? `${missing[0]}ì„ ìž…ë ¥í•´ ì£¼ì„¸ìš”.` : 'ë°°ê²½ì„ 2~3ê°œ ìž…ë ¥í•´ ì£¼ì„¸ìš”.';
-    document.querySelector('#draftStatus').textContent = `ìŠ¹ì¸ ì „ í™•ì¸: ${reason}`;
-    window.alert(`ì•ˆê±´ì„ ìŠ¹ì¸í•˜ê¸° ì „ì— í™•ì¸í•´ ì£¼ì„¸ìš”.\n\n${reason}`);
-    const focusName = missing ? ({ 'ì¹´í…Œê³ ë¦¬': 'category', 'íˆ¬í‘œ ì œëª©': 'title', 'ì£¼ì œ ì„¤ëª…': 'intro', 'ì°¬ì„± ê´€ì ': 'forText', 'ë°˜ëŒ€ ê´€ì ': 'againstText' })[missing[0]] : 'facts';
-    editorialForm.elements.namedItem(focusName)?.focus();
-    return;
-  }
-  const batchAlternatives = draft.batchId ? editorialState.pending.filter((item) => item.batchId === draft.batchId && item.id !== draft.id) : [];
-  if (!window.confirm(`ì´ ì•ˆê±´ì„ ìŠ¹ì¸í•´ Supabase ì•ˆê±´ ê¸°ë¡ì— ë“±ë¡í• ê¹Œìš”? ê°™ì€ ìƒì„± ë¬¶ìŒì—ì„œ ì„ íƒë˜ì§€ ì•Šì€ í›„ë³´ëŠ” ë³„ë„ ì´ë ¥ ì—†ì´ ì‚­ì œë©ë‹ˆë‹¤.`)) {
-    document.querySelector('#draftStatus').textContent = 'ìŠ¹ì¸ì´ ì·¨ì†ŒëìŠµë‹ˆë‹¤.';
-    return;
-  }
-  if (!window.SISEON_TOPIC_ADMIN) { document.querySelector('#draftStatus').textContent = 'Supabase ì•ˆê±´ ê²€í†  ì—°ê²°ì„ í™•ì¸í•´ ì£¼ì„¸ìš”.'; return; }
-  const approveButton = document.querySelector('#approveDraftButton');
-  approveButton.disabled = true;
-  document.querySelector('#draftStatus').textContent = 'Supabaseì— ì €ìž¥í•˜ê³  ìŠ¹ì¸í•˜ëŠ” ì¤‘ìž…ë‹ˆë‹¤â€¦';
-  let scheduledFor = null;
-  try {
-    await window.SISEON_TOPIC_ADMIN.save(draft);
-    const reviewResult = await window.SISEON_TOPIC_ADMIN.review(draft.id, 'approve', 'ìš´ì˜ìž ìŠ¹ì¸');
-    scheduledFor = reviewResult.scheduledFor;
-  } catch (error) {
-    document.querySelector('#draftStatus').textContent = `ìŠ¹ì¸ ì‹¤íŒ¨: ${error.message}`;
-    window.alert(`ì•ˆê±´ ìŠ¹ì¸ì´ ì™„ë£Œë˜ì§€ ì•Šì•˜ìŠµë‹ˆë‹¤.\n\n${error.message}`);
-    approveButton.disabled = false;
-    return;
-  }
-  editorialState.history.push({ status: 'ìŠ¹ì¸ Â· ê³µê°œ ì˜ˆì•½', draftId: draft.id, title: draft.title, category: draft.category, at: new Date().toISOString(), scheduledFor });
-  editorialState.pending = editorialState.pending.filter((item) => item.id !== draft.id && (!draft.batchId || item.batchId !== draft.batchId));
-
-  activeDraftId = editorialState.pending[0]?.id || null;
-  saveEditorialState();
-  document.querySelector('#draftStatus').textContent = scheduledFor
-    ? `ìŠ¹ì¸ ì™„ë£Œ Â· ${new Date(scheduledFor).toLocaleString('ko-KR')}ì— ê³µê°œë©ë‹ˆë‹¤.`
-    : 'ìŠ¹ì¸ ì™„ë£Œ Â· ê³µê°œ ì˜ˆì•½ ì‹œê°ì„ í‘œì‹œí•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. Supabase ì˜ˆì•½ ìƒíƒœë¥¼ í™•ì¸í•´ ì£¼ì„¸ìš”.';
-  document.querySelector('#draftStatus').classList.remove('hidden');
-  if (scheduledFor) window.alert(`ì•ˆê±´ ìŠ¹ì¸ê³¼ ê³µê°œ ì˜ˆì•½ì´ ì™„ë£ŒëìŠµë‹ˆë‹¤.\n\nê³µê°œ ì˜ˆì •: ${new Date(scheduledFor).toLocaleString('ko-KR')}`);
-  renderEditorialArchives();
-  renderAdminDashboard();
-});
-document.querySelector('#publishDraftNowButton').addEventListener('click', async () => {
-  const draft = currentDraftFromForm();
-  const requiredFields = [
-    ['ì¹´í…Œê³ ë¦¬', draft.category], ['íˆ¬í‘œ ì œëª©', draft.title], ['ì£¼ì œ ì„¤ëª…', draft.intro],
-    ['ì°¬ì„± ê´€ì ', draft.forText], ['ë°˜ëŒ€ ê´€ì ', draft.againstText]
-  ];
-  const missing = requiredFields.find(([, value]) => !String(value || '').trim());
-  const factsValid = draft.facts.length >= 2 && draft.facts.length <= 3;
-  if (missing || !factsValid) {
-    const reason = missing ? `${missing[0]}ì„ ìž…ë ¥í•´ ì£¼ì„¸ìš”.` : 'ë°°ê²½ì„ 2~3ê°œ ìž…ë ¥í•´ ì£¼ì„¸ìš”.';
-    document.querySelector('#draftStatus').textContent = `ì¦‰ì‹œ ë“±ë¡ ì „ í™•ì¸: ${reason}`;
-    window.alert(`ì•ˆê±´ì„ ì¦‰ì‹œ ë“±ë¡í•˜ê¸° ì „ì— í™•ì¸í•´ ì£¼ì„¸ìš”.\n\n${reason}`);
-    const focusName = missing ? ({ 'ì¹´í…Œê³ ë¦¬': 'category', 'íˆ¬í‘œ ì œëª©': 'title', 'ì£¼ì œ ì„¤ëª…': 'intro', 'ì°¬ì„± ê´€ì ': 'forText', 'ë°˜ëŒ€ ê´€ì ': 'againstText' })[missing[0]] : 'facts';
-    editorialForm.elements.namedItem(focusName)?.focus();
-    return;
-  }
-  if (!window.SISEON_TOPIC_ADMIN?.publishNow) {
-    document.querySelector('#draftStatus').textContent = 'ì¦‰ì‹œ ë“±ë¡ ê¸°ëŠ¥ì„ ì‚¬ìš©í•˜ë ¤ë©´ GitHubì™€ content-admin í•¨ìˆ˜ë¥¼ ìµœì‹  ë²„ì „ìœ¼ë¡œ ë°°í¬í•´ ì£¼ì„¸ìš”.';
-    return;
-  }
-  if (!window.confirm(`â€œ${draft.title}â€ ì•ˆê±´ì„ ì§€ê¸ˆ ê³µê°œí• ê¹Œìš”?\n\nì´ í›„ë³´ë§Œ ì¦‰ì‹œ ë“±ë¡ë˜ë©°, ê°™ì€ ìƒì„± ë¬¶ìŒì˜ ë‹¤ë¥¸ í›„ë³´ëŠ” ì‚­ì œí•˜ê±°ë‚˜ ë¯¸ì„ íƒ ì²˜ë¦¬í•˜ì§€ ì•Šê³  ê²€í†  ëŒ€ê¸° ìƒíƒœë¡œ ë‚¨ìŠµë‹ˆë‹¤. ì¦‰ì‹œ ê³µê°œ í›„ 30ì¼ì´ ì§€ë‚˜ë©´ ë³´ê´€í•¨ìœ¼ë¡œ ì´ë™í•©ë‹ˆë‹¤.`)) {
-    document.querySelector('#draftStatus').textContent = 'ì¦‰ì‹œ ë“±ë¡ì´ ì·¨ì†ŒëìŠµë‹ˆë‹¤.';
-    return;
-  }
-  const button = document.querySelector('#publishDraftNowButton');
-  button.disabled = true;
-  document.querySelector('#draftStatus').textContent = 'ì•ˆê±´ì„ ì¦‰ì‹œ ê³µê°œí•˜ëŠ” ì¤‘ìž…ë‹ˆë‹¤â€¦';
-  try {
-    await window.SISEON_TOPIC_ADMIN.save(draft);
-    await window.SISEON_TOPIC_ADMIN.publishNow(draft.id);
-    editorialState.history.push({ status: 'ì¦‰ì‹œ ë“±ë¡', draftId: draft.id, title: draft.title, category: draft.category, at: new Date().toISOString() });
-    saveEditorialState();
-    publishedTopicsPromise = null;
-    const topics = await loadPublishedTopics();
-    topics.forEach((issue) => { issues[issue.id] = issue; });
-    activeIssueIds = topics.filter((issue) => issue.status === 'approved').map((issue) => issue.id).slice(0, 30);
-    renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
-    document.querySelector('#draftStatus').textContent = `ì¦‰ì‹œ ë“±ë¡ ì™„ë£Œ Â· â€œ${draft.title}â€ì´ ì§€ê¸ˆ ê³µê°œë˜ì—ˆìŠµë‹ˆë‹¤. ê°™ì€ ë¬¶ìŒì˜ ë‹¤ë¥¸ í›„ë³´ëŠ” ê²€í†  ëŒ€ê¸°ì— ë‚¨ì•„ ìžˆìŠµë‹ˆë‹¤.`;
-    document.querySelector('#draftStatus').classList.remove('hidden');
-    window.alert(`ì•ˆê±´ì´ ì¦‰ì‹œ ë“±ë¡ë˜ì—ˆìŠµë‹ˆë‹¤.\n\n${draft.title}\n\nê°™ì€ ë¬¶ìŒì˜ ë‹¤ë¥¸ í›„ë³´ëŠ” ì‚­ì œë˜ì§€ ì•Šì•˜ìœ¼ë©°, ê²€í†  ëŒ€ê¸° ìƒíƒœë¡œ ë‚¨ì•„ ìžˆìŠµë‹ˆë‹¤.`);
-    renderAdminDashboard();
-  } catch (error) {
-    document.querySelector('#draftStatus').textContent = `ì¦‰ì‹œ ë“±ë¡ ì‹¤íŒ¨: ${error.message}`;
-    window.alert(`ì•ˆê±´ì„ ì¦‰ì‹œ ë“±ë¡í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.\n\n${error.message}`);
-  } finally { button.disabled = false; }
-});
-document.querySelector('#backButton').addEventListener('click', () => {
-  goBackWithinApp();
-});
-loginButton.addEventListener('click', () => showMemberPage());
-document.querySelector('#menuButton').addEventListener('click', () => {
-  const panel = document.querySelector('#siteMapPanel');
-  const button = document.querySelector('#menuButton');
-  const opening = panel.classList.contains('hidden');
-  panel.classList.toggle('hidden', !opening);
-  button.setAttribute('aria-expanded', String(opening));
-  button.setAttribute('aria-label', opening ? 'ì‚¬ì´íŠ¸ë§µ ë‹«ê¸°' : 'ì‚¬ì´íŠ¸ë§µ ì—´ê¸°');
-});
-document.querySelector('#siteMapClose').addEventListener('click', closeSiteMap);
-document.addEventListener('click', (event) => {
-  if (!event.target.closest('#siteMapPanel') && !event.target.closest('#menuButton')) closeSiteMap();
-});
-document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSiteMap(); });
-document.querySelector('.issue-nav .icon-button').addEventListener('click', openLogin);
-document.querySelector('.dialog-close').addEventListener('click', () => { pendingVote = null; pendingMemberAction = null; loginDialog.close(); });
-loginDialog.addEventListener('click', (event) => {
-  if (event.target === loginDialog) { pendingVote = null; pendingMemberAction = null; loginDialog.close(); }
-});
-loginDialog.addEventListener('cancel', () => { pendingVote = null; pendingMemberAction = null; });
-document.querySelector('#kakaoLoginButton').addEventListener('click', async (event) => {
-  if (!memberAuth) {
-    document.querySelector('#authDialogMessage').textContent = 'Supabase ì„¤ì •ì„ í™•ì¸í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤. íŽ˜ì´ì§€ë¥¼ ìƒˆë¡œê³ ì¹¨í•˜ê±°ë‚˜ ê´€ë¦¬ìžì—ê²Œ ë¬¸ì˜í•´ ì£¼ì„¸ìš”.';
-    return;
-  }
-  const button = event.currentTarget;
-  const message = document.querySelector('#authDialogMessage');
-  button.disabled = true;
-  button.textContent = 'ì¹´ì¹´ì˜¤ë¡œ ì´ë™ ì¤‘â€¦';
-  message.textContent = 'ì¹´ì¹´ì˜¤ ì¸ì¦ í™”ë©´ìœ¼ë¡œ ì´ë™í•©ë‹ˆë‹¤.';
-  if (pendingVote) sessionStorage.setItem('siseon:pending-auth-vote', pendingVote);
-  sessionStorage.setItem('siseon:auth-return-path', stableMemberReturnUrl(window.location.href).href);
-  const { error } = await memberAuth.auth.signInWithOAuth({
-    provider: 'kakao',
-    options: { redirectTo: memberAppRootUrl }
-  });
-  if (error) {
-    button.disabled = false;
-    button.textContent = 'ì¹´ì¹´ì˜¤ë¡œ ê³„ì†í•˜ê¸°';
-    message.textContent = `ë¡œê·¸ì¸ì„ ì‹œìž‘í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`;
-    sessionStorage.removeItem('siseon:pending-auth-vote');
-    sessionStorage.removeItem('siseon:auth-return-path');
-  }
-});
-document.querySelector('#nicknameDialogClose').addEventListener('click', () => nicknameDialog.close());
-document.querySelector('#nicknameForm').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const input = document.querySelector('#memberNickname');
-  const message = document.querySelector('#nicknameMessage');
-  const button = event.currentTarget.querySelector('[type="submit"]');
-  const nickname = input.value.normalize('NFC').trim();
-  if ([...nickname].length < 2 || [...nickname].length > 16 || /[\u0000-\u001f\u007f]/.test(nickname)) {
-    message.textContent = 'ë‹‰ë„¤ìž„ì€ ê³µë°±ì„ ì œì™¸í•˜ê³  2~16ìžë¡œ ìž…ë ¥í•´ ì£¼ì„¸ìš”.';
-    return;
-  }
-  if (!memberAuth || !memberSession?.user) {
-    message.textContent = 'ë¡œê·¸ì¸ ìƒíƒœë¥¼ í™•ì¸í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤. ì¹´ì¹´ì˜¤ ë¡œê·¸ì¸ì„ ë‹¤ì‹œ í•´ì£¼ì„¸ìš”.';
-    return;
-  }
-  button.disabled = true;
-  message.textContent = 'ì €ìž¥í•˜ê³  ìžˆìŠµë‹ˆë‹¤.';
-  const { data, error } = await memberAuth.auth.updateUser({ data: { nickname } });
-  button.disabled = false;
-  if (error) {
-    message.textContent = `ë‹‰ë„¤ìž„ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`;
-    return;
-  }
-  const profileResult=await memberAuth.from('member_profiles').upsert({user_id:data.user.id,nickname},{onConflict:'user_id'});
-  if(profileResult.error){message.textContent=`ë‹‰ë„¤ìž„ í”„ë¡œí•„ ì €ìž¥ ì‹¤íŒ¨: ${profileResult.error.message}`;return;}
-  memberSession = { ...memberSession, user: data.user };
-  syncMemberAuth(memberSession);
-  nicknameDialog.close();
-  refreshMemberControls();
-  renderCommunityAccess();
-  if (activeIssueId) renderVoteState();
-  if (isMemberSignedIn() && activeIssueId) resumePendingAuthVote();
-  const resumeAction = pendingMemberAction;
-  pendingMemberAction = null;
-  if (resumeAction) resumeAction();
-});
-document.querySelector('#postDialogClose').addEventListener('click', () => postDialog.close());
-document.querySelector('#postCancel').addEventListener('click', () => postDialog.close());
-
-issueView.addEventListener('click', (event) => {
-  const filterButton = event.target.closest('[data-discussion-filter]');
-  if (filterButton) { applyDiscussionFilter(filterButton.dataset.discussionFilter); return; }
-  const reportButton = event.target.closest('[data-report-post]');
-  if (reportButton) {
-    if (!isMemberSignedIn()) return openLogin();
-    const article = reportButton.closest('.discussion-post');
-    pendingReportContext = { issueId: activeIssueId, postId: article.dataset.postId, postTitle: article.dataset.postTitle, author: article.dataset.postAuthor };
-    document.querySelector('#reportTargetTitle').textContent = `â€œ${pendingReportContext.postTitle}â€ Â· ${pendingReportContext.author}`;
-    document.querySelector('#userReportForm').reset();
-    document.querySelector('#userReportDialog').showModal();
-    return;
-  }
-  const titleToggle = event.target.closest('.post-title-toggle');
-  if (titleToggle) {
-    const expanded = titleToggle.closest('.discussion-post').querySelector('.post-expanded');
-    const isExpanded = titleToggle.getAttribute('aria-expanded') === 'true';
-    titleToggle.setAttribute('aria-expanded', String(!isExpanded));
-    expanded.classList.toggle('hidden', isExpanded);
-    titleToggle.querySelector('.post-toggle-icon').textContent = isExpanded ? 'âŒ„' : 'âŒƒ';
-    return;
-  }
-  const voteButton = event.target.closest('[data-vote]');
-  if (voteButton) {
-    const priorVote = memberVoteChoices.get(activeIssueId);
-    if (activeIssueIsArchived || priorVote === voteButton.dataset.vote || memberVoteChangesUsed.has(activeIssueId)) return;
-    pendingVote = voteButton.dataset.vote;
-    if (isMemberSignedIn()) castDemoVote(pendingVote);
-    else openLogin();
-    return;
-  }
-  if (event.target.closest('#writeButton')) {
-    if (!isMemberSignedIn()) return openLogin();
-    const choice = memberVoteChoices.get(activeIssueId) || (activeIssueIsArchived ? 'íŒë‹¨ ë³´ë¥˜' : null);
-    if (!choice) return;
-    const stance = stanceInfo(choice);
-    const preview = document.querySelector('#postStancePreview');
-    preview.replaceChildren(createOpinionTag(stance));
-    postDialog.showModal();
-    document.querySelector('#postTitle').focus();
-  }
-});
-
-issueView.addEventListener('submit', async (event) => {
-  const form = event.target.closest('.comment-form');
-  if (!form) return;
-  event.preventDefault();
-  const textarea = form.querySelector('textarea');
-  const text = textarea.value.trim();
-  if (!text || !activeIssueId || (!activeIssueIsArchived && !memberVoteChoices.get(activeIssueId)) || activeIssueIsReadOnly) return;
-  const article = form.closest('.discussion-post');
-  const commentList = article.querySelector('.comment-list');
-  const comment = { author: getMemberNickname(), text };
-  const { data, error } = await memberAuth.from('issue_comments').insert({ post_id: article.dataset.postId, author_id: memberSession.user.id, author_nickname: getMemberNickname(), body: text }).select('id,created_at').single();
-  if (error) { showUserActionToast(`ëŒ“ê¸€ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`); return; }
-  comment.id = data.id; comment.createdAt = data.created_at;
-  const cached = issueCommentsCache.get(activeIssueId) || {};
-  (cached[article.dataset.postId] ||= []).push(comment); issueCommentsCache.set(activeIssueId,cached);
-  appendCommentElement(commentList, comment);
-  const meta = article.querySelector('.discussion-post-meta');
-  const commentCount = Number(meta.dataset.commentCount || '0') + 1;
-  meta.dataset.commentCount = String(commentCount);
-  meta.textContent = `${meta.textContent.split(' Â· ëŒ“ê¸€ ')[0]} Â· ëŒ“ê¸€ ${commentCount}`;
-  form.reset();
-});
-
-function createOpinionTag(stance) {
-  const tag = document.createElement('span');
-  tag.className = `tag ${stance.className}`;
-  const icon = document.createElement('i');
-  icon.className = 'opinion-icon';
-  icon.textContent = stance.icon;
-  tag.append(icon, document.createTextNode(stance.label));
-  return tag;
-}
-
-document.querySelector('#postForm').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const choice = activeIssueId && (memberVoteChoices.get(activeIssueId) || (activeIssueIsArchived ? 'íŒë‹¨ ë³´ë¥˜' : null));
-  if (!choice) return postDialog.close();
-  const title = document.querySelector('#postTitle').value.trim();
-  const content = document.querySelector('#postContent').value.trim();
-  if (!title || !content) return;
-  const topicId = getPersistedTopicUuid(activeIssueId);
-  if (!topicId || !memberSession?.user) { showUserActionToast('ì•ˆê±´ ë°ì´í„° ì—°ê²°ì„ í™•ì¸í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤.'); return; }
-  const payload = { topic_id: topicId, author_id: memberSession.user.id, author_nickname: getMemberNickname(), stance: choice, kind: document.querySelector('#postKind').value, title, body: content };
-  const { data, error } = await memberAuth.from('issue_posts').insert(payload).select('id,created_at').single();
-  if (error) { showUserActionToast(`ê²Œì‹œê¸€ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`); return; }
-  const post = { id: data.id, stance: choice, kind: payload.kind, title, content, author: getMemberNickname(), createdAt: data.created_at };
-  issuePostsCache.set(activeIssueId,[post,...(issuePostsCache.get(activeIssueId)||[])]);
-  document.querySelector('#discussionPosts').prepend(createDiscussionPost(post));
-  document.querySelector('#postForm').reset();
-  postDialog.close();
-});
-
-function showUserActionToast(message) {
-  const toast = document.querySelector('#userActionToast');
-  toast.textContent = message;
-  toast.classList.add('visible');
-  window.clearTimeout(showUserActionToast.timer);
-  showUserActionToast.timer = window.setTimeout(() => toast.classList.remove('visible'), 3200);
-}
-
-document.querySelector('#userReportForm').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  if (!pendingReportContext) return;
-  const form = event.currentTarget;
-  const reason = form.elements.reason.value;
-  const details = form.elements.details.value.trim();
-  const issue = getIssueData(pendingReportContext.issueId);
-  const targetType=pendingReportContext.issueId==='open-talk'?'open_talk_post':'issue_post';
-  const {error}=await memberAuth.from('user_reports').insert({reporter_id:memberSession?.user?.id||null,target_type:targetType,target_id:pendingReportContext.postId,reason,details:details||`â€œ${pendingReportContext.postTitle}â€ ê²Œì‹œê¸€ ì‹ ê³  Â· ${issue?.title||'ìžìœ ê²Œì‹œíŒ'}`});
-  if(error){showUserActionToast(`ì‹ ê³ ë¥¼ ì ‘ìˆ˜í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-  document.querySelector('#userReportDialog').close();
-  pendingReportContext = null;
-  showUserActionToast('ì‹ ê³ ê°€ ì ‘ìˆ˜ëìŠµë‹ˆë‹¤. ìš´ì˜ìžê°€ ë‚´ìš©ì„ ê²€í† í•˜ê² ìŠµë‹ˆë‹¤.');
-});
-
-let activeContactMode = 'inquiries';
-document.querySelector('footer').addEventListener('click', (event) => {
-  const contactButton = event.target.closest('[data-user-contact]');
-  if (!contactButton) return;
-  event.preventDefault();
-  activeContactMode = contactButton.dataset.userContact;
-  const isPartnership = activeContactMode === 'partnerships';
-  if (!isPartnership && !isMemberSignedIn()) { openLogin(() => contactButton.click()); return; }
-  document.querySelector('#contactDialogTitle').textContent = isPartnership ? 'ì œíœ´ ë¬¸ì˜ ì ‘ìˆ˜' : 'íšŒì› ë¬¸ì˜ ì ‘ìˆ˜';
-  document.querySelector('#contactSenderLabel').textContent = isPartnership ? 'ê¸°ê´€Â·íšŒì‚¬ëª…' : 'ë‹‰ë„¤ìž„';
-  document.querySelector('#contactSender').placeholder = isPartnership ? 'ê¸°ê´€ ë˜ëŠ” íšŒì‚¬ ì´ë¦„' : 'ë‹‰ë„¤ìž„ ë˜ëŠ” ë‹´ë‹¹ìžëª…';
-  const typeSelect = document.querySelector('#contactType');
-  [...typeSelect.options].forEach((option) => { option.hidden = isPartnership ? !['ì½˜í…ì¸  ì œíœ´', 'ìžë£Œ í˜‘ë ¥', 'í•™ìˆ  í˜‘ë ¥', 'ê¸°íƒ€'].includes(option.value) : ['ì½˜í…ì¸  ì œíœ´', 'ìžë£Œ í˜‘ë ¥', 'í•™ìˆ  í˜‘ë ¥'].includes(option.value); });
-  typeSelect.value = isPartnership ? 'ì½˜í…ì¸  ì œíœ´' : 'ì„œë¹„ìŠ¤ ì´ìš©';
-  document.querySelector('#contactForm').reset();
-  if (!isPartnership) document.querySelector('#contactSender').value = getMemberNickname();
-  typeSelect.value = isPartnership ? 'ì½˜í…ì¸  ì œíœ´' : 'ì„œë¹„ìŠ¤ ì´ìš©';
-  document.querySelector('#contactDialog').showModal();
-});
-
-document.querySelector('#contactForm').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const values = Object.fromEntries(new FormData(form).entries());
-  const isPartnership = activeContactMode === 'partnerships';
-  if (!isPartnership && !isMemberSignedIn()) { showUserActionToast('ë¡œê·¸ì¸ í›„ íšŒì› ë¬¸ì˜ë¥¼ ì ‘ìˆ˜í•´ ì£¼ì„¸ìš”.'); return; }
-  const table=isPartnership?'partnership_inquiries':'user_inquiries';
-  const payload=isPartnership?{user_id:memberSession?.user?.id||null,category:values.type,title:values.title.trim(),organization:values.sender.trim(),message:values.message.trim()}:{user_id:memberSession?.user?.id||null,category:values.type,title:values.title.trim(),sender:values.sender.trim(),message:values.message.trim()};
-  const {error}=await memberAuth.from(table).insert(payload);
-  if(error){showUserActionToast(`ì ‘ìˆ˜í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ${error.message}`);return;}
-  document.querySelector('#contactDialog').close();
-  form.reset();
-  showUserActionToast(isPartnership ? 'ì œíœ´ ë¬¸ì˜ë¥¼ ì ‘ìˆ˜í–ˆìŠµë‹ˆë‹¤.' : 'ë¬¸ì˜ê°€ ì ‘ìˆ˜ëìŠµë‹ˆë‹¤. ë‹µë³€ì€ ë§ˆì´íŽ˜ì´ì§€ì˜ ë‚´ ë¬¸ì˜ì—ì„œ í™•ì¸í•  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.');
-  if (!document.querySelector('#memberView').classList.contains('hidden')) renderMemberPage();
-});
-
-document.querySelectorAll('[data-close-dialog]').forEach((button) => {
-  button.addEventListener('click', () => document.querySelector(`#${button.dataset.closeDialog}`).close());
-});
-
-const pollTrack = document.querySelector('#activePollList');
-const pollPrevious = document.querySelector('#pollPrevious');
-const pollNext = document.querySelector('#pollNext');
-const pollPosition = document.querySelector('#pollPosition');
-
-function syncPollCarousel() {
-  if (!pollTrack) return;
-  const cards = [...pollTrack.querySelectorAll('.poll-card')];
-  const gap = Number.parseFloat(getComputedStyle(pollTrack).columnGap) || 0;
-  const stride = (cards[0]?.getBoundingClientRect().width || pollTrack.clientWidth) + gap;
-  const first = Math.min(cards.length - 1, Math.max(0, Math.round(pollTrack.scrollLeft / stride)));
-  const visible = window.matchMedia('(max-width: 700px)').matches ? 1 : 2;
-  pollPrevious.disabled = pollTrack.scrollLeft <= 2;
-  pollNext.disabled = pollTrack.scrollLeft + pollTrack.clientWidth >= pollTrack.scrollWidth - 2;
-  pollPosition.textContent = cards.length ? `${first + 1}â€“${Math.min(first + visible, cards.length)} / ${cards.length}` : '';
-}
-
-pollPrevious.addEventListener('click', () => pollTrack.scrollBy({ left: -pollTrack.clientWidth, behavior: 'smooth' }));
-pollNext.addEventListener('click', () => pollTrack.scrollBy({ left: pollTrack.clientWidth, behavior: 'smooth' }));
-pollTrack.addEventListener('scroll', syncPollCarousel, { passive: true });
-window.addEventListener('resize', syncPollCarousel);
-renderPollCards();
-renderEditorialArchives();
-renderAnnouncementTicker();
-renderHomeCommunityBoard();
-renderCommunityAccess();
-refreshAnnouncementsFromSupabase(false);
-refreshCommunityFromSupabase();
-refreshMemberControls();
-syncPollCarousel();
-const sharedTopicId = new URLSearchParams(window.location.search).get('share');
-const initialIssueId = new URLSearchParams(window.location.search).get('issue');
-const initialView = new URLSearchParams(window.location.search).get('view');
-const rootUrl = new URL(window.location.href);
-rootUrl.searchParams.delete('issue'); rootUrl.searchParams.delete('view'); rootUrl.searchParams.delete('notice'); rootUrl.searchParams.delete('share');
-const rootLocation = `${rootUrl.pathname}${rootUrl.search}${rootUrl.hash}`;
-window.history.replaceState({ siseonRoute: 'home', siseonRoot: true }, '', rootLocation);
-window.history.pushState({ siseonRoute: 'home', siseonExitGuard: true }, '', rootLocation);
-syncSeoMetadata(null, 'none');
-if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sharedTopicId || '')) showPublicSharedPoll(sharedTopicId);
-else if (initialIssueId && getIssueData(initialIssueId)) openIssue(initialIssueId, 'replace');
-else if (initialIssueId?.startsWith('topic-')) openIssue(initialIssueId, 'replace').catch(() => restoreHomeView());
-else if (initialView === 'poll-board') showPollBoard(false);
-else if (initialView === 'archive') showArchiveBoard(false);
-else if (initialView === 'open-talk' || initialView === 'suggestions') showCommunitySubpage(initialView, false);
-else if (initialView === 'announcements') { pushAppRoute('announcements', {}, true); openAnnouncements(null, false); }
-else if (initialView === 'member' || initialView === 'profile') showMemberPage(initialView, false);
-else if (['about','principles','privacy'].includes(initialView)) { pushAppRoute(initialView, {}, true); openSiteInfo(initialView, false); }
-else if (initialView === 'admin') showAdminView(false);
-else restoreHomeView();
-
-loadPublishedTopics().then((topics) => {
-  topics.forEach((issue) => { issues[issue.id] = issue; });
-  const serverActive = topics.filter((issue) => issue.status === 'approved');
-  const serverTitles = new Set(serverActive.map((issue) => issue.title.trim().toLocaleLowerCase('ko-KR')));
-  const legacyDuplicateIds = editorialState.approved
-    .filter((entry) => serverTitles.has(String(entry.issue?.title || '').trim().toLocaleLowerCase('ko-KR')))
-    .map((entry) => entry.id);
-  if (legacyDuplicateIds.length) {
-    activeIssueIds = activeIssueIds.filter((id) => !legacyDuplicateIds.includes(id));
-    editorialState.approved = editorialState.approved.filter((entry) => !legacyDuplicateIds.includes(entry.id));
-    saveEditorialState();
-  }
-  activeIssueIds = serverActive.map((issue) => issue.id).slice(0, 30);
-  renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
-  if (isVerifiedAdmin) renderAdminPage(currentAdminPage);
-}).catch((error) => console.warn('ê³µê°œ ì•ˆê±´ ë™ê¸°í™” ì‹¤íŒ¨:', error.message));
-
-const exitConfirmDialog = document.querySelector('#exitConfirmDialog');
-document.querySelector('#stayOnSiteButton').addEventListener('click', () => exitConfirmDialog.close());
-document.querySelector('#leaveSiteButton').addEventListener('click', () => {
-  exitConfirmDialog.close();
-  let destination = 'about:blank';
-  if (document.referrer) {
-    try {
-      const previousPage = new URL(document.referrer);
-      if (['http:', 'https:'].includes(previousPage.protocol) && previousPage.href !== window.location.href) destination = previousPage.href;
-    } catch { /* Use the blank page when the referrer is unavailable or invalid. */ }
-  }
-  window.location.replace(destination);
-});
-
-window.addEventListener('popstate', (event) => {
-  const state = event.state || {};
-  if (state.siseonRoot && !state.siseonExitGuard) {
-    restoreRouteFromHistory(state);
-    return;
-  }
-  restoreRouteFromHistory(state);
-});
-
-
-function showMemberPage(page = 'member', pushHistory = true) {
-  closeSiteMap();
-  setTopNavActive('member');
-  [homeView, issueView, pollBoardView, announcementsView, archiveView, openTalkView, topicSuggestionsView, adminView].forEach(view => view.classList.add('hidden'));
-  if (pushHistory) pushAppRoute(page);
-  else window.history.replaceState({siseonRoute:page}, '', routeUrl(page));
-  document.querySelector('#memberView').classList.remove('hidden');
-  renderMemberPage();
-  window.scrollTo({top:0,behavior:'instant'});
-}
-function renderMemberPage() {
-  const view = document.querySelector('#memberView');
-  const request = ++memberPageLoad;
-  const back = '<button type="button" class="member-back" data-member="back">â† ë’¤ë¡œ</button>';
-  if (!memberSession?.user) {
-    view.innerHTML = `${back}<h1>ë§ˆì´íŽ˜ì´ì§€</h1><div class="member-card"><h2>ë‚˜ì˜ ì‹œì„ ì„ ëª¨ì•„ë³´ì„¸ìš”</h2><p>ë¡œê·¸ì¸í•˜ë©´ ë‚´ ì •ë³´ì™€ ì°¸ì—¬ ê¸°ë¡ì„ í™•ì¸í•  ìˆ˜ ìžˆì–´ìš”.</p><button class="primary-button" data-member="login">ì¹´ì¹´ì˜¤ë¡œ ë¡œê·¸ì¸ Â· ê°€ìž…</button></div>`;
-    return;
-  }
-  const user = memberSession.user;
-  const profile = window.history.state?.siseonRoute === 'profile';
-  const nickname = escapeSiteText(getMemberNickname() || 'ë‹‰ë„¤ìž„ì„ ì„¤ì •í•´ ì£¼ì„¸ìš”');
-  const kakao = user.identities?.some(identity => identity.provider === 'kakao');
-  view.innerHTML = `${back}<h1>${profile ? 'ë‚´ ì •ë³´ ìˆ˜ì •' : 'ë§ˆì´íŽ˜ì´ì§€'}</h1><p class="member-caption">${profile ? 'ì‹œì„ ì—ì„œ ì‚¬ìš©í•  ì •ë³´ë¥¼ ê´€ë¦¬í•˜ì„¸ìš”.' : 'ë‚´ê°€ ì°¸ì—¬í•œ ì´ì•¼ê¸°ì™€ ë‚˜ì˜ ê¸°ë¡'}</p>
-    <section class="member-card"><div class="member-avatar" aria-hidden="true">${escapeSiteText([...getMemberNickname()][0] || 'ì‹œ')}</div><h2>${nickname}</h2><p>${kakao ? 'ì¹´ì¹´ì˜¤ ê³„ì •ìœ¼ë¡œ ì—°ê²°ë¨' : 'íšŒì› ê³„ì •ìœ¼ë¡œ ì—°ê²°ë¨'}</p>
-    ${profile ? `<dl class="member-details"><div><dt>ë‹‰ë„¤ìž„</dt><dd>${nickname} <button data-member="nickname">ë³€ê²½</button></dd></div><div><dt>ê°€ìž…ì¼</dt><dd>${new Date(user.created_at).toLocaleDateString('ko-KR')}</dd></div><div><dt>ë¡œê·¸ì¸ ë°©ì‹</dt><dd>${kakao ? 'ì¹´ì¹´ì˜¤ ë¡œê·¸ì¸' : 'ì´ë©”ì¼ ë¡œê·¸ì¸'}</dd></div></dl>` : '<button class="member-row" data-member="profile">ë‚´ ì •ë³´ ìˆ˜ì • <span>â†’</span></button>'}</section>
-    ${profile ? '' : '<section class="member-card"><h2>ë‚´ ë¬¸ì˜</h2><button class="member-row" data-member="contact">íšŒì› ë¬¸ì˜ ì ‘ìˆ˜ <span>â†’</span></button><div id="memberInquiries" aria-live="polite">ë¬¸ì˜ ë‚´ì—­ì„ ë¶ˆëŸ¬ì˜¤ê³  ìžˆìŠµë‹ˆë‹¤.</div></section><section class="member-card"><h2>ë‚´ í™œë™</h2><p class="member-caption">ìµœê·¼ ì°¸ì—¬ ê¸°ë¡ì„ í™•ì¸í•˜ì„¸ìš”.</p><div id="memberActivity" role="status">ê¸°ë¡ì„ ë¶ˆëŸ¬ì˜¤ê³  ìžˆìŠµë‹ˆë‹¤.</div></section><section class="member-card"><h2>ì•Œë¦¼ ì„¤ì •</h2><p class="member-caption">ì•Œë¦¼ ìˆ˜ì‹  ì„ í˜¸ë¥¼ ì €ìž¥í•©ë‹ˆë‹¤. ê¸°ê¸° í‘¸ì‹œ ì•Œë¦¼ì€ ì•± ì—°ê²° í›„ ì œê³µë©ë‹ˆë‹¤.</p><div id="memberPreferences" role="status">ì„¤ì •ì„ ë¶ˆëŸ¬ì˜¤ê³  ìžˆìŠµë‹ˆë‹¤.</div></section>'}
-    <section class="member-card"><h2>ë„ì›€ ë° ê³„ì •</h2><button class="member-row" data-member="contact">íšŒì› ë¬¸ì˜ <span>â†’</span></button><button class="member-row" data-member="logout">ë¡œê·¸ì•„ì›ƒ <span>â†’</span></button><button class="member-row" data-member="withdraw">íƒˆí‡´ ìš”ì²­ <span>â†’</span></button></section>`;
-  if (!profile) {
-    loadMemberPageData(user.id, request);
-    loadMyInquiries(user.id, request);
-  }
-}
-async function loadMemberPageData(userId, request) {
-  const queries = [
-    memberAuth.from('topic_votes').select('topic_id,choice,created_at').eq('user_id',userId).order('created_at',{ascending:false}).limit(20),
-    memberAuth.from('open_talk_posts').select('title,created_at').eq('author_id',userId).order('created_at',{ascending:false}).limit(20),
-    memberAuth.from('issue_posts').select('title,created_at').eq('author_id',userId).order('created_at',{ascending:false}).limit(20),
-    memberAuth.from('topic_suggestions').select('title,created_at').eq('author_id',userId).order('created_at',{ascending:false}).limit(20),
-    memberAuth.from('notification_preferences').select('new_topics,comments_on_my_posts,replies_to_my_comments').eq('user_id',userId).maybeSingle()
-  ];
-  try {
-    const results = await Promise.all(queries);
-    if(request !== memberPageLoad || memberSession?.user?.id !== userId) return;
-    const labels=['ì°¸ì—¬í•œ íˆ¬í‘œ','ìžìœ í† ë¡  ê¸€','í† ë¡  ì˜ê²¬','ì œì•ˆí•œ ì•ˆê±´'];
-    const renderRecord = (row) => {
-      const issueId = row.topic_id ? 'topic-' + row.topic_id : '';
-      const title = escapeSiteText(row.title || getIssueData(issueId)?.title || 'ì°¸ì—¬í•œ íˆ¬í‘œ');
-      const entry = issueId ? `<a data-member-issue="${escapeSiteText(issueId)}" href="${escapeSiteText(routeUrl('issue', { issueId }))}">${title} â†—</a>` : title;
-      const choice = row.choice ? ` <strong>${escapeSiteText(row.choice)}</strong>` : '';
-      return `<div class="member-record">${entry}${choice}<small>${new Date(row.created_at).toLocaleDateString('ko-KR')}</small></div>`;
-    };
-    document.querySelector('#memberActivity').innerHTML = results.slice(0, 4).map((result, index) => {
-      const records = result.error ? '<p>ê¸°ë¡ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ìž ì‹œ í›„ ë‹¤ì‹œ ì—´ì–´ì£¼ì„¸ìš”.</p>'
-        : (result.data || []).map(renderRecord).join('') || '<p>ì•„ì§ í™œë™ ê¸°ë¡ì´ ì—†ìŠµë‹ˆë‹¤.</p>';
-      return `<details class="member-activity"><summary>${labels[index]}${result.error ? '' : ` Â· ìµœê·¼ ${result.data?.length || 0}ê±´`}</summary>${records}</details>`;
-    }).join('');
-    const pref = results[4];
-    document.querySelector('#memberPreferences').innerHTML=pref.error ? '<p>ì„¤ì •ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ìž ì‹œ í›„ ë‹¤ì‹œ ì—´ì–´ì£¼ì„¸ìš”.</p>' : [['new_topics','ìƒˆ íˆ¬í‘œ ë“±ë¡'],['comments_on_my_posts','ë‚´ ê¸€ì— ìƒˆ ëŒ“ê¸€'],['replies_to_my_comments','ë‚´ ëŒ“ê¸€ì— ë‹µê¸€']].map(([key,label])=>`<label class="member-toggle"><span>${label}</span><input type="checkbox" data-member-pref="${key}" ${pref.data?.[key] !== false ? 'checked' : ''}></label>`).join('');
-  } catch { if(request===memberPageLoad) document.querySelector('#memberActivity').textContent='ê¸°ë¡ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ë‹¤ì‹œ ì‹œë„í•´ ì£¼ì„¸ìš”.'; }
-}
-document.querySelector('#memberPageLink').addEventListener('click',event=>{event.preventDefault();showMemberPage();});
-document.querySelector('#memberView').addEventListener('click',async event=>{
-  const issueLink = event.target.closest('[data-member-issue]');
-  if (issueLink && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
-    event.preventDefault();
-    await openIssue(issueLink.dataset.memberIssue);
-    if (activeIssueId !== issueLink.dataset.memberIssue) showUserActionToast('ì´ ì•ˆê±´ì„ ì—´ ìˆ˜ ì—†ìŠµë‹ˆë‹¤.');
-    return;
-  }
-  const button=event.target.closest('[data-member]'); if(!button)return;
-  switch(button.dataset.member){
-    case 'back': goBackWithinApp();break;
-    case 'login': openLogin();break;
-    case 'profile': showMemberPage('profile');break;
-    case 'nickname': openNicknameSetup();break;
-    case 'contact': document.querySelector('footer [data-user-contact="inquiries"]')?.click();break;
-    case 'logout': await signOutMember(button); break;
-    case 'withdraw': document.querySelector('#withdrawForm').reset(); document.querySelector('#withdrawMessage').textContent=''; document.querySelector('#withdrawDialog').showModal(); break;
-  }
-});
-document.querySelector('#memberView').addEventListener('change',async event=>{
-  const input=event.target.closest('[data-member-pref]');if(!input || !memberSession?.user)return;
-  const key=input.dataset.memberPref;
-  if(!['new_topics','comments_on_my_posts','replies_to_my_comments'].includes(key))return;
-  input.disabled=true;
-  try{
-    const {error}=await memberAuth.from('notification_preferences').upsert({user_id:memberSession.user.id,...Object.fromEntries([...document.querySelectorAll('[data-member-pref]')].map(control=>[control.dataset.memberPref,control.checked])),updated_at:new Date().toISOString()},{onConflict:'user_id'});
-    if(error)throw error;
-    showUserActionToast('ì•Œë¦¼ ì„¤ì •ì„ ì €ìž¥í–ˆìŠµë‹ˆë‹¤.');
-  }catch(error){input.checked=!input.checked;showUserActionToast('ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: '+error.message);}
-  finally{input.disabled=false;}
-});
-
-function renderDraftVoteOptions(options = ['ì°¬ì„±','ë°˜ëŒ€','íŒë‹¨ ë³´ë¥˜']) {
-  const target=document.querySelector('#draftVoteOptions');
-  target.replaceChildren();
-  for(const option of options){
-    const row=document.createElement('div');row.className='topic-option-row';
-    const input=document.createElement('input');input.name='voteOption';input.required=true;input.maxLength=60;input.value=option;input.setAttribute('aria-label','íˆ¬í‘œ ì„ íƒì§€');
-    const remove=document.createElement('button');remove.type='button';remove.textContent='ì‚­ì œ';remove.addEventListener('click',()=>{if(target.children.length<=2){showUserActionToast('ì„ íƒì§€ëŠ” ìµœì†Œ 2ê°œê°€ í•„ìš”í•©ë‹ˆë‹¤.');return;}row.remove();});
-    row.append(input,remove);target.append(row);
-  }
-}
-document.querySelector('#addVoteOptionButton').addEventListener('click',()=>{
-  const inputs=[...document.querySelectorAll('#draftVoteOptions input')];
-  if(inputs.length>=10){showUserActionToast('ì„ íƒì§€ëŠ” ìµœëŒ€ 10ê°œê¹Œì§€ ê°€ëŠ¥í•©ë‹ˆë‹¤.');return;}
-  renderDraftVoteOptions([...inputs.map(input=>input.value),'']);
-  document.querySelector('#draftVoteOptions .topic-option-row:last-child input').focus();
-});
-document.querySelector('#topicGenerationMode').addEventListener('change',event=>{
-  const material = event.target.value === 'material';
-  const manual = event.target.value === 'manual';
-  const news = ['news','community'].includes(event.target.value);
-  discoveredNews = [];
-  selectedTopicNews.clear();
-  finishTopicSelection.disabled = true;
-  rssDirections.replaceChildren();
-  rssResults.textContent = '1ë‹¨ê³„ì—ì„œ ìˆ˜ì§‘í•˜ë©´ ì—¬ê¸°ì— ì„ íƒ ëª©ë¡ì´ í‘œì‹œë©ë‹ˆë‹¤.';
-  showTopicSelection(true);
-  document.querySelector('#discoverTopicNews').textContent = event.target.value === 'community' ? 'ì»¤ë®¤ë‹ˆí‹° ì†Œìž¬ ìˆ˜ì§‘' : 'ìµœê·¼ ë³´ë„ ì£¼ì œ ìˆ˜ì§‘';
-  document.querySelector('#topicRssSteps').classList.toggle('hidden', !news);
-  document.querySelector('#discoverTopicNews').classList.toggle('hidden', !news);
-  document.querySelector('#topicSourceInputs').classList.toggle('hidden',!material);
-  document.querySelector('#topicManualInputs').classList.toggle('hidden',!manual);
-  document.querySelector('#topicAiGenerationInputs').classList.toggle('hidden',manual);
-  document.querySelector('#topicGenerationKeywordLabel').classList.toggle('hidden',manual);
-  document.querySelector('#topicGenerationStatus').textContent = manual ? 'ì£¼ì œ ì¹´ë“œ ë‚´ìš©ì„ ì§ì ‘ ìž…ë ¥í•˜ê³  ê²€í†  ëŒ€ê¸° ëª©ë¡ì— ë“±ë¡í•˜ì„¸ìš”.' : material ? 'ì°¸ê³  ìžë£Œë¥¼ ìž…ë ¥í•˜ì„¸ìš”.' : event.target.value === 'community' ? 'ë””ì‹œì¸ì‚¬ì´ë“œ ì‹¤ì‹œê°„ ë² ìŠ¤íŠ¸ì—ì„œ í† ë¡  ì†Œìž¬ë¥¼ ìˆ˜ì§‘í•˜ê³  ì„ íƒí•˜ì„¸ìš”.' : 'ê³µê°œ RSSì—ì„œ ìµœê·¼ ë³´ë„ë¥¼ ì°¾ê³  ì£¼ì œë¥¼ ì„ íƒí•˜ì„¸ìš”. ì •ì¹˜Â·ìž¬íŒÂ·ì¦ì‹œ ì£¼ì œëŠ” ê´€ë¦¬ìž ê²€í†  ëŒ€ìƒìž…ë‹ˆë‹¤.';
-});
-
-
-async function loadMyInquiries(userId, request) {
-  const target = document.querySelector('#memberInquiries');
-  const { data, error } = await memberAuth.rpc('get_my_siseon_inquiries');
-  if (!target.isConnected || request !== memberPageLoad || memberSession?.user?.id !== userId) return;
-  if (error) { target.textContent = 'ë¬¸ì˜ ë‚´ì—­ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ë§ˆì´íŽ˜ì´ì§€ë¥¼ ë‹¤ì‹œ ì—´ì–´ ì£¼ì„¸ìš”.'; return; }
-  target.innerHTML = (data || []).map(item => `<details class="member-activity"><summary>${escapeSiteText(item.title)} Â· ${item.answered_at ? 'ë‹µë³€ ì™„ë£Œ' : 'ë‹µë³€ ëŒ€ê¸°'}</summary><p class="member-caption">${new Date(item.created_at).toLocaleString('ko-KR')}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.message)}</p>${item.answered_at ? `<div class="member-record"><strong>[ìš´ì˜ìž]</strong><small>${new Date(item.answered_at).toLocaleString('ko-KR')}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.reply)}</p></div>` : ''}</details>`).join('') || '<p class="member-caption">ì ‘ìˆ˜í•œ ë¬¸ì˜ê°€ ì—†ìŠµë‹ˆë‹¤.</p>';
-}
-
-function openInquiryReply(item) {
-  const dialog = document.querySelector('#inquiryReplyDialog');
-  const form = dialog.querySelector('form');
-  const message = dialog.querySelector('[role=status]');
-  form.elements.reply.value = item.answeredAt ? item.reply : '';
-  message.textContent = '';
-  form.onsubmit = async event => {
-    event.preventDefault();
-    const reply = form.elements.reply.value.trim();
-    if (!reply) { message.textContent = 'ë‹µë³€ ë‚´ìš©ì„ ìž…ë ¥í•´ ì£¼ì„¸ìš”.'; return; }
-    const send = form.querySelector('[type=submit]');
-    send.disabled = true;
-    try {
-      const answeredAt = new Date().toISOString();
-      const { error } = await memberAuth.from('user_inquiries')
-        .update({status:'answered', admin_note:reply, answered_at:answeredAt})
-        .eq('id', item.id).select('id').single();
-      if (error) throw error;
-      Object.assign(item, {reply, answeredAt, status:'ë‹µë³€ ì™„ë£Œ'});
-      dialog.close();
-      renderAdminPage(currentAdminPage);
-      showUserActionToast('íšŒì›ì˜ ë‚´ ë¬¸ì˜ì— ë‹µë³€ì„ ì „ì†¡í–ˆìŠµë‹ˆë‹¤.');
-    } catch (error) {
-      message.textContent = 'ë‹µë³€ ì „ì†¡ ì‹¤íŒ¨: ' + error.message;
-    } finally { send.disabled = false; }
-  };
-  dialog.showModal();
-}
-
-function openSiteInfo(page, pushHistory = true) {
-  setTopNavActive('info');
-  [homeView, issueView, pollBoardView, announcementsView, archiveView, openTalkView, topicSuggestionsView, adminView].forEach(view => view.classList.add('hidden'));
-  closeSiteMap();
-  if (pushHistory) pushAppRoute(page);
-  const view = document.querySelector('#siteInfoView');
-  view.classList.remove('hidden');
-  view.querySelectorAll('.site-info-article').forEach(article => article.classList.toggle('hidden', article.id !== 'site-info-' + page));
-  window.scrollTo(0, 0);
-}
-document.addEventListener('click', event => {
-  const link = event.target.closest('[data-info-page]');
-  if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-  event.preventDefault();
-  openSiteInfo(link.dataset.infoPage);
-});
-
-function createReactionBar(board, id) {
-  const bar = document.createElement('div');
-  bar.className = 'post-reactions';
-  bar.dataset.reactionPost = id;
-  const options = board === 'issue' ? [['like','ê³µê°í•´ìš”'],['differ','ë‹¤ë¥´ê²Œ ìƒê°í•´ìš”']] : [['like','ê³µê°í•´ìš”']];
-  for (const [reaction,label] of options) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = label;
-    button.dataset.reaction = reaction;
-    button.dataset.label = label;
-    button.disabled = true;
-    button.setAttribute('aria-pressed','false');
-    button.addEventListener('click', async () => {
-      for (const control of bar.children) control.disabled = true;
-      const container = board === 'issue' ? document.querySelector('#discussionPosts') : document.querySelector('#openTalkDetail');
-      const {error} = await memberAuth.rpc('set_post_reaction',{p_board:board,p_post:id,p_reaction:button.getAttribute('aria-pressed') === 'true' ? null : reaction});
-      if (error) showUserActionToast('ë°˜ì‘ì„ ì €ìž¥í•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ë‹¤ì‹œ ì‹œë„í•´ ì£¼ì„¸ìš”.');
-      else await refreshPostReactions(container, board);
-      if (bar.isConnected) for (const control of bar.children) control.disabled = false;
-    });
-    bar.append(button);
-  }
-  return bar;
-}
-
-async function refreshPostReactions(container, board) {
-  const userId = memberSession?.user?.id;
-  const bars = [...container.querySelectorAll('[data-reaction-post]')];
-  if (!bars.length || (!userId && board !== 'issue')) return;
-  const ids = bars.map(bar => bar.dataset.reactionPost);
-  const requests = [];
-  for (let i = 0; userId && i < ids.length; i += 500) requests.push(memberAuth.rpc('get_post_reactions',{p_board:board,p_posts:ids.slice(i,i+500)}));
-  const results = await Promise.all(requests);
-  if (!container.isConnected || memberSession?.user?.id !== userId || !bars.some(bar=>bar.isConnected)) return;
-  const byId = new Map(results.flatMap(result=>result.data || []).map(row=>[row.post_id,row]));
-  for (const bar of bars) {
-    const row = byId.get(bar.dataset.reactionPost);
-    if (!row || !bar.isConnected) continue;
-    for (const button of bar.children) {
-      button.textContent = button.dataset.label + ' ' + (button.dataset.reaction === 'like' ? row.likes : row.differs);
-      button.setAttribute('aria-pressed',String(row.mine === button.dataset.reaction));
-      button.disabled = board === 'issue' && activeIssueIsReadOnly;
-    }
-  }
-  const popular = container.querySelector('.popular-opinions');
-  if (!popular) return;
-  const posts = issuePostsCache.get(activeIssueId) || [];
-  const existing = new Map(bars.map(bar => [bar.dataset.reactionPost, bar.closest('.discussion-post')]));
-  const likes = post => Number(byId.get(post.id)?.likes ?? post.likes ?? 0);
-  const candidates = posts.filter(post => existing.has(post.id) && post.kind === 'opinion' && likes(post) > 0);
-  const choices = getIssueData(activeIssueId)?.voteOptions || ['ì°¬ì„±','ë°˜ëŒ€','íŒë‹¨ ë³´ë¥˜'];
-  const ranked = choices.flatMap(choice => candidates.filter(post => post.stance === choice)
-    .sort((a,b) => likes(b)-likes(a) || Date.parse(b.createdAt)-Date.parse(a.createdAt)).slice(0,2));
-  popular.replaceChildren();
-  popular.classList.toggle('hidden', !ranked.length);
-  if (ranked.length) {
-    const title = document.createElement('h3');
-    title.textContent = 'ì„ íƒë³„ ê³µê° ìƒìœ„ ì˜ê²¬';
-    popular.append(title);
-  }
-  for (const post of posts) if (existing.get(post.id)) container.append(existing.get(post.id));
-  for (const post of ranked) popular.append(existing.get(post.id));
-
-}
-
-async function signOutMember(button) {
-  if (!memberSession?.user || !window.confirm('ë¡œê·¸ì•„ì›ƒí•˜ì‹œê² ìŠµë‹ˆê¹Œ?')) return;
-  button.disabled = true;
-  try {
-    const { error } = await memberAuth.auth.signOut();
-    if (error) throw error;
-    pendingVote = null;
-    pendingMemberAction = null;
-    sessionStorage.removeItem('siseon:pending-auth-vote');
-    showUserActionToast('ë¡œê·¸ì•„ì›ƒí–ˆìŠµë‹ˆë‹¤.');
-  } catch (error) {
-    showUserActionToast('ë¡œê·¸ì•„ì›ƒí•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤: ' + error.message);
-  } finally {
-    button.disabled = false;
-  }
-}
-document.querySelector('#headerLogoutButton').addEventListener('click', event => signOutMember(event.currentTarget));
-
-document.querySelector('#withdrawForm').addEventListener('submit', async event => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const reason = form.elements.reason.value.trim();
-  const status = document.querySelector('#withdrawMessage');
-  const button = form.querySelector('[type=submit]');
-  if (reason.length < 2) { status.textContent='íƒˆí‡´ ì‚¬ìœ ë¥¼ ë‘ ê¸€ìž ì´ìƒ ìž…ë ¥í•´ ì£¼ì„¸ìš”.'; return; }
-  if (!window.confirm('ê³„ì •ì„ ì‚­ì œí•˜ê³  íƒˆí‡´í• ê¹Œìš”? ì‚­ì œí•œ ê³„ì •ì€ ë³µêµ¬í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤.')) return;
-  button.disabled = true;
-  const {error} = await memberAuth.rpc('withdraw_siseon_member',{p_reason:reason});
-  if (error) { status.textContent='íƒˆí‡´ë¥¼ ì™„ë£Œí•˜ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ê³„ì •ì€ ìœ ì§€ë©ë‹ˆë‹¤.'; button.disabled=false; return; }
-  try { await memberAuth.auth.signOut({scope:'local'}); }
-  finally { window.location.replace(memberAppRootUrl); }
-});
-async function renderWithdrawals(content, today=false, offset=0) {
-  content.innerHTML='<h1>íƒˆí‡´ íšŒì› ê´€ë¦¬</h1><p>ë¶ˆëŸ¬ì˜¤ëŠ” ì¤‘ìž…ë‹ˆë‹¤.</p>';
-  const {data,error}=await memberAuth.rpc('get_siseon_withdrawals',{p_today:today,p_offset:offset});
-  if(currentAdminPage!=='withdrawals')return;
-  if(error){content.innerHTML='<h1>íƒˆí‡´ íšŒì› ê´€ë¦¬</h1><p>ê¸°ë¡ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.</p>';return;}
-  content.innerHTML='<h1>íƒˆí‡´ íšŒì› ê´€ë¦¬</h1><p>ìµœê·¼ 90ì¼ Â· í•œêµ­ ì‹œê°„ ê¸°ì¤€</p><div class="row-actions"><button data-wd-all>ì „ì²´ '+data.total+'ê±´</button><button data-wd-day>ë‹¹ì¼ '+data.today+'ê±´</button></div>'+
-    (data.rows.length ? '<ul>'+data.rows.map(row=>'<li><time>'+new Date(row.created_at).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})+'</time><p>'+escapeSiteText(row.reason)+'</p></li>').join('')+'</ul>' : '<p>íƒˆí‡´ ê¸°ë¡ì´ ì—†ìŠµë‹ˆë‹¤.</p>')+
-    '<div class="row-actions">'+(offset>0?'<button data-wd-prev>ì´ì „</button>':'')+(offset+30<(today?data.today:data.total)?'<button data-wd-next>ë‹¤ìŒ</button>':'')+'</div>';
-  content.querySelector('[data-wd-all]').onclick=()=>renderWithdrawals(content);
-  content.querySelector('[data-wd-day]').onclick=()=>renderWithdrawals(content,true);
-  content.querySelector('[data-wd-prev]')?.addEventListener('click',()=>renderWithdrawals(content,today,offset-30));
-  content.querySelector('[data-wd-next]')?.addEventListener('click',()=>renderWithdrawals(content,today,offset+30));
-}
-
-async function showPublicSharedPoll(uuid) {
-  const view = document.querySelector('#publicSharedPoll');
-  homeView.style.setProperty('display', 'none', 'important');
-  homeView.classList.add('hidden');
-  view.style.setProperty('display', 'block', 'important');
-  view.classList.remove('hidden');
-  pushAppRoute('public-share', { uuid }, true);
-  if (!new URLSearchParams(window.location.search).has('share')) document.documentElement.classList.remove('opening-public-share');
-  const content = view.querySelector('article');
-  try {
-    const id = 'topic-' + uuid.toLowerCase();
-    const topic = (await loadPublishedTopics()).find(item => item.id === id);
-    if (!topic) { content.textContent = 'ê³µê°œ ì¤‘ì¸ ì•ˆê±´ì„ ì°¾ì„ ìˆ˜ ì—†ìŠµë‹ˆë‹¤.'; return; }
-    const archived = topic.status === 'archived';
-    const options = topic.voteOptions || ['ì°¬ì„±','ë°˜ëŒ€','íŒë‹¨ ë³´ë¥˜'];
-    const escape = escapeSiteText;
-    const url = new URL(memberAppRootUrl);
-    url.searchParams.set('issue',id);
-    const perspective = (label, text, side) => `<section class="shared-perspective ${side}"><h3>${label}</h3>${renderReadablePoints(text)}</section>`;
-    content.innerHTML = `
-      <section class="shared-poll-heading">
-        <div class="shared-poll-meta"><span>${escape(topic.category)}</span><span>${escape(archived ? 'íˆ¬í‘œ ì¢…ë£Œ' : 'ë§ˆê° ' + formatPollDeadline(topic))}</span></div>
-        <h1>${escape(topic.title)}</h1>
-        ${renderReadableParagraphs(topic.intro, 'shared-poll-intro')}
-      </section>
-      <section class="shared-poll-panel">
-        <h2>${topic.isHypothetical ? 'ê°€ìƒ ìƒí™©ì˜ ì¡°ê±´' : 'ë°°ê²½ê³¼ í™•ì¸í•  ë‚´ìš©'}</h2>
-        <ul>${(topic.facts || []).map(fact => `<li>${escape(fact)}</li>`).join('')}</ul>
-      </section>
-      <section class="shared-poll-views">
-        <h2>ì„ íƒ ì „ì— ìƒê°í•´ ë³¼ ê´€ì </h2>
-        <div class="shared-perspective-grid">${perspective('ê³ ë ¤í•  ê´€ì  1', topic.cardFor, 'side-one')}${perspective('ê³ ë ¤í•  ê´€ì  2', topic.cardAgainst, 'side-two')}</div>
-      </section>
-      ${archived ? '<section class="shared-poll-panel" data-final-results><h2>ìµœì¢… íˆ¬í‘œ ê²°ê³¼</h2><p>ì§‘ê³„ë¥¼ ë¶ˆëŸ¬ì˜¤ëŠ” ì¤‘ìž…ë‹ˆë‹¤.</p></section>' : ''}
-      <section class="shared-poll-panel shared-poll-choices">
-        <h2>íˆ¬í‘œ ì„ íƒì§€</h2>
-        <ol>${options.map(option => `<li>${escape(option)}</li>`).join('')}</ol>
-        <a class="primary-button shared-poll-cta" href="${escape(url.href)}">${archived ? 'ë³´ê´€ëœ í† ë¡  ë³´ê¸°' : 'íˆ¬í‘œ ì°¸ì—¬í•˜ê¸°'} <span aria-hidden="true">â†’</span></a>
-      </section>`;
-    document.title=topic.title+' | ì‹œì„ ';
-    if (!archived) return;
-    const target = content.querySelector('[data-final-results]');
-    const {data,error} = await memberAuth.rpc('get_beta_poll_results',{p_topic_id:uuid});
-    if(error){target.querySelector('p').textContent='ìµœì¢… ì§‘ê³„ë¥¼ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤.';return;}
-    const counts=new Map((data || []).map(row=>[row.choice,Number(row.vote_count)]));
-    const total=[...counts.values()].reduce((sum,n)=>sum+n,0);
-    target.innerHTML='<h2>ìµœì¢… íˆ¬í‘œ ê²°ê³¼</h2><p>ì´ '+total+'í‘œ Â· ë² íƒ€í…ŒìŠ¤íŠ¸ ë™ì•ˆ AI í‘œê°€ í¬í•¨ë  ìˆ˜ ìžˆìŠµë‹ˆë‹¤.</p><ul>'+options.map(option=>{
-      const count=counts.get(option)||0;
-      return '<li>'+escape(option)+' Â· '+count+'í‘œ ('+(total?100*count/total:0).toFixed(1)+'%)</li>';
-    }).join('')+'</ul>';
-  } catch { content.textContent='ì•ˆê±´ì„ ë¶ˆëŸ¬ì˜¤ì§€ ëª»í–ˆìŠµë‹ˆë‹¤. ìƒˆë¡œê³ ì¹¨í•´ ì£¼ì„¸ìš”.'; }
-}
+YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éíó½ùÝ:-jZ.¶›­–)Þ³V6öç7B†öÖUf–WrÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6†öÖUf–Wrr“°¦ÆWBÖVÖ&W%vTÆöBÒ°¦6öç7B—77VUf–WrÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6—77VUf–Wrr“°¦6öç7BöÆÄ&ö&Ef–WrÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7öÆÄ&ö&Ef–Wrr“°¦6öç7Bææ÷Væ6VÖVçG5f–WrÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçG5f–Wrr“°¦6öç7B&6†—fUf–WrÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6&6†—fUf–Wrr“°¦6öç7B÷VåFÆµf–WrÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆµf–Wrr“°¦6öç7BF÷–57VvvW7F–öç5f–WrÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öç5f–Wrr“°¦6öç7BÆöv–äF–ÆörÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6Æöv–äF–Æörr“°¦6öç7Bæ–6¶æÖTF–ÆörÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6æ–6¶æÖTF–Æörr“°¦6öç7B÷7DF–ÆörÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7÷7DF–Æörr“°¦6öç7BÆöv–ä'WGFöâÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6Æöv–ä'WGFöâr“°¦6öç7B&Wf–÷W57F÷&vU&Vf—‚ÒvGVw–Vöã¢s°¦6öç7B7F÷&vU&Vf—‚Òw6—6Vöã¢s°¦Æö6Å7F÷&vRç&VÖ÷fT—FVÒ†G·7F÷&vU&Vf—‡ÖFVÖòÖWF†“°¦6öç7B&Wf–÷W57F÷&vT¶W—2Ò'&’æg&öÒ‡²ÆVæwFƒ¢Æö6Å7F÷&vRæÆVæwF‚ÒÂ…òÂ–æFW‚’ÓâÆö6Å7F÷&vRæ¶W’†–æFW‚’’æf–ÇFW"‚†¶W’’Óâ¶W“òç7F'G5v—F‚‡&Wf–÷W57F÷&vU&Vf—‚’“°§&Wf–÷W57F÷&vT¶W—2æf÷$V6‚‚†¶W’’Óâ°¢6öç7BÖ–w&FVD¶W’ÒG·7F÷&vU&Vf—‡ÒG¶¶W’ç6Æ–6R‡&Wf–÷W57F÷&vU&Vf—‚æÆVæwF‚—Ö°¢–b†Æö6Å7F÷&vRævWD—FVÒ†Ö–w&FVD¶W’’ÓÓÒçVÆÂ’Æö6Å7F÷&vRç6WD—FVÒ†Ö–w&FVD¶W’ÂÆö6Å7F÷&vRævWD—FVÒ†¶W’’“°¢Æö6Å7F÷&vRç&VÖ÷fT—FVÒ†¶W’“°§Ò“°¦ÆWBVæF–ætÖVÖ&W$7F–öâÒçVÆÃ°¦ÆWBÖVÖ&W%6W76–öâÒçVÆÃ°¦6öç7BÖVÖ&W%f÷FT6†ö–6W2ÒæWrÖ‚“°¦6öç7BÖVÖ&W%f÷FU&W7VÇG2ÒæWrÖ‚“°¦ÆWB†öÖWvUf÷FU7FGW466†T¶W’Òrs°¦6öç7B—77VU÷7G466†RÒæWrÖ‚“°¦6öç7B—77VT6öÖÖVçG466†RÒæWrÖ‚“°¦6öç7Bf—6—E&V6÷&FVDf÷"ÒæWr6WB‚“°¦6öç7BÖVÖ&W$–çFW&W7FVE7VvvW7F–öç2ÒæWr6WB‚“°¦ÆWB7F—f—G•G&6¶–æt–çFW'fÂÒçVÆÃ°¦6öç7BWF„6öæf–rÒv–æF÷rå4•4Tôåõ5U$4Uô4ôäd”s°¦6öç7BÖVÖ&W$WF‚Òv–æF÷rç7W&6Sòæ7&VFT6Æ–VçBbbWF„6öæf–sòçW&ÂbbWF„6öæf–sòçV&Æ—6†&ÆT¶W¢òv–æF÷rç7W&6Ræ7&VFT6Æ–VçB†WF„6öæf–rçW&ÂÂWF„6öæf–rçV&Æ—6†&ÆT¶W’Â²WFƒ¢²W'6—7E6W76–öã¢G'VRÂWFõ&Vg&W6…Fö¶Vã¢G'VRÂFWFV7E6W76–öä–åW&Ã¢G'VRÒÒ¢¢çVÆÃ°¦6öç7BG&ff–46†ææVÇ2Ò¶F—&V7C¢~ÊxÊ	»
+žºË‚òËiÎË)‚ºûŽÙ™^ÉÛ‚rÆvöövÆS¢tvöövÆRrÆæfW#¢~¸JNÉÛN»(BrÆFVÓ¢~¸ºNÉØÂrÆf6V&öö³¢tf6V&öö²rÆ–ç7Fw&Ó¢t–ç7Fw&ÒrÆ¶¶ó¢~Ë›NË›NÉŠNØj+~Ë›NË›NÉŠBrÆ÷F†W#¢~«‹Ø8ÉÊÉèRwÓ°¦gVæ7F–öâf—6—D6†ææVÂ‚’°¢6öç7B6×–vâÒæWrU$Å6V&6…&×2†Æö6F–öâç6V&6‚’ævWB‚wWFÕ÷6÷W&6Rr“òçG&–Ò‚’çFôÆ÷vW$66R‚“°¢–b†6×–vâbbö&¦V7Bæ†4÷vâ‡G&ff–46†ææVÇ2Â6×–vâ’’&WGW&â6×–vã°¢–b†6×–vâÓÓÒv¶¶÷FÆ²r’&WGW&âv¶¶òs°¢–b†6×–vâÓÓÒvf"r’&WGW&âvf6V&öö²s°¢–b†6×–vâÓÓÒv–rr’&WGW&âv–ç7Fw&Òs°¢–b†6×–vâ’&WGW&âv÷F†W"s°¢–b‚Fö7VÖVçBç&VfW'&W"’&WGW&âvF—&V7Bs°¢G'’°¢6öç7B&VfW'&W"ÒæWrU$Â†Fö7VÖVçBç&VfW'&W"“°¢–b‡&VfW'&W"æ÷&–v–âÓÓÒÆö6F–öâæ÷&–v–â’&WGW&âvF—&V7Bs°¢6öç7B†÷7BÒ&VfW'&W"æ†÷7FæÖRçFôÆ÷vW$66R‚“°¢–b‚ò…çÅÂâ–vöövÆUÂå¶×¢åÒ²BòçFW7B††÷7B’’&WGW&âvvöövÆRs°¢6öç7BFöÖ–ç2Ò¶æfW#¥²væfW"æ6öÒrÂvæfW"æÖRuÒÆFVÓ¥²vFVÒææWBuÒÆf6V&öö³¥²vf6V&öö²æ6öÒrÂvf"æ6öÒuÒÆ–ç7Fw&Ó¥²v–ç7Fw&Òæ6öÒuÒÆ¶¶ó¥²v¶¶òæ6öÒrÂv¶¶ö6÷'æ6öÒu×Ó°¢&WGW&âö&¦V7Bæ¶W—2†FöÖ–ç2’æf–æB†6†ææVÂÓâFöÖ–ç5¶6†ææVÅÒç6öÖR†FöÖ–âÓâ†÷7BÓÓÒFöÖ–âÇÂ†÷7BæVæG5v—F‚‚râr²FöÖ–â’’’ÇÂv÷F†W"s°¢Ò6F6‚²&WGW&âvF—&V7Bs²Ð§Ð¦7–æ2gVæ7F–öâ&V6÷&E6—FUf—6—B‚’°¢–b‚ÖVÖ&W$WF‚ÇÂæWrU$Å6V&6…&×2†Æö6F–öâç6V&6‚’ævWB‚wf–Wrr’ÓÓÒvFÖ–âr’&WGW&ã°¢G'’°¢6öç7BF’ÒæWr–çFÂäFFUF–ÖTf÷&ÖB‚w7bÕ4RrÂ·F–ÖU¦öæS¢t6–õ6V÷VÂwÒ’æf÷&ÖB†æWrFFR‚’“°¢6öç7B7F÷&vT¶W’Òw6—6Vöã¦F–Ç’×f—6—F÷"s°¢6öç7B&Wf–÷W2Ò¥4ôâç'6R†Æö6Å7F÷&vRævWD—FVÒ‡7F÷&vT¶W’’ÇÂvçVÆÂr“°¢6öç7Bf—6—F÷"Ò&Wf–÷W3òæF’ÓÓÒF’ò&Wf–÷W2æ–B¢7'—Fòç&æFöÕUT”B‚“°¢–b‡&Wf–÷W3òæF’ÓÒF’’Æö6Å7F÷&vRç6WD—FVÒ‡7F÷&vT¶W’Â¥4ôâç7G&–æv–g’‡¶F’Æ–C§f—6—F÷'Ò’“°¢v—BÖVÖ&W$WF‚ç'2‚w&V6÷&E÷6—FU÷f—6—BrÂ·f—6—F÷"Â÷&–v–åö6†ææVÃ§f—6—D6†ææVÂ‚—Ò“°¢Ò6F6‚²ò¢f—6—BG&6¶–ær—2÷F–öæÂf÷"'&÷w6–ærâ¢òÐ§Ð§fö–B&V6÷&E6—FUf—6—B‚“° ¦7–æ2gVæ7F–öâ&VæFW%FöF•G&ff–2‡æVÂ’°¢G'’°¢6öç7B¶FFÆW'&÷'ÒÒv—BÖVÖ&W$WF‚ç'2‚vFÖ–å÷FöF•÷6—FU÷f—6—G2r“°¢–b†W'&÷"’F‡&÷rW'&÷#°¢6öç7B&÷w2ÒFFÇÂµÓ°¢6öç7BF÷FÂÒ&÷w2ç&VGV6R‚‡7VÒÇ&÷r’Óâ7VÒ²çVÖ&W"‡&÷rçf—6—F÷'2’Â“°¢æVÂçVW'•6VÆV7F÷"‚u¶FF×f—6—B×F÷FÅÒr’çFW‡D6öçFVçBÒF÷FÂçFôÆö6ÆU7G&–ær‚v¶òÔµ"r’²~º¨Rs°¢6öç7BF‡2ÒæVÂçVW'•6VÆV7F÷"‚u¶FF×f—6—B×F‡5Òr“°¢F‡2çFW‡D6öçFVçBÒ&÷w2æÆVæwF‚òrr¢~ÉŠN¸©‚Êy«8N¹	ÂÉÊÉè^ÉÛBÉxnÈ«^¸¸Ž¸ºBâs°¢f÷"†6öç7B&÷röb&÷w2’°¢6öç7BÆ–æRÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“°¢Æ–æRæ6Æ74æÖRÒv7F—f—G’×&÷rs°¢Æ–æRçFW‡D6öçFVçBÒ‡G&ff–46†ææVÇ5·&÷rç6÷W&6UÒÇÂG&ff–46†ææVÇ2æ÷F†W"’²r+rr²çVÖ&W"‡&÷rçf—6—F÷'2’çFôÆö6ÆU7G&–ær‚v¶òÔµ"r’²~º¨Rs°¢F‡2æVæB†Æ–æR“°¢Ð¢Ò6F6‚°¢æVÂçVW'•6VÆV7F÷"‚u¶FF×f—6—B×F‡5Òr’çFW‡D6öçFVçBÒ~»
+žºË‚Øk^«8Nº[Â»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºBâs°¢Ð§Ð¦6öç7BÖVÖ&W$&ö÷EW&ÂÒæWrU$Â‚râòrÂFö7VÖVçBçVW'•6VÆV7F÷"‚w67&—E·7&2£Ò&æ§2%Òr“òç7&2ÇÂv–æF÷ræÆö6F–öâæ‡&Vb’æ‡&Vc°¦gVæ7F–öâ7F&ÆTÖVÖ&W%&WGW&åW&Â‡F‚’°¢6öç7BW&ÂÒæWrU$Â‡F‚ÂÖVÖ&W$&ö÷EW&Â“°¢6öç7B&ö÷BÒæWrU$Â†ÖVÖ&W$&ö÷EW&Â“°¢–b‡W&Âæ÷&–v–âÓÒ&ö÷Bæ÷&–v–âÇÂW&ÂçF†æÖRç7F'G5v—F‚‡&ö÷BçF†æÖR’’&WGW&â&ö÷C°¢6öç7B&VÆF—fUF‚ÒW&ÂçF†æÖRç6Æ–6R‡&ö÷BçF†æÖRæÆVæwF‚“°¢6öç7BF÷–4–BÒ&VÆF—fUF‚æÖF6‚‚õçF÷–75ÂõµâõÒ£ò…³Ó–Öe×³‡ÒÒƒó¥³Ó–Öe×³GÒÒ—³7Õ³Ó–Öe×³'Ò•ÂóòBö’“òå³Ó°¢–b‡F÷–4–B’&ö÷Bç6V&6…&×2ç6WB‚v—77VRrÂwF÷–2Òr²F÷–4–BçFôÆ÷vW$66R‚’“°¢&WGW&âF÷–4–Bò&ö÷B¢W&Ã°§Ð¦6öç7BvWDÖVÖ&W$æ–6¶æÖRÒ‚’Óâ7G&–ær†ÖVÖ&W%6W76–öãòçW6W#òçW6W%öÖWFFFòææ–6¶æÖRÇÂrr’çG&–Ò‚“°¦6öç7B—4ÖVÖ&W%6–væVD–âÒ‚’Óâ&ööÆVâ†ÖVÖ&W%6W76–öãòçW6W"bbvWDÖVÖ&W$æ–6¶æÖR‚’“°¦gVæ7F–öâ&Vg&W6„ÖVÖ&W$6öçG&öÇ2‚’°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6†VFW$Æöv÷WD'WGFöâr’æ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂÖVÖ&W%6W76–öãòçW6W"“°¢–b†Æöv–ä'WGFöâ’Æöv–ä'WGFöâçFW‡D6öçFVçBÒ—4ÖVÖ&W%6–væVD–â‚’ò~¸+BÊ	^»;Br¢ÖVÖ&W%6W76–öãòçW6W"ò~¸¸ž¸JNÉèBÈJNÊ	Rr¢~ºÎ«{ŽÉÛ‚s°§Ð¦gVæ7F–öâ÷Väæ–6¶æÖU6WGW‚’°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ÖVÖ&W$æ–6¶æÖRr’çfÇVRÒvWDÖVÖ&W$æ–6¶æÖR‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6æ–6¶æÖTÖW76vRr’çFW‡D6öçFVçBÒrs°¢æ–6¶æÖTF–ÆörçVW'•6VÆV7F÷"‚vƒ"r’çFW‡D6öçFVçBÒvWDÖVÖ&W$æ–6¶æÖR‚’ò~¸¸ž¸JNÉèB»8«+Òr¢~È¹ÎÈJÉyÈIÂÈ*ÎÉªžÙZ¸¸ž¸JNÉèNÉØBÊ	^Ù[NÊ;ÎÈKŽÉ©Bâs°¢æ–6¶æÖTF–ÆörçVW'•6VÆV7F÷"‚u·G—S×7V&Ö—EÒr’çFW‡D6öçFVçBÒ~¸¸ž¸JNÉèBÊÉêRs°¢–b†æ–6¶æÖTF–Æörbbæ–6¶æÖTF–Æöræ÷Vâ’æ–6¶æÖTF–Æörç6†÷tÖöFÂ‚“°§Ð¦gVæ7F–öâ7–æ4ÖVÖ&W$WF‚‡6W76–öâ’°¢ÖVÖ&W%6W76–öâÒ6W76–öã°¢–b‚6W76–öãòçW6W"—¶ÖVÖ&W%f÷FT6†ö–6W2æ6ÆV"‚“¶ÖVÖ&W%f÷FU&W7VÇG2æ6ÆV"‚“¶—77VU÷7G466†Ræ6ÆV"‚“¶—77VT6öÖÖVçG466†Ræ6ÆV"‚“¶ÖVÖ&W$–çFW&W7FVE7VvvW7F–öç2æ6ÆV"‚“¶†öÖWvUf÷FU7FGW466†T¶W“Òrs·Ð¢–b‚6W76–öãòçW6W"bf7F—f—G•G&6¶–æt–çFW'fÂ—¶6ÆV$–çFW'fÂ†7F—f—G•G&6¶–æt–çFW'fÂ“¶7F—f—G•G&6¶–æt–çFW'fÃÖçVÆÃ·Ð¢&Vg&W6„ÖVÖ&W$6öçG&öÇ2‚“°¢–b…²vÖVÖ&W"rÂw&öf–ÆRuÒæ–æ6ÇVFW2‡v–æF÷ræ†—7F÷'’ç7FFSòç6—6Vöå&÷WFR’’&VæFW$ÖVÖ&W%vR‚“°¢&VæFW$6öÖ×Væ—G”66W72‚“°¢7F—fT—77VT–G2æf÷$V6‚‡&VæFW$†öÖWvUf÷FU7FFR“°¢–b†7F—fT—77VT–B’&VæFW%f÷FU7FFR‚“°¢–b‡6W76–öãòçW6W"’°¢–b‚f—6—E&V6÷&FVDf÷"æ†2‡6W76–öâçW6W"æ–B’’°¢f—6—E&V6÷&FVDf÷"æFB‡6W76–öâçW6W"æ–B“°¢ÖVÖ&W$WFƒòç'2‚w&V6÷&EöÖVÖ&W%÷f—6—BrÂ²ö7F—fU÷6V6öæG3¢Ò’çF†Vâ‚‡²W'&÷"Ò’Óâ²–b†W'&÷"’6öç6öÆRçv&â‚~»
+žºË‚«‹ºÒÊÉêRÈºNØÊƒ¢rÂW'&÷"æÖW76vR“²Ò“°¢Ð¢–b‚7F—f—G•G&6¶–æt–çFW'fÂ’7F—f—G•G&6¶–æt–çFW'fÃ×6WD–çFW'fÂ‚‚“Óç¶–b†Fö7VÖVçBçf—6–&–Æ—G•7FFSÓÓÒwf—6–&ÆRrbf—4ÖVÖ&W%6–væVD–â‚’–ÖVÖ&W$WFƒòç'2‚w&V6÷&EöÖVÖ&W%ö7F—fU÷6V6öæG2rÇ·÷6V6öæG3£cÒ’çF†Vâ‚‡¶W'&÷'Ò“Óç¶–b†W'&÷"–6öç6öÆRçv&â‚~ÉÛNÉª’È¹Î«BÊÉêRÈºNØÊƒ¢rÆW'&÷"æÖW76vR“·Ò“·ÒÃc“°¢–b†Æöv–äF–Æösòæ÷Vâ’Æöv–äF–Æöræ6Æ÷6R‚“°¢–b‚vWDÖVÖ&W$æ–6¶æÖR‚’’°¢÷Väæ–6¶æÖU6WGW‚“°¢&WGW&ã°¢Ð¢ÆöD†öÖWvUf÷FU7FGW6W2‚’æ6F6‚‚†W'&÷"’Óâ6öç6öÆRçv&â‚~º™NÉÛ‚ØŠÎÙÂÈ8Ø9Îº[Â»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢rÂW'&÷"æÖW76vR’“°¢òò6Æ÷6RF†RVF—F÷"öæÇ’gFW"&÷F‚&öf–ÆR6fW2f–æ—6‚à¢6öç7B&WGW&åF‚Ò6W76–öå7F÷&vRævWD—FVÒ‚w6—6Vöã¦WF‚×&WGW&â×F‚r“°¢–b‡&WGW&åF‚’°¢6W76–öå7F÷&vRç&VÖ÷fT—FVÒ‚w6—6Vöã¦WF‚×&WGW&â×F‚r“°¢6öç7B&WGW&åW&ÂÒ7F&ÆTÖVÖ&W%&WGW&åW&Â‡&WGW&åF‚“°¢6öç7B&ö÷EF‚ÒæWrU$Â†ÖVÖ&W$&ö÷EW&Â’çF†æÖS°¢–b‡&WGW&åW&Âæ÷&–v–âÓÓÒv–æF÷ræÆö6F–öâæ÷&–v–âbb&WGW&åW&ÂçF†æÖRç7F'G5v—F‚†&ö÷EF‚’’°¢v–æF÷ræÆö6F–öâç&WÆ6R‡&WGW&åW&Âæ‡&Vb“°¢&WGW&ã°¢Ð¢Ð¢&Vg&W6„6öÖ×Væ—G”g&öÕ7W&6R‚’æ6F6‚‚†W'&÷"“Óæ6öç6öÆRçv&â‚~ËºNºêN¸¸ŽØ»¸ÛÉÛNØK¸ùž«‹Ù™BÈºNØÊƒ¢rÆW'&÷"æÖW76vR’“°¢–b†7F—fT—77VT–B’ÆöDÖVÖ&W$—77VTFF†7F—fT—77VT–B’çF†Vâ‡&W7VÖUVæF–ætWF…f÷FR’æ6F6‚‚†W'&÷"“Óæ6öç6öÆRçv&â‚~ØŠÎÙÂþØjº¸ÛÉÛNØKº[Â¸ùž«‹Ù™NÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢rÆW'&÷"æÖW76vR’“°¢ÒVÇ6R–b†æ–6¶æÖTF–Æösòæ÷Vâ’°¢æ–6¶æÖTF–Æöræ6Æ÷6R‚“°¢Ð§Ð ¦gVæ7F–öâ&W7VÖUVæF–ætWF…f÷FR‚’°¢6öç7B&WVW7FVEf÷FRÒ6W76–öå7F÷&vRævWD—FVÒ‚w6—6Vöã§VæF–ærÖWF‚×f÷FRr’ÇÂVæF–æuf÷FS°¢–b‚&WVW7FVEf÷FRÇÂ—4ÖVÖ&W%6–væVD–â‚’ÇÂ7F—fT—77VT–B’&WGW&ã°¢6W76–öå7F÷&vRç&VÖ÷fT—FVÒ‚w6—6Vöã§VæF–ærÖWF‚×f÷FRr“°¢VæF–æuf÷FRÒçVÆÃ°¢–b‚ÖVÖ&W%f÷FT6†ö–6W2æ†2†7F—fT—77VT–B’’67DÖVÖ&W%f÷FR‡&WVW7FVEf÷FR“°§Ð¦–b†ÖVÖ&W$WF‚’°¢ÖVÖ&W$WF‚æWF‚ævWE6W76–öâ‚’çF†Vâ‚‡²FFÂW'&÷"Ò’Óâ°¢–b†W'&÷"’6öç6öÆRæW'&÷"‚~Ù¨ÎÉ¹ÉÛŽÊiÒÈ8Ø9ÂÙ™^ÉÛ‚ÈºNØÊƒ¢rÂW'&÷"æÖW76vR“°¢7–æ4ÖVÖ&W$WF‚†FFòç6W76–öâóòçVÆÂ“°¢Ò“°¢ÖVÖ&W$WF‚æWF‚æöäWF…7FFT6†ævR‚…öWfVçBÂ6W76–öâ’Óâ7–æ4ÖVÖ&W$WF‚‡6W76–öâ’“°§ÒVÇ6R°¢6öç6öÆRæW'&÷"‚~Ù¨ÎÉ¹ºÎ«{ŽÉÛŽÉØBÈ¹ÎÉéÙZÈ‰‚ÉxnÈ«^¸¸Ž¸ºBâ7W&6RÈJNÊ	R¹‰¸©B7W&6RÖ§2ºÎ¹9Îº[ÂÙ™^ÉÛŽÙ[BÊ;ÎÈKŽÉ©Bâr“°§Ð¦6öç7B6ÆÆ&6µVW'’ÒæWrU$Å6V&6…&×2‡v–æF÷ræÆö6F–öâç6V&6‚“°¦6öç7B6ÆÆ&6´g&vÖVçBÒæWrU$Å6V&6…&×2‡v–æF÷ræÆö6F–öâæ†6‚ç&WÆ6R‚õâ2òÂrr’“°¦6öç7BWF„6ÆÆ&6´W'&÷"Ò6ÆÆ&6µVW'’ævWB‚vW'&÷%öFW67&—F–öâr’ÇÂ6ÆÆ&6´g&vÖVçBævWB‚vW'&÷%öFW67&—F–öâr“°¦–b†WF„6ÆÆ&6´W'&÷"’°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6WF„F–ÆötÖW76vRr’çFW‡D6öçFVçBÒË›NË›NÉŠBÉÛŽÊiÞÉyÈºNØÊŽÙhŽÈ«^¸¸Ž¸ºC¢G¶WF„6ÆÆ&6´W'&÷'Ö°¢6W76–öå7F÷&vRç&VÖ÷fT—FVÒ‚w6—6Vöã¦WF‚×&WGW&â×F‚r“°¢6W76–öå7F÷&vRç&VÖ÷fT—FVÒ‚w6—6Vöã§VæF–ærÖWF‚×f÷FRr“°¢Æöv–äF–Æörç6†÷tÖöFÂ‚“°§Ð¦ÆWB7F—fT—77VT–BÒçVÆÃ°¦ÆWB7F—fT—77VT—4&6†—fVBÒfÇ6S°¦ÆWB7F—fT—77VT—5&VDöæÇ’ÒfÇ6S°¦ÆWBVæF–æuf÷FRÒçVÆÃ°¦ÆWBVæF–æu&W÷'D6öçFW‡BÒçVÆÃ° ¦gVæ7F–öâW66U6—FUFW‡B‡fÇVR’°¢&WGW&â7G&–ær‡fÇVRóòrr’ç&WÆ6R‚õ²cÃâ"uÒörÂ†6†&7FW"’Óâ‡²rbs¢rf×²rÂsÂs¢rfÇC²rÂsâs¢rfwC²rÂr"s¢rgV÷C²rÂ"r#¢rb33“²rÒ•¶6†&7FW%Ò“°§Ð ¦gVæ7F–öâ7Æ—E&VF&ÆUö–çG2‡fÇVR’°¢6öç7Bæ÷&ÖÆ—¦VBÒ7G&–ær‡fÇVRóòrr’ç&WÆ6R‚õÇ"örÂrr’çG&–Ò‚“°¢–b‚æ÷&ÖÆ—¦VB’&WGW&âµÓ°¢6öç7BÖ&¶VBÒæ÷&ÖÆ—¦VBç&WÆ6R‚ò…çÅÇ2’…¾))).)>)N)^)n)~)Ž)•×ÅÆG³Ã'Õ²âž8Ò•Ç2¢öwRÂuÆâC"r“°¢6öç7BÆ–æW2ÒÖ&¶VBç7Æ—B‚õÆâ²ò’æÖ‚†Æ–æR’ÓâÆ–æRçG&–Ò‚’ç&WÆ6R‚õâƒó¥¾))).)>)N)^)n)~)Ž)•×ÅÆG³Ã'Õ²âž8×Å²Þ(
+%Ò•Ç2¢÷RÂrr’çG&–Ò‚’’æf–ÇFW"„&ööÆVâ“°¢&WGW&âÆ–æW2æÆVæwF‚òÆ–æW2¢¶æ÷&ÖÆ—¦VEÓ°§Ð ¦gVæ7F–öâ&VæFW%&VF&ÆUö–çG2‡fÇVRÂ6Æ74æÖRÒw&VF&ÆR×ö–çG2r’°¢6öç7Bö–çG2Ò7Æ—E&VF&ÆUö–çG2‡fÇVR“°¢–b‚ö–çG2æÆVæwF‚’&WGW&ârs°¢&WGW&âÇVÂ6Æ73Ò"G¶6Æ74æÖWÒ#âG·ö–çG2æÖ‚‡ö–çB’ÓâÆÆ“âG¶W66U6—FUFW‡B‡ö–çB—ÓÂöÆ“æ’æ¦ö–â‚rr—ÓÂ÷VÃæ°§Ð ¦gVæ7F–öâ&VæFW%&VF&ÆU&w&‡2‡fÇVRÂ6Æ74æÖR’°¢6öç7BFW‡BÒ7G&–ær‡fÇVRóòrr’ç&WÆ6R‚õÇ"örÂrr’çG&–Ò‚“°¢–b‚FW‡B’&WGW&âÆF—b6Æ73Ò"G¶6Æ74æÖWÒ#ãÂöF—cæ°¢6öç7B6‡Væ·2ÒFW‡Bæ–æ6ÇVFW2‚uÆâr¢òFW‡Bç7Æ—B‚õÆâ²ò’æÖ‚‡'B’Óâ'BçG&–Ò‚’’æf–ÇFW"„&ööÆVâ¢¢FW‡Bç7Æ—B‚òƒóÃÕ²âõÒ•Ç2²ƒóÕ¾«ÞÙê4Õ£Óž(	Â"~(	‚…Ò’÷R’æÖ‚‡'B’Óâ'BçG&–Ò‚’’æf–ÇFW"„&ööÆVâ“°¢&WGW&âÆF—b6Æ73Ò"G¶6Æ74æÖWÒ#âG¶6‡Væ·2æÖ‚‡'B’ÓâÇâG¶W66U6—FUFW‡B‡'B—ÓÂ÷æ’æ¦ö–â‚rr—ÓÂöF—cæ°§Ð ¦gVæ7F–öâ&÷WFUW&Â‡&÷WFRÂ&×2Ò·Ò’°¢6öç7BW&ÂÒ7F&ÆTÖVÖ&W%&WGW&åW&Â‡v–æF÷ræÆö6F–öâæ‡&Vb“°¢W&Âç6V&6…&×2æFVÆWFR‚v—77VRr“°¢W&Âç6V&6…&×2æFVÆWFR‚wf–Wrr“°¢W&Âç6V&6…&×2æFVÆWFR‚væ÷F–6Rr“°¢W&Âç6V&6…&×2æFVÆWFR‚w6†&Rr“°¢W&Âç6V&6…&×2æFVÆWFR‚vFÖ–åvRr“°¢–b‡&÷WFRÓÓÒwV&Æ–2×6†&Rr’²W&Âç6V&6…&×2ç6WB‚w6†&RrÂ&×2çWV–B“²&WGW&âW&ÂçF†æÖR²W&Âç6V&6ƒ²Ð¢W&Âæ†6‚Òrs°¢–b‡&÷WFRÓÓÒv—77VRrbb&×2æ—77VT–B’W&Âç6V&6…&×2ç6WB‚v—77VRrÂ&×2æ—77VT–B“°¢VÇ6R–b‡&÷WFRÓÒv†öÖRr’W&Âç6V&6…&×2ç6WB‚wf–WrrÂ&÷WFR“°¢–b‡&×2ææ÷F–6T–B’W&Âç6V&6…&×2ç6WB‚væ÷F–6RrÂ&×2ææ÷F–6T–B“°¢–b‡&÷WFRÓÓÒvFÖ–ârbb&×2æFÖ–åvRÓÓÒvææ÷Væ6VÖVçG2r’W&Âç6V&6…&×2ç6WB‚vFÖ–åvRrÂvææ÷Væ6VÖVçG2r“°¢&WGW&âG·W&ÂçF†æÖWÒG·W&Âç6V&6‡ÒG·&×2æ†6‚ÇÂrwÖ°§Ð ¦gVæ7F–öâW6„&÷WFR‡&÷WFRÂ&×2Ò·ÒÂ&WÆ6RÒfÇ6R’°¢–b‡&÷WFRÓÒwV&Æ–2×6†&Rr’°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7V&Æ–56†&VEöÆÂr“òæ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7V&Æ–56†&VEöÆÂr“òç7G–ÆRç&VÖ÷fU&÷W'G’‚vF—7Æ’r“°¢†öÖUf–Wrç7G–ÆRç&VÖ÷fU&÷W'G’‚vF—7Æ’r“°¢Ð¢6öç7B7FFRÒ²6—6Vöå&÷WFS¢&÷WFRÂââç&×2Ó°¢6öç7BÖWF†öBÒ&WÆ6Ròw&WÆ6U7FFRr¢wW6…7FFRs°¢v–æF÷ræ†—7F÷'•¶ÖWF†öEÒ‡7FFRÂrrÂ&÷WFUW&Â‡&÷WFRÂ&×2’“°§Ð ¦gVæ7F–öâ&W7F÷&T†öÖUf–Wr††6‚Òrr’°¢†öÖUf–Wrç7G–ÆRç&VÖ÷fU&÷W'G’‚vF—7Æ’r“°¢†öÖUf–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢öÆÄ&ö&Ef–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²—77VUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²ææ÷Væ6VÖVçG5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²&6†—fUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢÷VåFÆµf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²FÖ–åf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢6WEF÷æd7F—fR††6‚ÓÓÒr6&6†—fRròv&6†—fRr¢wöÆÇ2r“°¢–b††6‚’&WVW7Dæ–ÖF–öäg&ÖR‚‚’ÓâFö7VÖVçBçVW'•6VÆV7F÷"††6‚“òç67&öÆÄ–çFõf–Wr‡²&V†f–÷#¢v–ç7FçBrÂ&Æö6³¢w7F'BrÒ’“°¢VÇ6Rv–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°§Ð ¦gVæ7F–öâvô&6µv—F†–ä†fÆÆ&6²Òv†öÖRr’°¢6öç7B&÷WFRÒv–æF÷ræ†—7F÷'’ç7FFSòç6—6Vöå&÷WFS°¢–b‡&÷WFRbb&÷WFRÓÒv†öÖRr’²v–æF÷ræ†—7F÷'’æ&6²‚“²&WGW&ã²Ð¢–b†fÆÆ&6²ÓÓÒv†öÖRr’&W7F÷&T†öÖUf–Wr‚“°§Ð ¦gVæ7F–öâ&W7F÷&U&÷WFTg&öÔ†—7F÷'’‡7FFRÒ·Ò’°¢6öç7B&÷WFRÒ7FFRç6—6Vöå&÷WFRÇÂv†öÖRs°¢–b‡7FFRç6—6Vöå&ö÷Bbb7FFRç6—6VöäW†—DwV&B’°¢&W7F÷&T†öÖUf–Wr‚“°¢v–æF÷ræ†—7F÷'’çW6…7FFR‡²6—6Vöå&÷WFS¢v†öÖRrÂ6—6VöäW†—DwV&C¢G'VRÒÂrrÂv–æF÷ræÆö6F–öâæ‡&Vb“°¢6öç7BF–ÆörÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6W†—D6öæf—&ÔF–Æörr“°¢–b†F–ÆörbbF–Æöræ÷Vâ’F–Æörç6†÷tÖöFÂ‚“°¢&WGW&ã°¢Ð¢–b‡&÷WFRÓÓÒwV&Æ–2×6†&Rrbb7FFRçWV–B’&WGW&â6†÷uV&Æ–56†&VEöÆÂ‡7FFRçWV–B“°¢–b‡&÷WFRÓÓÒv—77VRr’²6öç7B–BÒ7FFRæ—77VT–BÇÂæWrU$Å6V&6…&×2‡v–æF÷ræÆö6F–öâç6V&6‚’ævWB‚v—77VRr“²–b†–BbbvWD—77VTFF†–B’’&WGW&â÷Vä—77VR†–BÂvæöæRr“²Ð¢–b‡&÷WFRÓÓÒvÖVÖ&W"rÇÂ&÷WFRÓÓÒw&öf–ÆRr’&WGW&â6†÷tÖVÖ&W%vR‡&÷WFRÂfÇ6R“°¢–b…²v&÷WBrÂw&–æ6—ÆW2rÂw&—f7’uÒæ–æ6ÇVFW2‡&÷WFR’’&WGW&â÷Vå6—FT–æfò‡&÷WFRÂfÇ6R“°¢–b‡&÷WFRÓÓÒwöÆÂÖ&ö&Br’&WGW&â6†÷uöÆÄ&ö&B†fÇ6R“°¢–b‡&÷WFRÓÓÒv&6†—fRr’&WGW&â6†÷t&6†—fT&ö&B†fÇ6R“°¢–b‡&÷WFRÓÓÒv÷Vâ×FÆ²rÇÂ&÷WFRÓÓÒw7VvvW7F–öç2r’&WGW&â6†÷t6öÖ×Væ—G•7V'vR‡&÷WFRÂfÇ6R“°¢–b‡&÷WFRÓÓÒvFÖ–âr’²6†÷tFÖ–åf–Wr†fÇ6R“²–b†—5fW&–f–VDFÖ–âbb7FFRæFÖ–åvRbb7FFRæFÖ–åvRÓÒv÷fW'f–Wrr’&VæFW$FÖ–åvR‡7FFRæFÖ–åvR“²&WGW&ã²Ð¢–b‡&÷WFRÓÓÒvææ÷Væ6VÖVçG2r’°¢÷Väææ÷Væ6VÖVçG2†çVÆÂÂfÇ6R“°¢–b‡7FFRææ÷F–6T–B’÷Väææ÷Væ6VÖVçDFWF–Â‡7FFRææ÷F–6T–BÂfÇ6R“°¢&WGW&ã°¢Ð¢&W7F÷&T†öÖUf–Wr‡7FFRæ†6‚ÇÂrr“°¢7–æ56VôÖWFFF†çVÆÂÂvæöæRr“°§Ð ¦gVæ7F–öâ6WEF÷æd7F—fR†¶W’’°¢–b††—7F÷'’ç7FFSòç6—6Vöå&÷WFRÓÒwV&Æ–2×6†&Rr’Fö7VÖVçBçVW'•6VÆV7F÷"‚r7V&Æ–56†&VEöÆÂr“òæ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r76—FT–æfõf–Wrr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ÖVÖ&W%f–Wrr“òæ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚ræFW6·F÷Öæb¶FFÖæbÖ¶W•ÒÂç6—FRÖÖ×æVÂ¶FFÖæbÖ¶W•Òr’æf÷$V6‚‚†Æ–æ²’Óâ°¢6öç7B7F—fRÒÆ–æ²æFF6WBææd¶W’ÓÓÒ¶W“°¢Æ–æ²æ6Æ74Æ—7BçFövvÆR‚væbÖ7F—fRrÂ7F—fR“°¢–b†7F—fR’Æ–æ²ç6WDGG&–'WFR‚v&–Ö7W'&VçBrÂwvRr“²VÇ6RÆ–æ²ç&VÖ÷fTGG&–'WFR‚v&–Ö7W'&VçBr“°¢Ò“°§Ð§6WEF÷æd7F—fR‚wöÆÇ2r“° ¦gVæ7F–öâ6†÷t6öÖ×Væ—G•7V'vR‡vRÂW6„†—7F÷'’ÒG'VR’°¢†öÖUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²öÆÄ&ö&Ef–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²—77VUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²ææ÷Væ6VÖVçG5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²&6†—fUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²FÖ–åf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²÷VåFÆµf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢6Æ÷6U6—FTÖ‚“°¢6öç7Bw&—FRÒFö7VÖVçBçVW'•6VÆV7F÷"‚u¶FFÖ&ö&B×FööÇ3Ò"r²vR²r%Ò¶FFÖ&ö&B×w&—FUÒr“°¢–b‡w&—FR’6WD6öÖ×Væ—G”6ö×÷6W"‡w&—FRÂfÇ6R“°¢–b‡W6„†—7F÷'’’W6„&÷WFR‡vR“°¢–b‡vRÓÓÒv÷Vâ×FÆ²r’²6WEF÷æd7F—fR‚v÷Vâ×FÆ²r“²÷VåFÆµf–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“²Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´FWF–Âr’æ6Æ74Æ—7BæFB‚v†–FFVâr“²Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´&ö&D6öçFVçBr’æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“²&VæFW$÷VåFÆ´Æ—7B‚“²Ð¢–b‡vRÓÓÒw7VvvW7F–öç2r’²6WEF÷æd7F—fR‚w7VvvW7F–öç2r“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“²Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäFWF–Âr’æ6Æ74Æ—7BæFB‚v†–FFVâr“²Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öä&ö&D6öçFVçBr’æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“²&VæFW%F÷–57VvvW7F–öç2‚“²Ð¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°§Ð ¦gVæ7F–öâ6Æ÷6U6—FTÖ‚’°¢6öç7BæVÂÒFö7VÖVçBçVW'•6VÆV7F÷"‚r76—FTÖæVÂr“°¢6öç7B'WGFöâÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6ÖVçT'WGFöâr“°¢æVÃòæ6Æ74Æ—7BæFB‚v†–FFVâr“°¢'WGFöãòç6WDGG&–'WFR‚v&–ÖW‡æFVBrÂvfÇ6Rr“°¢'WGFöãòç6WDGG&–'WFR‚v&–ÖÆ&VÂrÂ~È*ÎÉÛNØ«Žº{RÉ{N«‹r“°§Ð ¦gVæ7F–öâvô†öÖR‚’°¢W6„&÷WFR‚v†öÖRr“°¢&W7F÷&T†öÖUf–Wr‚“°¢7F—fT—77VT–BÒçVÆÃ°¢7F—fT—77VT—4&6†—fVBÒfÇ6S²7F—fT—77VT—5&VDöæÇ’ÒfÇ6S°¢7–æ56VôÖWFFF†çVÆÂÂw&WÆ6Rr“°¢6WEF÷æd7F—fR‚wöÆÇ2r“°¢6Æ÷6U6—FTÖ‚“°¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°§Ð ¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚ræ'&æBr’æf÷$V6‚‚†'&æB’Óâ'&æBæFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ²WfVçBç&WfVçDFVfVÇB‚“²vô†öÖR‚“²Ò’“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6—77VT†öÖT'WGFöâr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂvô†öÖR“° ¦6öç7B—77VW2Ò·Ó°Ð¦6öç7B&6†—fVE6×ÆT—77VW2Ò·Ó° ¦6öç7BVF—F÷&–Å7F÷&vT¶W’ÒG·7F÷&vU&Vf—‡ÖVF—F÷&–ÂÖ’×&Wf–Wr×c&°¦6öç7BFVÖô6ÆVçWfW'6–öä¶W’ÒG·7F÷&vU&Vf—‡ÖFVÖòÖ6ÆVçW×fW'6–öæ°¦–b†Æö6Å7F÷&vRævWD—FVÒ†FVÖô6ÆVçWfW'6–öä¶W’’ÓÒs##bÓÓ#BÖ6ÆVçWÓr’°¢òò«(ÎÈ¹ÎØÉþÉ«NÉˆº™N¸›NÉÙ‚È¹ÎÉ{«ˆ«;Â¸É>«ˆÉØ»ˆÎ¹ÛÎÉ«ÊºÎËºÂÊÉê^«	.ÉÛNºøºÀ¢òò»ØúÂÙ¸B«»ˆÎ¹ÛÎÉ«ÊÉyÈIÂÙYÂ»(ŽºxÂ»˜NÉ««:ÉÛNÙ¸BÉéÈKÙYÂ¸+NÉªžÉØÉÊÊxÙZž¸¸Ž¸ºBà¢6öç7B¶W—5Fô6ÆV"Ò'&’æg&öÒ‡²ÆVæwFƒ¢Æö6Å7F÷&vRæÆVæwF‚ÒÂ…òÂ–æFW‚’ÓâÆö6Å7F÷&vRæ¶W’†–æFW‚’¢æf–ÇFW"‚†¶W’’Óâ¶W’bb†¶W’ç7F'G5v—F‚†G·7F÷&vU&Vf—‡×÷7G3¦’ÇÂ¶W’ç7F'G5v—F‚†G·7F÷&vU&Vf—‡Ö6öÖÖVçG3¦’’“°¢¶W—5Fô6ÆV"æf÷$V6‚‚†¶W’’ÓâÆö6Å7F÷&vRç&VÖ÷fT—FVÒ†¶W’’“°¢Æö6Å7F÷&vRç&VÖ÷fT—FVÒ†VF—F÷&–Å7F÷&vT¶W’“°¢G'’°¢6öç7B7F÷&VBÒ¥4ôâç'6R†Æö6Å7F÷&vRævWD—FVÒ†G·7F÷&vU&Vf—‡ÖFÖ–âÖ÷W&F–öç2ÖFVÖö’ÇÂvçVÆÂr“°¢–b‡7F÷&VB’°¢²w&W÷'G2rÂv–çV—&–W2rÂw'FæW'6†—2rÂwF÷–57VvvW7F–öç2rÂv÷VåFÆµ÷7G2rÂv†–FFVäF—67W76–öå÷7G2uÒæf÷$V6‚‚†¶W’’Óâ°¢7F÷&VE¶¶W•ÒÒµÓ°¢Ò“°¢Æö6Å7F÷&vRç6WD—FVÒ†G·7F÷&vU&Vf—‡ÖFÖ–âÖ÷W&F–öç2ÖFVÖöÂ¥4ôâç7G&–æv–g’‡7F÷&VB’“°¢Ð¢Ò6F6‚²ò¢ÈiÈ8¹	ÂÈ¹ÎÉ{ÊÉê^«	.ÉØ«‹»;‚»˜‚ºªžºÞÉËÎºÂ¸ºNÈ¹ÂÈ¹ÎÉéÙZž¸¸Ž¸ºBâ¢òÐ¢Æö6Å7F÷&vRç6WD—FVÒ†FVÖô6ÆVçWfW'6–öä¶W’Âs##bÓÓ#BÖ6ÆVçWÓr“°§Ð  ¦gVæ7F–öâÆöDVF—F÷&–Å7FFR‚’°¢G'’°¢6öç7B7F÷&VBÒ¥4ôâç'6R†Æö6Å7F÷&vRævWD—FVÒ†VF—F÷&–Å7F÷&vT¶W’’ÇÂvçVÆÂr“°¢–b‡7F÷&VB’°¢6öç7B7FFRÒ²VæF–æs¢µÒÂ†—7F÷'“¢µÒÂ&÷fVC¢µÒÂ&6†—fVC¢µÒÂââç7F÷&VBÓ°¢7FFRæ†—7F÷'’Ò„'&’æ—4'&’‡7FFRæ†—7F÷'’’ò7FFRæ†—7F÷'’¢µÒ’æf–ÇFW"‚†VçG'’’ÓâVçG'’ç7FGW2ÓÒ~ºûŽÈJØ9Òr“°¢Æö6Å7F÷&vRç6WD—FVÒ†VF—F÷&–Å7F÷&vT¶W’Â¥4ôâç7G&–æv–g’‡7FFR’“°¢&WGW&â7FFS°¢Ð¢Ò6F6‚†W'&÷"’°¢6öç6öÆRçv&â‚~ØëŽÈKÈ¹ÎÉ{«‹ºÞÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºBârÂW'&÷"“°¢Ð¢&WGW&â²VæF–æs¢µÒÂ†—7F÷'“¢µÒÂ&÷fVC¢µÒÂ&6†—fVC¢µÒÂ7F—fT—77VT–G3¢çVÆÂÓ°§Ð ¦6öç7BVF—F÷&–Å7FFRÒÆöDVF—F÷&–Å7FFR‚“°¦6öç7B†æFÆVDG&gEF—FÆW2ÒæWr6WB…²ââæVF—F÷&–Å7FFRæ†—7F÷'’æÖ‚†VçG'’’ÓâVçG'’çF—FÆR’ÂââæVF—F÷&–Å7FFRæ&÷fVBæÖ‚†VçG'’’ÓâVçG'’æ—77VSòçF—FÆR•Ò“°¦6öç7B†æFÆVDG&gD–G2ÒæWr6WB†VF—F÷&–Å7FFRæ†—7F÷'’æÖ‚†VçG'’’ÓâVçG'’æG&gD–B’æf–ÇFW"„&ööÆVâ’“°¦6öç7BVæF–ætG&gD–G2ÒæWr6WB†VF—F÷&–Å7FFRçVæF–æræÖ‚†VçG'’’ÓâVçG'’æ–B’“°¢òòÙ¸N»;N¸©BÉé¸ù’»ØúÂØÈÎÉÛÎÉÛN¸)‚»ˆÎ¹ÛÎÉ«ÊÈ9ŽÙHÎÉyÈIÂÉÛÞÊxÉX®«:7W&6R«(Øj¸È«‹É{NÉyÈIÎºxÂ»hŽ¹úÎÉ‹^¸¸Ž¸ºBà¦VF—F÷&–Å7FFRæ&÷fVBæf÷$V6‚‚†VçG'’’Óâ°¢–b†VçG'“òæ–BbbVçG'’æ—77VR’—77VW5¶VçG'’æ–EÒÒVçG'’æ—77VS°§Ò“°¦ÆWB7F—fT—77VT–G2Ò'&’æ—4'&’†VF—F÷&–Å7FFRæ7F—fT—77VT–G2¢òVF—F÷&–Å7FFRæ7F—fT—77VT–G2æf–ÇFW"‚†–B’Óâ—77VW5¶–EÒ¢¢µÓ° ¦ÆWB7W'&VçDFÖ–åvRÒv÷fW'f–Wrs°¦ÆWB7F—fTG&gD–BÒVF—F÷&–Å7FFRçVæF–æu³Óòæ–BÇÂçVÆÃ°¦ÆWB7F—fU&Wf–Wt6FVv÷'’Ò~ÊNË+B»hNÉ[Âs°¦ÆWB66†VGVÆVEF÷–5VWVRÒµÓ°¦ÆWBFÖ–äF—67W76–öå÷7G2ÒµÓ°¦ÆWBÖVÖ&W%F÷FÄ6÷VçBÒ°¦6öç7B6VVDFÖ–ä÷W&F–öç2Ò°¢ÖVÖ&W'3¢°¢²–C¢vÒÓC"rÂæ–6¶æÖS¢~È9Þ«¸)Ž¸‰BrÂ¦ö–æVC¢s##bãã#rÂ7FGW3¢~Ê	^È8rÂ&W÷'G3¢ÒÀ¢²–C¢vÒÓ3’rÂæ–6¶æÖS¢~ÙŽº[ŽÈ+ËRrÂ¦ö–æVC¢s##bãã’rÂ7FGW3¢~Ê	^È8rÂ&W÷'G3¢ÒÀ¢²–C¢vÒÓ#‚rÂæ–6¶æÖS¢~ÙYÎÊ«ÞºxÎ»IrÂ¦ö–æVC¢s##bããbrÂ7FGW3¢~«(ØjÊIrÂ&W÷'G3¢2ÒÀ¢²–C¢vÒÓBrÂæ–6¶æÖS¢~¸ùž¸JN«‹ºÞÉérÂ¦ö–æVC¢s##bãã2rÂ7FGW3¢~Ê;ÎÉÙ‚rÂ&W÷'G3¢ÒÀ¢²–C¢vÒÓ““rrÂæ–6¶æÖS¢~ØëŽÙYÎºyrÂ¦ö–æVC¢s##bãã‚rÂ7FGW3¢s~ÉÛÂÊ	^ÊxrÂ&W÷'G3¢RÒÀ¢²–C¢vÒÓ“ƒ"rÂæ–6¶æÖS¢~Ë
+Ž»hNÙYÎØjºrÂ¦ö–æVC¢s##bããBrÂ7FGW3¢~Ê	^È8rÂ&W÷'G3¢ÒÀ¢²–C¢vÒÓ“crÂæ–6¶æÖS¢~ÉŠN¸©ŽÉÙŽÊxŽºË‚rÂ¦ö–æVC¢s##bãã#’rÂ7FGW3¢~Ê	^È8rÂ&W÷'G3¢Ð¢ÒÀ¢&W÷'G3¢µÒÀ¢–çV—&–W3¢µÒÀ¢'FæW'6†—3¢µÒÀ¢VF—C¢µÒÀ¢†–FFVäF—67W76–öå÷7G3¢µÒÀ¢F÷–57VvvW7F–öç3¢µÒÀ¢÷VåFÆµ÷7G3¢µÒÀ¢ææ÷Væ6VÖVçG3¢°¢²–C¢væ÷F–6R×&W7V7BrÂ6FVv÷'“¢~É«NÉˆÉ¹Ë™’rÂF—FÆS¢~È¹ÎÈJÉØÈ*Î¹èÎ»;N¸ºBÊ;ÎÉê^ÉyÊyÊIÙZž¸¸Ž¸ºBrÂ7VÖÖ'“¢~«{Î«º[Â¸)Ž¸ˆN«:ÈIÎºÂ¸ºNº[‚«HÊ	ÉØBÊNÊIÙYŽ¸©B¸ÈÙ™Nº[ÂÊxÙj^ÙZž¸¸Ž¸ºBârÂ&öG“¢~È¹ÎÈJÉØË
+Î»	‚ÉÙŽ«*ÎÉØB«	žÉØ«‹ÊHÉËÎºÂÈhÎ«	ÎÙYŽ«:ÂËŽÉzÎÉé««{Î«º[ÂÈ+NØëN»;ÂÈ‰‚ÉèŽ¸øNºÒÉ«NÉˆÙZž¸¸Ž¸ºBåÆåÆî»˜NØÉÉØÊ;ÎÉê\+~Ééº8Ì+~Ê	^Ë^ÉØB¸ÈÈ8ÉËÎºÂÙ[BÊ;ÎÈKŽÉ©BâÉÙŽ«*ÎÉÛB¸ºNº[N¸ºN¸©BÉÛNÉÊºxÎÉËÎºÂÈ8¸Èº[Â«;^«*žÙYŽ«¸)‚ÊºÙYŽÊxºy«:ÂÈ*ÎÈºN«;ÂÙ[NÈIÞÉØB«ZÎ»hNÙ[BÊ;ÎÈKŽÉ©BâÉ«NÉˆÊxNÉØÉiËŠÉÙŽ«*ÎÉÙ‚»hN¹øž«;ÂÈ‰ÎÈIÎº[Â«zÙ‰RÉèŽ«(Â«HºjÎÙYŽ«:ÂÉŠNºYŽ«Ù™^ÉÛŽ¹	Žº›BÊ	^Ê	R¸+NÉzÞÉØBÉXŽ¸+NÙZž¸¸Ž¸ºBârÂ7&VFVDC¢s##bÓÓ#C“££ã¢rÂV&Æ—6†VC¢G'VRÂ–ææVC¢G'VRÒÀ¢²–C¢væ÷F–6R×6æ7F–öç2rÂ6FVv÷'“¢~Èº«:É˜Ê	ÎÉêÂrÂF—FÆS¢~Èº«:Ê	È‰ŽÉ˜¸ºŽ«8N»8BÊË™‚«‹ÊHÉØBÉXŽ¸+NÙZž¸¸Ž¸ºBrÂ7VÖÖ'“¢~Èº«:¸+NÉªžÉØB«(ØjÙYÂ¹*BÉÈN»	‚Ê	^¸øNÉ˜»	Ž»;RÉzÎ»hÉy¹K¹ÛÂÊË™ŽÙZž¸¸Ž¸ºBârÂ&öG“¢~ºËŽÊ	Î«ÉèŽ¸©B«(ÎÈ¹Î«ˆÉÙ‚Èº«:ÙYŽ«‹º[Â¸ˆÎ¹úÂÈ*ÎÉÊÉ˜ÙXNÉ©NÙYÂÈJNº¨^ÉØB»;N¸+BÊ;ÎÈKŽÉ©BâÈº«:ÉéÊ	^»;N¸©BÈº«:¸ÈÈ8Ù¨ÎÉ¹Éy«(Â«;^«	ÎÙYŽÊxÉX®È«^¸¸Ž¸ºBâÈº«:ºxÎÉËÎºÂÉé¸ù’Ê	ÎÉêÎÙYŽÊxÉX®«:Â«(ÎÈ¹Î«ˆ«;ÂÉYî¹*B¸ÈÙ™NÉÙ‚ºz^¹ÛÞÉØBÉ«NÉˆÉé«Ù™^ÉÛŽÙZž¸¸Ž¸ºBåÆåÆîÊË™Ž¸©BÉÈN»	‚ÉXN¸¹‚Ë)ŽºjÂÂÉXŽ¸+B¹‰¸©B«+Þ«:Â«(ÎÈ¹Î«ˆÈŠŽ«˜+~È*ÞÊ	ÂÂ»	Ž»;^ÊÉÛN«¸)‚ÊI¸ÈÙYÂÉÈN»	ŽÉy¸ÈÙYÂÉÛÎÈ¹ÂÉÛNÉª’Ê	^ÊxÈ‰ÎÉËÎºÂ«(ØjÙZž¸¸Ž¸ºBâÙ‰»	RÂ«	ÎÉÛŽÊ	^»;B¸[ŽËiÂÂÙ‰ÉŠL+~Ë
+Ž»8B¹;ÙKÎÙ[N«ØÈ*ÎÉXŽÉØÊhžÈ¹ÂÉèNÈ¹ÂÊ	ÎÙYÎÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBâÊË™‚È*ÎÉÊ¸©B«‹ºÞÙYŽº›ÂÙ¨ÎÉ¹ºËŽÉÙŽº[ÂØk^Ù[BÉêÎ«(Øjº[ÂÉ©NË*ÞÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBârÂ7&VFVDC¢s##bÓÓ•C“££ã¢rÂV&Æ—6†VC¢G'VRÂ–ææVC¢fÇ6RÒÀ¢²–C¢væ÷F–6R×f÷F–ærrÂ6FVv÷'“¢~ØŠÎÙÂÉXŽ¸+BrÂF—FÆS¢~ØŠÎÙÂ«+«;Î¸©BØŠÎÙÎÙYÂ¹*BÙ™^ÉÛŽÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBrÂ7VÖÖ'“¢~ÉÛNÈ¨ŽºxŽ¸ºBÙYÂ»(‚ØŠÎÙÎÙYŽ«:ÂÉÛNÙ¸B«+«;ÎÉ˜ØjºÉØBÙ™^ÉÛŽÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBârÂ&öG“¢~ÉÛŽÊiÞ¹	Â«8NÊ	^ÉØ«ÉÛNÈ¨ŽÉyØŠÎÙÎÙZÈ‰‚ÉèŽÉËÎº›ÂºxŽ«	ÊBÈJØ9ÞÉØBÙYÂ»(‚»	N«øÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBâØŠÎÙÂÊNÉy¸©BÙ[N¸»’ÉÛNÈ¨ŽÉÙ‚Êy«8B«+«;Îº[Â»;ÂÈ‰‚Éxn«:ÂØŠÎÙÎÙYÂ¹*B«+«;ÎÉ˜Øjº«ˆÉØBÙ™^ÉÛŽÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBåÆåÆî«ØŠÎÙÎ¸©BºzNÉÛÂÉŠNÊB~È¹ÎÉy«;^«	Î¹	Ž«:3ÉÛÎË
+‚ºxŽÊxºx’¸*ÉéÊ	RÊxÊNÉyºxŽ«	¹	ŽÉkBÊx¸)ÂØŠÎÙÂ»;N«HÙZŽÉËÎºÂÉÛN¸ùžÙZž¸¸Ž¸ºBâÉXŽ«B«;^«	ÎÉÛÎºÎ»hØK“ÉÛÂ¸ùžÉX‚¸É>«ˆÉØBÉéÈKÙZÈ‰‚ÉèŽ«:ÂÉÛNÙ¸NÉy¸©BÉÛÞ«‹ÊNÉªžÉËÎºÂÊNÙ™Ž¹
+ž¸¸Ž¸ºBâØŠÎÙÂ«+«;ÎÉy¸©B»*Ø8«‹«B’É«NÉˆ»H~ÉÙ‚ÙÎ«ØúÎÙZŽ¹
+È‰‚ÉèŽÈ«^¸¸Ž¸ºBâÊNË+B«ZÞºûÎÉÙ‚ÉzÎºÉÛN¸)‚«;ÎÙYžÊÉzÎºÊÈ*Îº[Â¹Ë¾ÙYŽÊxÉX®È«^¸¸Ž¸ºBârÂ7&VFVDC¢s##bÓÓ…C“££ã¢rÂV&Æ—6†VC¢G'VRÂ–ææVC¢fÇ6RÒÀ¢²–C¢væ÷F–6R×&W÷'F–ærrÂ6FVv÷'“¢~ÉXŽÊN«;Â«	ÎÉÛŽÊ	^»;BrÂF—FÆS¢~ÉXŽÊNÙYÂØjºÉØBÉÈNÙ[BÈº«:É˜«	ÎÉÛŽÊ	^»;Nº[Â»;NÙ‹ŽÙZž¸¸Ž¸ºBrÂ7VÖÖ'“¢~Èº«:¸+NÉªžÉØÉ«NÉˆ«(ØjÉyºxÂÈ*ÎÉªžÙYŽ«:«	ÎÉÛŽÊ	^»;B¸[ŽËiÂ«(ÎÈ¹ÎºËÎÉØÈºÈhÞÙè‚Ë)ŽºjÎÙZž¸¸Ž¸ºBârÂ&öG“¢~¸ºNº[‚Ù¨ÎÉ¹ÉÙ‚ÊNÙ™N»(ŽÙ‹‚ÂÊ;ÎÈhÂÂ«8NÊ	RÊ	^»;B¹;«	ÎÉÛŽÉØBÈ¹Þ»8NÙYŽ«¸)‚ËîÉXN¸+ÂÈ‰‚ÉèŽ¸©BÊ	^»;Nº[ÂÙxŽ¹ÛÒÉxnÉÛB«(ÎÈ¹ÎÙYŽÊxºxŽÈKŽÉ©Bâ«	ÎÉÛŽÊ	^»;N«¸[ŽËiÎ¹	Â«(ÎÈ¹ÎºËÎÉØÙKÎÙ[BÙ™^È+ÉØBºxž«‹ÉÈNÙ[BÉ«ÈJÈŠŽ«‹B¹*B«(ØjÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBåÆåÆîÈº«:¸+NÉªž«;ÂÈº«:ÉéÊ	^»;N¸©BÉ«NÉˆÉx^ºËNÉyÙXNÉ©NÙYÂ»)NÉÈNÉyÈIÎºxÂÙ™^ÉÛŽÙZž¸¸Ž¸ºBâ«8NÊ	RÊ	^»;BË)ŽºjÎÉ˜»;N«HÉy«HÙYÂÈ8ÈKŽÙYÂ¸+NÉªžÉØ«	ÎÉÛŽÊ	^»;BË)ŽºjÎ»
+žËšŽÉyÈIÂÉXŽ¸+NÙZž¸¸Ž¸ºBâ«‹N«ˆžÙYÂÉÈNÙ‰ÉÛN¸)‚ÉXŽÊBºËŽÊ	Î«ÉèŽÉËÎº›BÈº«:É˜ÙZŽ«¹‚Ù¨ÎÉ¹ºËŽÉÙŽºÂÉXÎº
+BÊ;ÎÈKŽÉ©BârÂ7&VFVDC¢s##bÓÓuC“££ã¢rÂV&Æ—6†VC¢G'VRÂ–ææVC¢fÇ6RÐ¢Ð§Ó° ¦gVæ7F–öâÆöDFÖ–ä÷W&F–öç2‚’°¢6öç7BV×G’Ò¥4ôâç'6R„¥4ôâç7G&–æv–g’‡6VVDFÖ–ä÷W&F–öç2’“°¢ö&¦V7Bæ¶W—2†V×G’’æf÷$V6‚‚†¶W’’Óâ²–b„'&’æ—4'&’†V×G•¶¶W•Ò’’V×G•¶¶W•ÒÒµÓ²Ò“°¢&WGW&âV×G“°§Ð¦6öç7BFÖ–ä÷W&F–öç2ÒÆöDFÖ–ä÷W&F–öç2‚“°¦ÆWBVF—F–ætææ÷Væ6VÖVçD–BÒçVÆÃ°¦6öç7B†öÖUFÆ´W†×ÆW2ÒµÓ°Ð¦6öç7B†öÖU7VvvW7F–öäW†×ÆW2ÒµÓ° ¦gVæ7F–öâ&ö&D÷VåFÆµ÷7G2‚’°¢6öç7B7GVÂÒFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2æf–ÇFW"‚‡÷7B’Óâ÷7Bç7FGW2ÓÓÒ~«;^«	Âr’ç6÷'B‚†Â"’ÓâæWrFFR†"æ7&VFVDB’ÒæWrFFR†æ7&VFVDB’“°¢&WGW&â²ââæ7GVÂÂââæ†öÖUFÆ´W†×ÆW2ç6Æ–6RƒÂÖF‚æÖ‚ƒÂRÒ7GVÂæÆVæwF‚’•Ó°§Ð ¦gVæ7F–öâ†öÖUFÆµ÷7G2‚’²&WGW&â&ö&D÷VåFÆµ÷7G2‚’ç6Æ–6RƒÂR“²Ð ¦gVæ7F–öâ&ö&EF÷–57VvvW7F–öç2‚’°¢6öç7B7GVÂÒ²ââæFÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç5Òç6÷'B‚†Â"’ÓâæWrFFR†"æ7&VFVDB’ÒæWrFFR†æ7&VFVDB’“°¢&WGW&â²ââæ7GVÂÂââæ†öÖU7VvvW7F–öäW†×ÆW2ç6Æ–6RƒÂÖF‚æÖ‚ƒÂRÒ7GVÂæÆVæwF‚’•Ó°§Ð ¦gVæ7F–öâvWDFVÖôæöç–Ö÷W4Æ–2‚’°¢&WGW&â~ÉÛ^º¨Rs°§Ð ¦7–æ2gVæ7F–öâ&Vg&W6„6öÖ×Væ—G”g&öÕ7W&6R‚’°¢–b‚ÖVÖ&W$WF‚’&WGW&ã°¢6öç7BWF†VçF–6FVBÒ—4ÖVÖ&W%6–væVD–â‚“°¢6öç7BFÆ´f–VÆG2ÒWF†VçF–6FVBòv–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÆ&öG’Ç7FGW2Æ7&VFVEöBr¢v–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÇ7FGW2Æ7&VFVEöBs°¢6öç7B·²FF¢FÆµ&÷w2ÂW'&÷#¢FÆ´W'&÷"ÒÂ²FF¢7VvvW7F–öå&÷w2ÂW'&÷#¢7VvvW7F–öäW'&÷"ÕÒÒv—B&öÖ—6RæÆÂ…°¢ÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµ÷÷7G2r’ç6VÆV7B‡FÆ´f–VÆG2’æW‚w7FGW2rÂwV&Æ—6†VBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öç2r’ç6VÆV7B†WF†VçF–6FVBòv–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÇ&F–öæÆRÆf÷%÷FW‡BÆv–ç7E÷FW‡BÇ7FGW2Æ7&VFVEöBÇVÆ–f–VEöBÆ6æF–FFUö–Br¢v–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÇ7FGW2Æ7&VFVEöBr’æ–â‚w7FGW2rÅ²wVæF–ærrÂv&÷fVBuÒ’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ¢Ò“°¢–b‡FÆ´W'&÷"’6öç6öÆRçv&â‚~ÉéÉÊ«(ÎÈ¹ÎØÉºªžºÒ¸ùž«‹Ù™BÈºNØÊƒ¢rÇFÆ´W'&÷"æÖW76vR“°¢VÇ6RFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G3Ò‡FÆµ&÷w7ÇÅµÒ’æÖ‡&÷sÓâ‡¶–C§&÷ræ–BÆ6FVv÷'“§&÷ræ6FVv÷'’ÇF—FÆS§&÷rçF—FÆRÆ&öG“§&÷ræ&öG—ÇÂrrÆWF†÷#§&÷ræWF†÷%öæ–6¶æÖWÇÂ~ÉÛ^º¨RrÆÖVÖ&W%&Vc§&÷ræWF†÷%ö–GÇÂrrÇ7FGW3¢~«;^«	ÂrÆ7&VFVDC§&÷ræ7&VFVEöBÆ6öÖÖVçG3¥µ×Ò’“°¢–b‡7VvvW7F–öäW'&÷"’6öç6öÆRçv&â‚~Ê;ÎÊ	ÂÊ	ÎÉX‚ºªžºÒ¸ùž«‹Ù™BÈºNØÊƒ¢rÇ7VvvW7F–öäW'&÷"æÖW76vR“°¢VÇ6RFÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç3Ò‡7VvvW7F–öå&÷w7ÇÅµÒ’æÖ‡&÷sÓâ‡¶–C§&÷ræ–BÆ6FVv÷'“§&÷ræ6FVv÷'’ÇF—FÆS§&÷rçF—FÆRÇ&F–öæÆS§&÷rç&F–öæÆWÇÂrrÆf÷%FW‡C§&÷ræf÷%÷FW‡GÇÂrrÆv–ç7EFW‡C§&÷ræv–ç7E÷FW‡GÇÂrrÇ6VæFW#§&÷ræWF†÷%öæ–6¶æÖRÇÂ~ËŽÉzÎÉérÆÖVÖ&W%&Vc§&÷ræWF†÷%ö–GÇÂrrÆ–çFW&W7D6÷VçC£Ç7FGW3§&÷rç7FGW3ÓÓÒwVæF–ærsò~«(Øj¸È«‹s§&÷rç7FGW2Æ7&VFVDC§&÷ræ7&VFVEöGÒ’“°¢–b†WF†VçF–6FVB’°¢6öç7B¶FF¦÷vä–çFW&W7G7ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öåö–çFW&W7G2r’ç6VÆV7B‚w7VvvW7F–öåö–Br’æW‚wW6W%ö–BrÆÖVÖ&W%6W76–öâçW6W"æ–B“°¢ÖVÖ&W$–çFW&W7FVE7VvvW7F–öç2æ6ÆV"‚“²†÷vä–çFW&W7G7ÇÅµÒ’æf÷$V6‚‡ƒÓæÖVÖ&W$–çFW&W7FVE7VvvW7F–öç2æFB‡‚ç7VvvW7F–öåö–B’“°¢Ð¢6öç7B¶FF¦6÷VçG7ÓÖv—BÖVÖ&W$WF‚ç'2‚vvWE÷F÷–5÷7VvvW7F–öåö6÷VçG2r“°¢6öÖ×Væ—G•7VvvW7F–öä6÷VçG2ÒæWrÖ‚†6÷VçG2ÇÂµÒ’æÖ‡‚Óâ·‚ç7VvvW7F–öåö–BÂçVÖ&W"‡‚æ–çFW&W7Eö6÷VçB•Ò’“°¢f÷"†6öç7B—FVÒöbFÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç2’—FVÒæ–çFW&W7D6÷VçBÒ6öÖ×Væ—G•7VvvW7F–öä6÷VçG2ævWB†—FVÒæ–B’ÇÂ°¢&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“²&VæFW$÷VåFÆ´Æ—7B‚“²&VæFW%F÷–57VvvW7F–öç2‚“°§Ð  ¦6öç7B6öÖ×Væ—G•vU6—¦RÒS°¦ÆWB6öÖ×Væ—G•7VvvW7F–öä6÷VçG2ÒæWrÖ‚“°¦6öç7B6öÖ×Væ—G•vW2Ò°¢v÷Vâ×FÆ²s¢²&Vf—ƒ¢v÷VåFÆ²rÂF&ÆS¢v÷Vå÷FÆµ÷÷7G2rÂvS¢ÂVW'“¢rrÂ66÷S¢wF—FÆRrÂ&WVW7C¢Â&÷w3¢µÒÒÀ¢7VvvW7F–öç3¢²&Vf—ƒ¢wF÷–57VvvW7F–öârÂF&ÆS¢wF÷–5÷7VvvW7F–öç2rÂvS¢ÂVW'“¢rrÂ66÷S¢wF—FÆRrÂ&WVW7C¢Â&÷w3¢µÒÐ§Ó° ¦gVæ7F–öâ&VæFW$÷VåFÆ´Æ—7B‚’²&WGW&âÆöD6öÖ×Væ—G•vR‚v÷Vâ×FÆ²r“²Ð¦gVæ7F–öâ&VæFW%F÷–57VvvW7F–öç2‚’²&WGW&âÆöD6öÖ×Væ—G•vR‚w7VvvW7F–öç2r“²Ð ¦7–æ2gVæ7F–öâÆöD6öÖ×Væ—G•vR†&ö&B’°¢6öç7B7FFRÒ6öÖ×Væ—G•vW5¶&ö&EÓ°¢6öç7Bf–WrÒFö7VÖVçBævWDVÆVÖVçD'”–B‡7FFRç&Vf—‚²†&ö&BÓÓÒv÷Vâ×FÆ²ròuf–Wrr¢w5f–Wrr’“°¢–b‚ÖVÖ&W$WF‚ÇÂf–Wræ6Æ74Æ—7Bæ6öçF–ç2‚v†–FFVâr’’&WGW&ã°¢6öç7BFÆ²Ò&ö&BÓÓÒv÷Vâ×FÆ²s°¢6öç7B6–væVD–âÒ—4ÖVÖ&W%6–væVD–â‚“°¢6öç7B&WVW7BÒ²·7FFRç&WVW7C°¢6öç7BÆ—7BÒFö7VÖVçBævWDVÆVÖVçD'”–B‡7FFRç&Vf—‚²tÆ—7Br“°¢6öç7BFööÇ2Òf–WrçVW'•6VÆV7F÷"‚u¶FFÖ&ö&B×FööÇ5Òr“°¢6öç7BvW"ÒFööÇ2çVW'•6VÆV7F÷"‚u¶FFÖ&ö&B×vW5Òr“°¢6öç7B6V&6‚ÒFööÇ2çVW'•6VÆV7F÷"‚vf÷&Òr“°¢6öç7B6÷VçBÒFö7VÖVçBævWDVÆVÖVçD'”–B‡7FFRç&Vf—‚²t6÷VçBr“°¢6öç7B&öG”÷F–öâÒ6V&6‚æVÆVÖVçG2ç66÷RçVW'•6VÆV7F÷"‚v÷F–öå·fÇVSÒ&6öçFVçB%Òr“°¢&öG”÷F–öâæF—6&ÆVBÒ6–væVD–ã°¢&öG”÷F–öâçFW‡D6öçFVçBÒ6–væVD–âò~Ê	Îºª’¾¸+NÉª’r¢~Ê	Îºª’¾¸+NÉª’ŽºÎ«{ŽÉÛ‚ÙXNÉ©B’s°¢–b‚6–væVD–âbb7FFRç66÷RÓÓÒv6öçFVçBr’°¢7FFRç66÷RÒ6V&6‚æVÆVÖVçG2ç66÷RçfÇVRÒwF—FÆRs°¢7FFRçvRÒ°¢Ð¢ÆWB&÷w2ÒµÓ°¢ÆWBF÷FÂÒ°¢6öç7Bf–VÆG2Òv–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÇ7FGW2Æ7&VFVEöBs°¢6öç7BF—7Æ–VDÆ–2Ò~ËŽÉzÎÉés°¢6öç7BV&Æ–5&÷w2Ò†÷F–öç2’Óâ°¢6öç7BVW'’ÒÖVÖ&W$WF‚æg&öÒ‡7FFRçF&ÆR’ç6VÆV7B†f–VÆG2Â÷F–öç2“°¢&WGW&âFÆ²òVW'’æW‚w7FGW2rÂwV&Æ—6†VBr’¢VW'’æ–â‚w7FGW2rÂ²wVæF–ærrÂv&÷fVBuÒ“°¢Ó°¢ÆWBVW'’ÒV&Æ–5&÷w2‡²6÷VçC¢vW†7BrÒ“°¢ÆWB†–v†Æ–v‡FVBÒµÓ°¢–b‚7FFRçVW'’’°¢6öç7B¶FF¢66÷&W7ÒÒv—BÖVÖ&W$WF‚ç'2‚vvWEö6öÖ×Væ—G•ö†–v†Æ–v‡G2rÂ·ö&ö&C¢&ö&GÒ“°¢–b‡&WVW7BÓÒ7FFRç&WVW7B’&WGW&ã°¢–b‡66÷&W3òæÆVæwF‚’°¢6öç7B¶FF¢&æ¶VE&÷w7ÒÒv—BV&Æ–5&÷w2‚’æ–â‚v–BrÂ66÷&W2æÖ‡&÷rÓâ&÷rç÷7Eö–B’“°¢–b‡&WVW7BÓÒ7FFRç&WVW7B’&WGW&ã°¢6öç7B'”–BÒæWrÖ‚‡&æ¶VE&÷w2ÇÂµÒ’æÖ‡&÷rÓâ·&÷ræ–BÇ&÷uÒ’“°¢†–v†Æ–v‡FVBÒ66÷&W2æf–ÇFW"‡&÷rÓâ'”–Bæ†2‡&÷rç÷7Eö–B’’æÖ‚‡&÷rÂ–æFW‚’Óâ‡°¢ââæ'”–BævWB‡&÷rç÷7Eö–B’Â&æ³¦–æFW‚³Â66÷&S¤çVÖ&W"‡&÷rç66÷&R¢Ò’“°¢–b††–v†Æ–v‡FVBæÆVæwF‚’VW'’ÒVW'’ææ÷B‚v–BrÂv–ârÂr‚r²†–v†Æ–v‡FVBæÖ‡&÷rÓâ&÷ræ–B’æ¦ö–â‚rÂr’²r’r“°¢Ð¢Ð¢–b‡7FFRçVW'’’°¢òòV÷FRF†Rõ"÷W&æG2W6–ær÷7Fu$U5Bw2V÷FVB×fÇVR7–çF‚à¢6öç7BfÇVRÒrRr²7FFRçVW'’ç&WÆ6R‚õµÅÂUò¥ÒörÂ6†&7FW"ÓâuÅÂr²6†&7FW"’²rRs°¢–b‡7FFRç66÷RÓÓÒv6öçFVçBr’°¢6öç7B6öÇVÖç2ÒFÆ²ò²wF—FÆRrÂv&öG’uÒ¢²wF—FÆRrÂw&F–öæÆRrÂvf÷%÷FW‡BrÂvv–ç7E÷FW‡BuÓ°¢VW'’ÒVW'’æ÷"†6öÇVÖç2æÖ†6öÇVÖâÓâ6öÇVÖâ²ræ–Æ–¶Râr²¥4ôâç7G&–æv–g’‡fÇVR’’æ¦ö–â‚rÂr’“°¢ÒVÇ6R°¢VW'’ÒVW'’æ–Æ–¶R‡7FFRç66÷RÓÓÒvæ–6¶æÖRròvWF†÷%öæ–6¶æÖRr¢wF—FÆRrÂfÇVR“°¢Ð¢Ð¢6öç7B7F'BÒÖF‚æÖ‚ƒÂ‡7FFRçvRÒ’¢6öÖ×Væ—G•vU6—¦RÒ†–v†Æ–v‡FVBæÆVæwF‚“°¢6öç7B6—¦RÒ7FFRçvRÓÓÒò6öÖ×Væ—G•vU6—¦RÒ†–v†Æ–v‡FVBæÆVæwF‚¢6öÖ×Væ—G•vU6—¦S°¢6öç7B&W7VÇBÒv—BVW'’æ÷&FW"‚v7&VFVEöBrÂ²66VæF–æs¢fÇ6RÒ’æ÷&FW"‚v–BrÂ²66VæF–æs¢fÇ6RÒ’ç&ævR‡7F'BÂ7F'B²6—¦RÒ“°¢–b‡&WVW7BÓÒ7FFRç&WVW7B’&WGW&ã°¢–b‡&W7VÇBæW'&÷"’°¢6÷VçBçFW‡D6öçFVçBÒrs°¢vW"ç&WÆ6T6†–ÆG&Vâ‚“°¢Æ—7Bæ–ææW$…DÔÂÒsÆF—b6Æ73Ò&6öÖ×Væ—G’ÖV×G’#îºªžºÞÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÉkNÉ©Bâ«(È8žÙYŽ«¸)‚ØéŽÉÛNÊxº[Â¸ºNÈ¹ÂÉ{NÉkBÊ;ÎÈKŽÉ©BãÂöF—câs°¢&WGW&ã°¢Ð¢F÷FÂÒ‡&W7VÇBæ6÷VçBóò’²†–v†Æ–v‡FVBæÆVæwFƒ°¢&÷w2Ò7FFRçvRÓÓÒò²ââæ†–v†Æ–v‡FVBÂâââ‡&W7VÇBæFFÇÂµÒ•Ò¢‡&W7VÇBæFFÇÂµÒ“°¢6öç7BvW2ÒÖF‚æÖ‚ƒÂÖF‚æ6V–Â‡F÷FÂò6öÖ×Væ—G•vU6—¦R’“°¢–b‡7FFRçvRâvW2’°¢7FFRçvRÒvW3°¢&WGW&âÆöD6öÖ×Væ—G•vR†&ö&B“°¢Ð¢6öç7B6÷W&6RÒFÆ²òFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2¢FÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç3°¢6öç7B&Wf–÷W2ÒæWrÖ…²ââç7FFRç&÷w2Âââç6÷W&6UÒæÖ†—FVÒÓâ¶—FVÒæ–BÂ—FVÕÒ’“°¢7FFRç&÷w2Ò&÷w2æÖ‡&÷rÓâ°¢6öç7B&6RÒ²ââç&Wf–÷W2ævWB‡&÷ræ–B’Â–C§&÷ræ–BÂF—FÆS§&÷rçF—FÆRÂ6FVv÷'“§&÷ræ6FVv÷'’Â7&VFVDC§&÷ræ7&VFVEöBÂ&æ³§&÷rç&æ²Â66÷&S§&÷rç66÷&RÓ°¢&WGW&âFÆ°¢ò²ââæ&6RÂWF†÷#§&÷ræWF†÷%öæ–6¶æÖRÇÂF—7Æ–VDÆ–2Â7FGW3¢~«;^«	ÂrÂ6öÖÖVçG3¦&6Ræ6öÖÖVçG2ÇÂµÒÐ¢¢²ââæ&6RÂ6VæFW#§&÷ræWF†÷%öæ–6¶æÖRÇÂF—7Æ–VDÆ–2Â7FGW3§&÷rç7FGW2ÓÓÒwVæF–ærrò~«(Øj¸È«‹r¢&÷rç7FGW2Â–çFW&W7D6÷VçC§&÷rç66÷&Róò6öÖ×Væ—G•7VvvW7F–öä6÷VçG2ævWB‡&÷ræ–B’óò&6Ræ–çFW&W7D6÷VçBóòÓ°¢Ò“°¢–b‡FÆ²’G&t÷VåFÆ´Æ—7B‡7FFRç&÷w2ÂF÷FÂ“°¢VÇ6RG&uF÷–57VvvW7F–öç2‡7FFRç&÷w2ÂF÷FÂ“°¢–b‡7FFRçVW'’bbF÷FÂ’Æ—7BçFW‡D6öçFVçBÒ~«(È8’«+«;Î«ÉxnÉkNÉ©Bâs°¢6öç7B7F'EvRÒÖF‚æÖ‚ƒÂÖF‚æÖ–â‡7FFRçvRÒ"ÂvW2ÒB’“°¢6öç7BvT'WGFöç2ÒµÓ°¢–b‡7FFRçvRâ’vT'WGFöç2çW6‚‚sÆ'WGFöâG—SÒ&'WGFöâ"FFÖ&ö&B×vSÒ"r²‡7FFRçvRÒ’²r#îÉÛNÊCÂö'WGFöãâr“°¢f÷"†ÆWBvRÒ7F'EvS²vRÃÒÖF‚æÖ–â‡vW2Â7F'EvR²B’bbvW2â²vR²²’°¢vT'WGFöç2çW6‚‚sÆ'WGFöâG—SÒ&'WGFöâ"FFÖ&ö&B×vSÒ"r²vR²r"r²‡vRÓÓÒ7FFRçvRòv&–Ö7W'&VçCÒ'vR"r¢rr’²sâr²vR²sÂö'WGFöãâr“°¢Ð¢–b‡7FFRçvRÂvW2’vT'WGFöç2çW6‚‚sÆ'WGFöâG—SÒ&'WGFöâ"FFÖ&ö&B×vSÒ"r²‡7FFRçvR²’²r#î¸ºNÉØÃÂö'WGFöãâr“°¢vW"æ–ææW$…DÔÂÒvT'WGFöç2æ¦ö–â‚rr“°§Ð ¦gVæ7F–öâ6WD6öÖ×Væ—G”6ö×÷6W"†'WGFöâÂ÷Vâ’°¢6öç7B6&BÒFö7VÖVçBævWDVÆVÖVçD'”–B†'WGFöâævWDGG&–'WFR‚v&–Ö6öçG&öÇ2r’“°¢6&Bæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ÷Vâ“°¢'WGFöâç6WDGG&–'WFR‚v&–ÖW‡æFVBrÂ7G&–ær†÷Vâ’“°¢–b†÷Vâ’°¢6&Bæfö7W2‡²&WfVçE67&öÆÃ¢G'VRÒ“°¢6&Bç67&öÆÄ–çFõf–Wr‡²&Æö6³¢w7F'BrÒ“°¢Ð§Ð ¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚u¶FFÖ&ö&B×FööÇ5Òr’æf÷$V6‚‡FööÇ2Óâ°¢6öç7B&ö&BÒFööÇ2æFF6WBæ&ö&EFööÇ3°¢6öç7B7FFRÒ6öÖ×Væ—G•vW5¶&ö&EÓ°¢6öç7Bf÷&ÒÒFööÇ2çVW'•6VÆV7F÷"‚vf÷&Òr“°¢6öç7B6ÆV"Òf÷&ÒçVW'•6VÆV7F÷"‚u¶FFÖ&ö&BÖ6ÆV%Òr“°¢f÷&ÒæFDWfVçDÆ—7FVæW"‚w7V&Ö—BrÂWfVçBÓâ°¢WfVçBç&WfVçDFVfVÇB‚“°¢7FFRçVW'’Òf÷&ÒæVÆVÖVçG2çVW'’çfÇVRçG&–Ò‚“°¢7FFRç66÷RÒf÷&ÒæVÆVÖVçG2ç66÷RçfÇVS°¢7FFRçvRÒ°¢6ÆV"æ†–FFVâÒ7FFRçVW'“°¢ÆöD6öÖ×Væ—G•vR†&ö&B“°¢Ò“°¢6ÆV"æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ‚’Óâ°¢f÷&Òç&W6WB‚“°¢7FFRçVW'’Òrs°¢7FFRç66÷RÒwF—FÆRs°¢7FFRçvRÒ°¢6ÆV"æ†–FFVâÒG'VS°¢ÆöD6öÖ×Væ—G•vR†&ö&B“°¢Ò“°¢FööÇ2æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂWfVçBÓâ°¢6öç7BvRÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ&ö&B×vUÒr“°¢–b‡vR’°¢7FFRçvRÒçVÖ&W"‡vRæFF6WBæ&ö&EvR“°¢ÆöD6öÖ×Væ—G•vR†&ö&B“°¢Fö7VÖVçBævWDVÆVÖVçD'”–B‡7FFRç&Vf—‚²tÆ—7Br’ç67&öÆÄ–çFõf–Wr‡²&Æö6³¢w7F'BrÒ“°¢Ð¢6öç7Bw&—FRÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ&ö&B×w&—FUÒr“°¢–b‡w&—FR’6WD6öÖ×Væ—G”6ö×÷6W"‡w&—FRÂw&—FRævWDGG&–'WFR‚v&–ÖW‡æFVBr’ÓÒwG'VRr“°¢Ò“°§Ò“° ¦gVæ7F–öâ6öÖ×Væ—G•&æ´&FvR†—FVÒÂÆ&VÂ’°¢&WGW&â—FVÒç&æ²òÇ7G&öær6Æ73Ò'7VvvW7F–öâ×7FGW2#âG¶Æ&VÇÒG¶—FVÒç&æ·ÞÉÈB+rG¶—FVÒç66÷&WÓÂ÷7G&öæsæ¢rs°§Ð ¦gVæ7F–öâG&t÷VåFÆ´Æ—7B‡÷7G2ÂF÷FÂ’°¢6öç7BÆ—7BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´Æ—7Br“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´6÷VçBr’çFW‡D6öçFVçBÒF÷FÂ²~«	Â«ˆs°¢Æ—7Bæ–ææW$…DÔÂÒ÷7G2æÖ‚‡÷7B’ÓâÆ'F–6ÆR6Æ73Ò&÷Vâ×FÆ²Ö6&B÷Vâ×FÆ²ÖÆ—7B×&÷r#ãÆF—b6Æ73Ò&÷Vâ×FÆ²ÖÖWF#ãÇ7ââG¶W66TFÖ–ä‡FÖÂ‡÷7Bæ6FVv÷'’—ÓÂ÷7ãâG¶6öÖ×Væ—G•&æ´&FvR‡÷7BÂ~«;^«	r—ÒG·÷7Bç6×ÆRòsÆVÒ6Æ73Ò'7VvvW7F–öâ×7FGW2#îÉˆŽÈ¹ÃÂöVÓâr¢rwÓÇF–ÖSâG¶æWrFFR‡÷7Bæ7&VFVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r—ÓÂ÷F–ÖSãÂöF—cãÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&÷Vâ×FÆ²×F—FÆRÖ'WGFöâ"FFÖ÷Vâ×FÆ²Ö÷VãÒ"G¶W66TFÖ–ä‡FÖÂ‡÷7Bæ–B—Ò#âG¶W66TFÖ–ä‡FÖÂ‡÷7BçF—FÆR—ÒÇ7ãîÈ8ÈK‚»;N«‹(i#Â÷7ããÂö'WGFöããÆF—b6Æ73Ò&÷Vâ×FÆ²×&÷rÖfö÷B#âG·÷7Bç6×ÆRò~ÉˆŽÈ¹Â«ˆr¢W66TFÖ–ä‡FÖÂ‡÷7BæWF†÷"—Ò+r¸É>«ˆG²‡÷7Bæ6öÖÖVçG2ÇÂµÒ’æÆVæwF‡Þ«	ÃÂöF—cãÂö'F–6ÆSæ’æ¦ö–â‚rr’ÇÂsÆF—b6Æ73Ò&6öÖ×Væ—G’ÖV×G’#îÉXNÊx«;^«	Î¹	Â«ˆÉÛBÉxnÈ«^¸¸Ž¸ºBâË*²¸ÈÙ™Nº[ÂÈ¹ÎÉéÙ[B»;NÈKŽÉ©BãÂöF—câs°§Ð ¦7–æ2gVæ7F–öâ÷Vä÷VåFÆ´FWF–Â†–B’°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚‚’Óâ÷Vä÷VåFÆ´FWF–Â†–B’“²&WGW&ã²Ð¢ÆWB÷7BÒ&ö&D÷VåFÆµ÷7G2‚’æf–æB‚†—FVÒ’Óâ—FVÒæ–BÓÓÒ–B’ÇÂ6öÖ×Væ—G•vW5²v÷Vâ×FÆ²uÒç&÷w2æf–æB†—FVÒÓâ—FVÒæ–BÓÓÒ–B“°¢6öç7B¶FF¦gVÆÅ÷7BÆW'&÷#§÷7DW'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµ÷÷7G2r’ç6VÆV7B‚v–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÆ&öG’Ç7FGW2Æ7&VFVEöBr’æW‚v–BrÆ–B’æÖ–&U6–ævÆR‚“°¢–b‡÷7DW'&÷'ÇÂgVÆÅ÷7B—·6†÷uW6W$7F–öåFö7B‚~«(ÎÈ¹Î«ˆÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºBâr“·&WGW&ã·Ð¢6öç7B¶FF¦6öÖÖVçG7ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµö6öÖÖVçG2r’ç6VÆV7B‚v–BÆWF†÷%öæ–6¶æÖRÆ&öG’Æ7&VFVEöBr’æW‚w÷7Eö–BrÆ–B’æW‚w7FGW2rÂwV&Æ—6†VBr’æ÷&FW"‚v7&VFVEöBr“°¢÷7C×²ââç÷7BÆ–C¦gVÆÅ÷7Bæ–BÆ6FVv÷'“¦gVÆÅ÷7Bæ6FVv÷'’ÇF—FÆS¦gVÆÅ÷7BçF—FÆRÆ&öG“¦gVÆÅ÷7Bæ&öG’ÆWF†÷#¦gVÆÅ÷7BæWF†÷%öæ–6¶æÖRÆÖVÖ&W%&Vc¦gVÆÅ÷7BæWF†÷%ö–BÆ7&VFVDC¦gVÆÅ÷7Bæ7&VFVEöBÆ6öÖÖVçG3¢†6öÖÖVçG7ÇÅµÒ’æÖ‡ƒÓâ‡¶WF†÷#§‚æWF†÷%öæ–6¶æÖRÇFW‡C§‚æ&öG’Æ–C§‚æ–GÒ’—Ó°¢6öÖ×Væ—G•vW5²v÷Vâ×FÆ²uÒç&÷w2Ò6öÖ×Væ—G•vW5²v÷Vâ×FÆ²uÒç&÷w2æÖ†—FVÒÓâ—FVÒæ–BÓÓÒ–Bò÷7B¢—FVÒ“°¢FÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G3ÖFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2æÖ‡ƒÓç‚æ–CÓÓÖ–C÷÷7C§‚“°¢–b‚÷7B’&WGW&ã°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´&ö&D6öçFVçBr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢6öç7BFWF–ÂÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´FWF–Âr“°¢FWF–Âæ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢FWF–ÂæFF6WBæ÷VåFÆ´–BÒ÷7Bæ–C°¢FWF–Âæ–ææW$…DÔÂÒÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&ææ÷Væ6VÖVçBÖFWF–ÂÖ&6²"FFÖ÷Vâ×FÆ²ÖFWF–ÂÖ&6³î(iÉéÉÊ«(ÎÈ¹ÎØÉºªžºÓÂö'WGFöããÆF—b6Æ73Ò&÷Vâ×FÆ²ÖFWF–ÂÖ6&B#ãÆF—b6Æ73Ò&÷Vâ×FÆ²ÖÖWF#ãÇ7ãâG¶W66TFÖ–ä‡FÖÂ‡÷7Bæ6FVv÷'’—ÓÂ÷7ããÆ#âG·÷7Bç6×ÆRò~ÉˆŽÈ¹Â«ˆr¢W66TFÖ–ä‡FÖÂ‡÷7BæWF†÷"—ÓÂö#ãÇF–ÖSâG¶æWrFFR‡÷7Bæ7&VFVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r—ÓÂ÷F–ÖSãÂöF—cãÆƒâG¶W66TFÖ–ä‡FÖÂ‡÷7BçF—FÆR—ÓÂöƒâG·÷7Bç6×ÆRòsÇ6Æ73Ò'7VvvW7F–öâÖW†×ÆRÖæ÷FR#îÙ™Nº›B«ZÎÈKÉØBÉÈNÙYÂÉˆŽÈ¹Â«ˆÉè^¸¸Ž¸ºBãÂ÷âr¢rwÓÇ6Æ73Ò&÷Vâ×FÆ²ÖFWF–ÂÖ&öG’#âG¶W66TFÖ–ä‡FÖÂ‡÷7Bæ&öG’—ÓÂ÷ãÆF—b6Æ73Ò&÷Vâ×FÆ²×&V7F–öâÖÖ÷VçB#ãÂöF—cãÆF—b6Æ73Ò&÷Vâ×FÆ²ÖFWF–ÂÖ6öÖÖVçG2#ãÆƒ#î¸É>«ˆG²‡÷7Bæ6öÖÖVçG2ÇÂµÒ’æÆVæwF‡Þ«	ÃÂöƒ#âG²‡÷7Bæ6öÖÖVçG2ÇÂµÒ’æÖ‚†6öÖÖVçB’ÓâÇãÆ#âG¶W66TFÖ–ä‡FÖÂ†6öÖÖVçBæWF†÷"—ÓÂö#âG¶W66TFÖ–ä‡FÖÂ†6öÖÖVçBçFW‡B—ÓÂ÷æ’æ¦ö–â‚rr’ÇÂsÇ6Æ73Ò&†öÖRÖæòÖ6öÖÖVçG2#îÉXNÊx¸É>«ˆÉÛBÉxnÈ«^¸¸Ž¸ºBãÂ÷âwÓÂöF—câG·÷7Bç6×ÆRòrr¢Æf÷&Ò6Æ73Ò&÷Vâ×FÆ²Ö6öÖÖVçBÖf÷&Ò#ãÆ–çWBæÖSÒ&6öÖÖVçB"Ö†ÆVæwFƒÒ#S"&WV—&VBÆ6V†öÆFW#Ò.¸É>«ˆ¸*Ž«‹«‹+r¸¸ž¸JNÉèB«;^«	Â"óãÆ'WGFöâG—SÒ'7V&Ö—B#î¹;ºÓÂö'WGFöããÂöf÷&ÓãÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&÷Vâ×FÆ²×&W÷'B"FFÖ÷Vâ×FÆ²×&W÷'CîÈº«:ÙYŽ«‹Âö'WGFöãæÓÂöF—cæ°¢FWF–ÂçVW'•6VÆV7F÷"‚ræ÷Vâ×FÆ²×&V7F–öâÖÖ÷VçBr’æVæB†7&VFU&V7F–öä&"‚wFÆ²rÂ÷7Bæ–B’“°¢&Vg&W6…÷7E&V7F–öç2†FWF–ÂÂwFÆ²r“°§Ð ¦gVæ7F–öâG&uF÷–57VvvW7F–öç2‡7VvvW7F–öç2ÂF÷FÂ’°¢6öç7BÆ—7BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäÆ—7Br“°¢6öç7B–çFW&W7FVBÒÖVÖ&W$–çFW&W7FVE7VvvW7F–öç3°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öä6÷VçBr’çFW‡D6öçFVçBÒF÷FÂ²~«	ÂÊ	ÎÉX‚s°¢Æ—7Bæ–ææW$…DÔÂÒ7VvvW7F–öç2æÖ‚†—FVÒ’ÓâÆ'F–6ÆR6Æ73Ò'F÷–2×7VvvW7F–öâ×&÷r#ãÆF—b6Æ73Ò&÷Vâ×FÆ²ÖÖWF#ãÇ7ââG¶W66TFÖ–ä‡FÖÂ†—FVÒæ6FVv÷'’—ÓÂ÷7ãâG¶6öÖ×Væ—G•&æ´&FvR†—FVÒÂ~«HÈºÂr—ÒG¶—FVÒç6×ÆRòsÆVÒ6Æ73Ò'7VvvW7F–öâ×7FGW2#îÉˆŽÈ¹ÃÂöVÓâr¢rwÓÇF–ÖSâG¶æWrFFR†—FVÒæ7&VFVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r—ÓÂ÷F–ÖSãÂöF—cãÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò'F÷–2×7VvvW7F–öâ×F—FÆR"FF×F÷–2×7VvvW7F–öâÖ÷VãÒ"G¶W66TFÖ–ä‡FÖÂ†—FVÒæ–B—Ò#âG¶W66TFÖ–ä‡FÖÂ†—FVÒçF—FÆR—ÒÇ7ãîÈ8ÈK‚»;N«‹(i#Â÷7ããÂö'WGFöããÆF—b6Æ73Ò'7VvvW7F–öâÖfö÷FW"#ãÇ6ÖÆÃâG¶—FVÒç6×ÆRò~ÉˆŽÈ¹ÂÊ	ÎÉX‚r¢W66TFÖ–ä‡FÖÂ†—FVÒç6VæFW"ÇÂ~ËŽÉzÎÉér—ÓÂ÷6ÖÆÃãÆ'WGFöâG—SÒ&'WGFöâ"FFÖ–çFW&W7BÖ–CÒ"G¶W66TFÖ–ä‡FÖÂ†—FVÒæ–B—Ò"G¶–çFW&W7FVBæ†2†—FVÒæ–B’òv6Æ73Ò&–çFW&W7FVB"r¢rwÒG¶—FVÒç6×ÆRÇÂ—FVÒç7FGW2ÓÒ~«(Øj¸È«‹rÇÂFFRææ÷r‚’ãÒFFRç'6R†—FVÒæ7&VFVDB’²R¢ƒcCòvF—6&ÆVBr¢rwÓîØŠÎÙÎÙ[B»;N«:È»nÉkNÉ©B+rG¶—FVÒæ–çFW&W7D6÷VçGÓÂö'WGFöããÂöF—cãÂö'F–6ÆSæ’æ¦ö–â‚rr’ÇÂsÆF—b6Æ73Ò&6öÖ×Væ—G’ÖV×G’#îÉXNÊx¹;ºÞ¹	ÂÊ	ÎÉXŽÉÛBÉxnÈ«^¸¸Ž¸ºBãÂöF—câs°§Ð ¦7–æ2gVæ7F–öâ÷VåF÷–57VvvW7F–öäFWF–Â†–B’°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚‚’Óâ÷VåF÷–57VvvW7F–öäFWF–Â†–B’“²&WGW&ã²Ð¢ÆWB—FVÒÒ&ö&EF÷–57VvvW7F–öç2‚’æf–æB‚‡7VvvW7F–öâ’Óâ7VvvW7F–öâæ–BÓÓÒ–B’ÇÂ6öÖ×Væ—G•vW2ç7VvvW7F–öç2ç&÷w2æf–æB‡7VvvW7F–öâÓâ7VvvW7F–öâæ–BÓÓÒ–B“°¢6öç7B¶FF§&÷rÆW'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öç2r’ç6VÆV7B‚v–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÇ&F–öæÆRÆf÷%÷FW‡BÆv–ç7E÷FW‡BÇ7FGW2Æ7&VFVEöBr’æW‚v–BrÆ–B’æÖ–&U6–ævÆR‚“°¢–b†W'&÷'ÇÂ&÷r—·6†÷uW6W$7F–öåFö7B‚~Ê	ÎÉX‚¸+NÉªžÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºBâr“·&WGW&ã·Ð¢6öç7B¶FF¦6÷VçGÓÖv—BÖVÖ&W$WF‚ç'2‚vvWE÷F÷–5÷7VvvW7F–öåö6÷VçBrÇ·÷7VvvW7F–öåö–C¦–GÒ“°¢—FVÓ×²ââæ—FVÒÆ–C§&÷ræ–BÆ6FVv÷'“§&÷ræ6FVv÷'’ÇF—FÆS§&÷rçF—FÆRÇ&F–öæÆS§&÷rç&F–öæÆRÆf÷%FW‡C§&÷ræf÷%÷FW‡BÆv–ç7EFW‡C§&÷ræv–ç7E÷FW‡BÇ6VæFW#§&÷ræWF†÷%öæ–6¶æÖRÇÂ~ËŽÉzÎÉérÆÖVÖ&W%&Vc§&÷ræWF†÷%ö–BÇ7FGW3§&÷rç7FGW3ÓÓÒwVæF–ærsò~«(Øj¸È«‹s§&÷rç7FGW2Æ7&VFVDC§&÷ræ7&VFVEöBÇVÆ–f–VDC§&÷rçVÆ–f–VEöBÆ6æF–FFT–C§&÷ræ6æF–FFUö–BÆ–çFW&W7D6÷VçC¤çVÖ&W"†6÷VçB—ÇÃÓ°¢6öÖ×Væ—G•vW2ç7VvvW7F–öç2ç&÷w2Ò6öÖ×Væ—G•vW2ç7VvvW7F–öç2ç&÷w2æÖ‡7VvvW7F–öâÓâ7VvvW7F–öâæ–BÓÓÒ–Bò—FVÒ¢7VvvW7F–öâ“°¢FÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç3ÖFÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç2æÖ‡ƒÓç‚æ–CÓÓÖ–Cö—FVÓ§‚“°¢–b‚—FVÒ’&WGW&ã°¢6öç7B–çFW&W7FVBÒÖVÖ&W$–çFW&W7FVE7VvvW7F–öç3°¢6öç7BV&Æ—6†VEF÷–2Ò—FVÒç7FGW2ÓÓÒv&÷fVBrbb—FVÒæ6æF–FFT–Bbb†v—BÆöEV&Æ—6†VEF÷–72‚’’æf–æB‡F÷–2ÓâF÷–2çF÷–5WV–BÓÓÒ—FVÒæ6æF–FFT–B“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öä&ö&D6öçFVçBr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢6öç7BFWF–ÂÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäFWF–Âr“°¢FWF–Âæ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢FWF–Âæ–ææW$…DÔÂÒÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&ææ÷Væ6VÖVçBÖFWF–ÂÖ&6²"FF×7VvvW7F–öâÖFWF–ÂÖ&6³î(iÊ	ÎÉX‚ºªžºÓÂö'WGFöããÆF—b6Æ73Ò'F÷–2×7VvvW7F–öâÖFWF–ÂÖ6&B#ãÆF—b6Æ73Ò&÷Vâ×FÆ²ÖÖWF#ãÇ7ãâG¶W66TFÖ–ä‡FÖÂ†—FVÒæ6FVv÷'’—ÓÂ÷7ããÆ#âG¶—FVÒç6×ÆRò~ÉˆŽÈ¹ÂÊ	ÎÉX‚r¢W66TFÖ–ä‡FÖÂ†—FVÒç6VæFW"ÇÂ~ËŽÉzÎÉér—ÓÂö#ãÇF–ÖSâG¶æWrFFR†—FVÒæ7&VFVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r—ÓÂ÷F–ÖSãÂöF—cãÆƒâG¶W66TFÖ–ä‡FÖÂ†—FVÒçF—FÆR—ÓÂöƒâG¶—FVÒç6×ÆRòsÇ6Æ73Ò'7VvvW7F–öâÖW†×ÆRÖæ÷FR#îÙ™Nº›B«ZÎÈKÉØBÉÈNÙYÂÉˆŽÈ¹ÂÊ	ÎÉXŽÉè^¸¸Ž¸ºBãÂ÷âr¢rwÓÇ6Æ73Ò'7VvvW7F–öâÖFWF–Â×&F–öæÆR#âG¶W66TFÖ–ä‡FÖÂ†—FVÒç&F–öæÆR—ÓÂ÷ãÆF—b6Æ73Ò'7VvvW7F–öâÖ&Ææ6R#ãÇãÆ#î«¸ª^ÙYÂË
+ÎÈK«HÊ	Âö#âG¶W66TFÖ–ä‡FÖÂ†—FVÒæf÷%FW‡B—ÓÂ÷ãÇãÆ#î«¸ª^ÙYÂ»	Ž¸È«HÊ	Âö#âG¶W66TFÖ–ä‡FÖÂ†—FVÒæv–ç7EFW‡B—ÓÂ÷ãÂöF—cãÆF—b6Æ73Ò'7VvvW7F–öâÖfö÷FW"#ãÇ6ÖÆÃâG¶—FVÒç7FGW2ÓÓÒv&÷fVBrò‡V&Æ—6†VEF÷–2ò~ØŠÎÙÂÉ{NºkÂr¢~ËNØ9Ò+r«;^«	ÂÉˆŽÊ	Rr’¢—FVÒçVÆ–f–VDBò~ºªžÙÂ¸ºÎÈK+r«(Øj¸È«‹r¢ËŽÉzÂG¶—FVÒæ–çFW&W7D6÷VçGÞº¨RòºªžÙÂº¨R+rG´ÖF‚æÖ‚ƒÂÖF‚æ6V–Â‚„FFRç'6R†—FVÒæ7&VFVDB’²R¢ƒcCÒFFRææ÷r‚’’òƒcC’—ÞÉÛÂ¸*ŽÉØÆÓÂ÷6ÖÆÃãÆ'WGFöâG—SÒ&'WGFöâ"FFÖ–çFW&W7BÖ–CÒ"G¶W66TFÖ–ä‡FÖÂ†—FVÒæ–B—Ò"G¶–çFW&W7FVBæ†2†—FVÒæ–B’òv6Æ73Ò&–çFW&W7FVB"r¢rwÒG¶—FVÒç6×ÆRÇÂ—FVÒç7FGW2ÓÒ~«(Øj¸È«‹ròvF—6&ÆVBr¢rwÓâG¶–çFW&W7FVBæ†2†—FVÒæ–B’ò~«HÈºÂÙÎÈ¹Î¹
+‚r¢~ØŠÎÙÎÙ[B»;N«:È»nÉkNÉ©BwÒ+rG¶—FVÒæ–çFW&W7D6÷VçGÓÂö'WGFöããÂöF—cãÂöF—cæ°¢–b‡V&Æ—6†VEF÷–2’°¢6öç7BÆ–æ²ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vr“°¢6öç7BW&ÂÒæWrU$Â†ÖVÖ&W$&ö÷EW&Â“°¢W&Âç6V&6…&×2ç6WB‚w6†&RrÂV&Æ—6†VEF÷–2çF÷–5WV–B“°¢Æ–æ²æ‡&VbÒW&Âæ‡&Vc°¢Æ–æ²çFW‡D6öçFVçBÒ~ØŠÎÙÂÉ{N«‹s°¢FWF–ÂçVW'•6VÆV7F÷"‚rç7VvvW7F–öâÖfö÷FW"r’æVæB†Æ–æ²“°¢Ð§Ð ¦7–æ2gVæ7F–öâFövvÆUF÷–57VvvW7F–öä–çFW&W7B†–B’°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚‚’ÓâFövvÆUF÷–57VvvW7F–öä–çFW&W7B†–B’“²&WGW&ã²Ð¢6öç7B—FVÒÒFÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç2æf–æB‚‡7VvvW7F–öâ’Óâ7VvvW7F–öâæ–BÓÓÒ–B’ÇÂ6öÖ×Væ—G•vW2ç7VvvW7F–öç2ç&÷w2æf–æB‡7VvvW7F–öâÓâ7VvvW7F–öâæ–BÓÓÒ–B“°¢–b‚—FVÒÇÂ—FVÒç7FGW2ÓÒ~«(Øj¸È«‹rÇÂFFRææ÷r‚’ãÒFFRç'6R†—FVÒæ7&VFVDB’²R¢ƒcC’&WGW&ã°¢6öç7B¶FF¦W†—7F–æwÓÖv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öåö–çFW&W7G2r’ç6VÆV7B‚w7VvvW7F–öåö–Br’æW‚w7VvvW7F–öåö–BrÆ–B’æW‚wW6W%ö–BrÆÖVÖ&W%6W76–öâçW6W"æ–B’æÖ–&U6–ævÆR‚“°¢–b†W†—7F–ær—¶6öç7B¶W'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öåö–çFW&W7G2r’æFVÆWFR‚’æW‚w7VvvW7F–öåö–BrÆ–B’æW‚wW6W%ö–BrÆÖVÖ&W%6W76–öâçW6W"æ–B“¶–b†W'&÷"—·6†÷uW6W$7F–öåFö7B†«HÈºÂÙÎÈ¹Îº[ÂËzŽÈhÎÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“·&WGW&ã·ÖÖVÖ&W$–çFW&W7FVE7VvvW7F–öç2æFVÆWFR†–B“¶—FVÒæ–çFW&W7D6÷VçCÔÖF‚æÖ‚ƒÆ—FVÒæ–çFW&W7D6÷VçBÓ“·Ð¢VÇ6R¶6öç7B¶W'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öåö–çFW&W7G2r’æ–ç6W'B‡·7VvvW7F–öåö–C¦–BÇW6W%ö–C¦ÖVÖ&W%6W76–öâçW6W"æ–GÒ“¶–b†W'&÷"—·6†÷uW6W$7F–öåFö7B†«HÈºÂÙÎÈ¹Îº[ÂÊÉê^ÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“·&WGW&ã·ÖÖVÖ&W$–çFW&W7FVE7VvvW7F–öç2æFB†–B“¶—FVÒæ–çFW&W7D6÷VçB³Ó·Ð¢6öÖ×Væ—G•7VvvW7F–öä6÷VçG2ç6WB†–BÂ—FVÒæ–çFW&W7D6÷VçB“°¢&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“°¢&VæFW%F÷–57VvvW7F–öç2‚“°¢–b‚Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäFWF–Âr’æ6Æ74Æ—7Bæ6öçF–ç2‚v†–FFVâr’’÷VåF÷–57VvvW7F–öäFWF–Â†–B“°§Ð ¦gVæ7F–öâ&VæFW$6öÖ×Væ—G”66W72‚’°¢6öç7B6–væVD–âÒ—4ÖVÖ&W%6–væVD–â‚“°¢°¢²r6÷VåFÆ´f÷&ÒrÂr6÷VåFÆ´Æöv–ä'WGFöâuÒÀ¢²r7F÷–57VvvW7F–öäf÷&ÒrÂr7F÷–57VvvW7F–öäÆöv–ä'WGFöâuÐ¢Òæf÷$V6‚‚…¶f÷&Õ6VÆV7F÷"Â'WGFöå6VÆV7F÷%Ò’Óâ°¢6öç7Bf÷&ÒÒFö7VÖVçBçVW'•6VÆV7F÷"†f÷&Õ6VÆV7F÷"“°¢6öç7B'WGFöâÒFö7VÖVçBçVW'•6VÆV7F÷"†'WGFöå6VÆV7F÷"“°¢–b†f÷&Ò’f÷&Òæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ6–væVD–â“°¢–b†'WGFöâ’'WGFöâæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ6–væVD–â“°¢Ò“°§Ð ¦6öç7B7F—fT†öÖT&ö&D6FVv÷&–W2Ò²v÷Vâ×FÆ²s¢~ÊNË+BrÂ7VvvW7F–öç3¢~ÊNË+BrÓ° ¦gVæ7F–öâ&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚’°¢6öç7BFÆ´6FVv÷'”&"ÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6†öÖT÷VåFÆ´6FVv÷&–W2r“°¢6öç7B7VvvW7F–öä6FVv÷'”&"ÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6†öÖU7VvvW7F–öä6FVv÷&–W2r“°¢6öç7B÷VåFÆ´&ö&BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6†öÖT÷VåFÆ´&ö&Br“°¢6öç7B7VvvW7F–öç4&ö&BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6†öÖU7VvvW7F–öç4&ö&Br“°¢–b‚FÆ´6FVv÷'”&"ÇÂ7VvvW7F–öä6FVv÷'”&"ÇÂ÷VåFÆ´&ö&BÇÂ7VvvW7F–öç4&ö&B’&WGW&ã°¢6öç7BÆÅFÆµ÷7G2Ò†öÖUFÆµ÷7G2‚“°¢6öç7BÆÅ7VvvW7F–öç2Ò&ö&EF÷–57VvvW7F–öç2‚’ç6Æ–6RƒÂR“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6†öÖT÷VåFÆ´6÷VçBr’çFW‡D6öçFVçBÒ7G&–ær†ÆÅFÆµ÷7G2æÆVæwF‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6†öÖU7VvvW7F–öä6÷VçBr’çFW‡D6öçFVçBÒ7G&–ær†ÆÅ7VvvW7F–öç2æÆVæwF‚“°¢6öç7BFÆ´6FVv÷&–W2Ò²~ÊNË+BrÂââææWr6WB†ÆÅFÆµ÷7G2æÖ‚‡÷7B’Óâ÷7Bæ6FVv÷'’’æf–ÇFW"„&ööÆVâ’•Ó°¢6öç7B7VvvW7F–öä6FVv÷&–W2Ò²~ÊNË+BrÂââææWr6WB†ÆÅ7VvvW7F–öç2æÖ‚†—FVÒ’Óâ—FVÒæ6FVv÷'’’æf–ÇFW"„&ööÆVâ’•Ó°¢–b‚FÆ´6FVv÷&–W2æ–æ6ÇVFW2†7F—fT†öÖT&ö&D6FVv÷&–W5²v÷Vâ×FÆ²uÒ’’7F—fT†öÖT&ö&D6FVv÷&–W5²v÷Vâ×FÆ²uÒÒ~ÊNË+Bs°¢–b‚7VvvW7F–öä6FVv÷&–W2æ–æ6ÇVFW2†7F—fT†öÖT&ö&D6FVv÷&–W2ç7VvvW7F–öç2’’7F—fT†öÖT&ö&D6FVv÷&–W2ç7VvvW7F–öç2Ò~ÊNË+Bs°¢6öç7BÖ¶T6FVv÷'”'WGFöç2Ò†&ö&BÂ6FVv÷&–W2Â6VÆV7FVB’Óâ6FVv÷&–W2æÖ‚†6FVv÷'’’ÓâÆ'WGFöâG—SÒ&'WGFöâ"FFÖ†öÖRÖ&ö&BÖ6FVv÷'“Ò"G¶&ö&GÒ"FFÖ†öÖRÖ6FVv÷'“Ò"G¶W66TFÖ–ä‡FÖÂ†6FVv÷'’—Ò"6Æ73Ò"G·6VÆV7FVBÓÓÒ6FVv÷'’òv7F—fRr¢rwÒ"&–×&W76VCÒ"G·6VÆV7FVBÓÓÒ6FVv÷'—Ò#âG¶W66TFÖ–ä‡FÖÂ†6FVv÷'’—ÓÂö'WGFöãæ’æ¦ö–â‚rr“°¢FÆ´6FVv÷'”&"æ–ææW$…DÔÂÒÖ¶T6FVv÷'”'WGFöç2‚v÷Vâ×FÆ²rÂFÆ´6FVv÷&–W2Â7F—fT†öÖT&ö&D6FVv÷&–W5²v÷Vâ×FÆ²uÒ“°¢7VvvW7F–öä6FVv÷'”&"æ–ææW$…DÔÂÒÖ¶T6FVv÷'”'WGFöç2‚w7VvvW7F–öç2rÂ7VvvW7F–öä6FVv÷&–W2Â7F—fT†öÖT&ö&D6FVv÷&–W2ç7VvvW7F–öç2“°¢6öç7Bf–ÇFW&VEFÆ²ÒÆÅFÆµ÷7G2æf–ÇFW"‚‡÷7B’Óâ7F—fT†öÖT&ö&D6FVv÷&–W5²v÷Vâ×FÆ²uÒÓÓÒ~ÊNË+BrÇÂ÷7Bæ6FVv÷'’ÓÓÒ7F—fT†öÖT&ö&D6FVv÷&–W5²v÷Vâ×FÆ²uÒ’ç6÷'B‚†Â"’ÓâæWrFFR†"æ7&VFVDB’ÒæWrFFR†æ7&VFVDB’“°¢6öç7Bf–ÇFW&VE7VvvW7F–öç2ÒÆÅ7VvvW7F–öç2æf–ÇFW"‚†—FVÒ’Óâ7F—fT†öÖT&ö&D6FVv÷&–W2ç7VvvW7F–öç2ÓÓÒ~ÊNË+BrÇÂ—FVÒæ6FVv÷'’ÓÓÒ7F—fT†öÖT&ö&D6FVv÷&–W2ç7VvvW7F–öç2’ç6÷'B‚†Â"’ÓâæWrFFR†"æ7&VFVDB’ÒæWrFFR†æ7&VFVDB’“°¢6öç7BVæf–Æ&ÆRÒæWr6WB†FÖ–ä÷W&F–öç2ç&W÷'G2æf–ÇFW"‚†—FVÒ’Óâ—FVÒæ—77VT–BÓÓÒv÷Vâ×FÆ²rbb—FVÒç÷7E7FGW2ÓÒ~«;^«	Âr’æÖ‚†—FVÒ’Óâ—FVÒç÷7D–B’“°¢÷VåFÆ´&ö&Bæ–ææW$…DÔÂÒf–ÇFW&VEFÆ²æf–ÇFW"‚‡÷7B’ÓâVæf–Æ&ÆRæ†2‡÷7Bæ–B’’æÖ‚‡÷7B’ÓâÆ'F–6ÆR6Æ73Ò&†öÖR×7VvvW7F–öâ×&÷r†öÖR×FÆ²×&÷r#ãÆF—b6Æ73Ò&†öÖR×7VvvW7F–öâ×&÷rÖÖWF#ãÇ7ãâG¶W66TFÖ–ä‡FÖÂ‡÷7Bæ6FVv÷'’—ÓÂ÷7ãâG·÷7Bç6×ÆRòsÆVÓîÉˆŽÈ¹ÃÂöVÓâr¢Ç6ÖÆÃâG¶W66TFÖ–ä‡FÖÂ‡÷7BæWF†÷"ÇÂ~ËŽÉzÎÉér—ÓÂ÷6ÖÆÃæÓÂöF—cãÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&†öÖR×7VvvW7F–öâ×F—FÆR"FFÖ÷Vâ×FÆ²Ö÷VãÒ"G¶W66TFÖ–ä‡FÖÂ‡÷7Bæ–B—Ò#âG¶W66TFÖ–ä‡FÖÂ‡÷7BçF—FÆR—ÓÂö'WGFöããÇ7â6Æ73Ò&†öÖR×FÆ²Ö6öÖÖVçBÖ6÷VçB#âG·÷7Bç6×ÆRò~ÉˆŽÈ¹Â«ˆr¢~¸É>«ˆwÒ+rG²‡÷7Bæ6öÖÖVçG2ÇÂµÒ’æÆVæwF‡ÓÂ÷7ããÂö'F–6ÆSæ’æ¦ö–â‚rr’ÇÂsÆF—b6Æ73Ò&6öÖ×Væ—G’ÖV×G’#îÉÛB»hNÉ[ÎÉyÉXNÊx«ˆÉÛBÉxnÈ«^¸¸Ž¸ºBãÂöF—câs°¢6öç7B–çFW&W7FVBÒÖVÖ&W$–çFW&W7FVE7VvvW7F–öç3°¢7VvvW7F–öç4&ö&Bæ–ææW$…DÔÂÒf–ÇFW&VE7VvvW7F–öç2æÖ‚†—FVÒ’ÓâÆ'F–6ÆR6Æ73Ò&†öÖR×7VvvW7F–öâ×&÷r#ãÆF—b6Æ73Ò&†öÖR×7VvvW7F–öâ×&÷rÖÖWF#ãÇ7ãâG¶W66TFÖ–ä‡FÖÂ†—FVÒæ6FVv÷'’—ÓÂ÷7ãâG¶—FVÒç6×ÆRòsÆVÓîÉˆŽÈ¹ÃÂöVÓâr¢Ç6ÖÆÃâG¶W66TFÖ–ä‡FÖÂ†—FVÒç6VæFW"ÇÂ~ËŽÉzÎÉér—ÓÂ÷6ÖÆÃæÓÂöF—cãÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&†öÖR×7VvvW7F–öâ×F—FÆR"FF×F÷–2×7VvvW7F–öâÖ÷VãÒ"G¶W66TFÖ–ä‡FÖÂ†—FVÒæ–B—Ò#âG¶W66TFÖ–ä‡FÖÂ†—FVÒçF—FÆR—ÓÂö'WGFöããÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&†öÖR×7VvvW7F–öâÖ–çFW&W7B"FFÖ–çFW&W7BÖ–CÒ"G¶W66TFÖ–ä‡FÖÂ†—FVÒæ–B—Ò"G¶–çFW&W7FVBæ†2†—FVÒæ–B’òv6Æ73Ò&–çFW&W7FVB"r¢rwÒG¶—FVÒç6×ÆRÇÂ—FVÒç7FGW2ÓÒ~«(Øj¸È«‹ròvF—6&ÆVBr¢rwÓîØŠÎÙÎÙ[B»;N«:È»nÉkNÉ©B+rG¶—FVÒæ–çFW&W7D6÷VçGÓÂö'WGFöããÂö'F–6ÆSæ’æ¦ö–â‚rr’ÇÂsÆF—b6Æ73Ò&6öÖ×Væ—G’ÖV×G’#îÉÛB»hNÉ[ÎÉyÉXNÊxÊ	ÎÉXŽÉÛBÉxnÈ«^¸¸Ž¸ºBãÂöF—câs°§Ð ¦gVæ7F–öâ6†÷t†öÖT6öÖ×Væ—G”&ö&B†&ö&B’°¢†öÖUf–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢öÆÄ&ö&Ef–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²—77VUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²ææ÷Væ6VÖVçG5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²&6†—fUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢÷VåFÆµf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²FÖ–åf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢6Æ÷6U6—FTÖ‚“°¢W6„&÷WFR‚v†öÖRrÂ²†6ƒ¢r66öÖ×Væ—G”&ö&G2rÒ“°¢6WEF÷æd7F—fR†&ö&BÓÓÒv÷Vâ×FÆ²ròv÷Vâ×FÆ²r¢w7VvvW7F–öç2r“°¢&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“°¢6öç7BF&vWBÒFö7VÖVçBçVW'•6VÆV7F÷"†&ö&BÓÓÒv÷Vâ×FÆ²ròr6†öÖT÷VåFÆ´†VF–ærr¢r6†öÖU7VvvW7F–öç4†VF–ærr“°¢v–æF÷rç67&öÆÅFò‡²F÷¢F&vWBæöfg6WEF÷ÒsÂ&V†f–÷#¢w6Öö÷F‚rÒ“°§Ð¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r66öÖ×Væ—G”&ö&G2r’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢6öç7BFÆ´'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²Ö÷VåÒr“°¢–b‡FÆ´'WGFöâ’°¢6†÷t6öÖ×Væ—G•7V'vR‚v÷Vâ×FÆ²r“°¢÷Vä÷VåFÆ´FWF–Â‡FÆ´'WGFöâæFF6WBæ÷VåFÆ´÷Vâ“°¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°¢&WGW&ã°¢Ð¢6öç7BFWF–Ä'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FF×F÷–2×7VvvW7F–öâÖ÷VåÒr“°¢–b†FWF–Ä'WGFöâ’°¢6†÷t6öÖ×Væ—G•7V'vR‚w7VvvW7F–öç2r“°¢÷VåF÷–57VvvW7F–öäFWF–Â†FWF–Ä'WGFöâæFF6WBçF÷–57VvvW7F–öä÷Vâ“°¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°¢&WGW&ã°¢Ð¢6öç7B'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ†öÖRÖ6FVv÷'•Òr“°¢–b†'WGFöâ’°¢7F—fT†öÖT&ö&D6FVv÷&–W5¶'WGFöâæFF6WBæ†öÖT&ö&D6FVv÷'•ÒÒ'WGFöâæFF6WBæ†öÖT6FVv÷'“°¢&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“°¢&WGW&ã°¢Ð¢6öç7BFövvÆRÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ†öÖRÖ6öÖÖVçG2×FövvÆUÒr“°¢–b‚FövvÆR’&WGW&ã°¢6öç7B6öÖÖVçG2ÒFövvÆRæ6Æ÷6W7B‚ræ†öÖRÖ&ö&B×÷7Br’çVW'•6VÆV7F÷"‚ræ†öÖRÖ&ö&BÖ6öÖÖVçG2r“°¢6öç7B—4†–FFVâÒ6öÖÖVçG2æ6Æ74Æ—7BçFövvÆR‚v†–FFVâr“°¢FövvÆRæ–ææW$…DÔÂÒ—4†–FFVâò~¸É>«ˆ»;N«‹Ç7ãî(ÈCÂ÷7ãâr¢~¸É>«ˆÊ	«‹Ç7ãî(È3Â÷7ãâs°§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r66öÖ×Væ—G”&ö&G2r’æFDWfVçDÆ—7FVæW"‚w7V&Ö—BrÂ7–æ2†WfVçB’Óâ°¢6öç7Bf÷&ÒÒWfVçBçF&vWBæ6Æ÷6W7B‚ræ÷Vâ×FÆ²Ö6öÖÖVçBÖf÷&Òr“°¢–b‚f÷&Ò’&WGW&ã°¢WfVçBç&WfVçDFVfVÇB‚“°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚“²&WGW&ã²Ð¢6öç7B÷7BÒFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2æf–æB‚†—FVÒ’Óâ—FVÒæ–BÓÓÒf÷&Òæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²Ö–EÒr“òæFF6WBæ÷VåFÆ´–B“°¢6öç7BFW‡BÒæWrf÷&ÔFF†f÷&Ò’ævWB‚v6öÖÖVçBr“òçG&–Ò‚“°¢–b‚÷7BÇÂFW‡B’&WGW&ã°¢6öç7B¶W'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµö6öÖÖVçG2r’æ–ç6W'B‡·÷7Eö–C§÷7Bæ–BÆWF†÷%ö–C¦ÖVÖ&W%6W76–öâçW6W"æ–BÆWF†÷%öæ–6¶æÖS¦vWDÖVÖ&W$æ–6¶æÖR‚’Æ&öG“§FW‡GÒ“°¢–b†W'&÷"—·6†÷uW6W$7F–öåFö7B†¸É>«ˆÉØBÊÉê^ÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“·&WGW&ã·Ð¢÷7Bæ6öÖÖVçG2ÇÃÒµÓ²÷7Bæ6öÖÖVçG2çW6‚‡²WF†÷#¢vWDÖVÖ&W$æ–6¶æÖR‚’ÂFW‡BÒ“°¢&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“°¢&VæFW$÷VåFÆ´Æ—7B‚“°§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r66öÖ×Væ—G”&ö&G2r’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢6öç7B–çFW&W7D'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ–çFW&W7BÖ–EÒr“°¢–b‚–çFW&W7D'WGFöâ’&WGW&ã°¢FövvÆUF÷–57VvvW7F–öä–çFW&W7B†–çFW&W7D'WGFöâæFF6WBæ–çFW&W7D–B“°§Ò“° ¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚u¶FFÖ6öÖ×Væ—G’Ö†öÖUÒr’æf÷$V6‚‚†'WGFöâ’Óâ'WGFöâæFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ‚’Óâ°¢vô&6µv—F†–ä‚“°§Ò’“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´f÷&Òr’æFDWfVçDÆ—7FVæW"‚w7V&Ö—BrÂ7–æ2†WfVçB’Óâ°¢WfVçBç&WfVçDFVfVÇB‚“°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚“²&WGW&ã²Ð¢6öç7Bf÷&ÒÒWfVçBæ7W'&VçEF&vWC²6öç7BfÇVW2Òö&¦V7Bæg&öÔVçG&–W2†æWrf÷&ÔFF†f÷&Ò’æVçG&–W2‚’“°¢6öç7B¶FFÆW'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµ÷÷7G2r’æ–ç6W'B‡¶WF†÷%ö–C¦ÖVÖ&W%6W76–öâçW6W"æ–BÆWF†÷%öæ–6¶æÖS¦vWDÖVÖ&W$æ–6¶æÖR‚’Æ6FVv÷'“§fÇVW2æ6FVv÷'’ÇF—FÆS§fÇVW2çF—FÆRçG&–Ò‚’Æ&öG“§fÇVW2æ&öG’çG&–Ò‚—Ò’ç6VÆV7B‚v–BÆ7&VFVEöBr’ç6–ævÆR‚“°¢–b†W'&÷"—·6†÷uW6W$7F–öåFö7B†«ˆÉØBÊÉê^ÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“·&WGW&ã·Ð¢FÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2çVç6†–gB‡²–C¦FFæ–BÂ6FVv÷'“¢fÇVW2æ6FVv÷'’ÂF—FÆS¢fÇVW2çF—FÆRçG&–Ò‚’Â&öG“¢fÇVW2æ&öG’çG&–Ò‚’ÂWF†÷#¦vWDÖVÖ&W$æ–6¶æÖR‚’ÂÖVÖ&W%&Vc¦ÖVÖ&W%6W76–öâçW6W"æ–BÇ7FGW3¢~«;^«	ÂrÆ7&VFVDC¦FFæ7&VFVEöBÆ6öÖÖVçG3¥µÒÒ“°¢f÷&Òç&W6WB‚“²Fö7VÖVçBçVW'•6VÆV7F÷"‚u¶FFÖ&ö&B×FööÇ3Ò&÷Vâ×FÆ²%Ò¶FFÖ&ö&BÖ6ÆV%Òr’æ6Æ–6²‚“²6WD6öÖ×Væ—G”6ö×÷6W"†Fö7VÖVçBçVW'•6VÆV7F÷"‚u¶FFÖ&ö&B×FööÇ3Ò&÷Vâ×FÆ²%Ò¶FFÖ&ö&B×w&—FUÒr’ÂfÇ6R“²&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“²6†÷uW6W$7F–öåFö7B‚~«ˆÉÛB«(ÎÈ¹Î¹	È«^¸¸Ž¸ºBâr“°§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´Æöv–ä'WGFöâr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ‚’Óâ÷VäÆöv–â‚‚’Óâ°¢&VæFW$6öÖ×Væ—G”66W72‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆµF—FÆRr’æfö7W2‚“°§Ò’“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäÆöv–ä'WGFöâr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ‚’Óâ÷VäÆöv–â‚‚’Óâ°¢&VæFW$6öÖ×Væ—G”66W72‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r77VvvW7F–öåF—FÆRr’æfö7W2‚“°§Ò’“° ¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´Æ—7Br’æFDWfVçDÆ—7FVæW"‚w7V&Ö—BrÂ7–æ2†WfVçB’Óâ°¢6öç7Bf÷&ÒÒWfVçBçF&vWBæ6Æ÷6W7B‚ræ÷Vâ×FÆ²Ö6öÖÖVçBÖf÷&Òr“²–b‚f÷&Ò’&WGW&ã°¢WfVçBç&WfVçDFVfVÇB‚“°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚“²&WGW&ã²Ð¢6öç7B6&BÒf÷&Òæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²Ö–EÒr“²6öç7B÷7BÒ²ââæFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2Âââæ6öÖ×Væ—G•vW5²v÷Vâ×FÆ²uÒç&÷w5Òæf–æB‚†—FVÒ’Óâ—FVÒæ–BÓÓÒ6&BæFF6WBæ÷VåFÆ´–B“°¢6öç7BFW‡BÒæWrf÷&ÔFF†f÷&Ò’ævWB‚v6öÖÖVçBr“òçG&–Ò‚“²–b‚÷7BÇÂFW‡B’&WGW&ã°¢6öç7B¶W'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµö6öÖÖVçG2r’æ–ç6W'B‡·÷7Eö–C§÷7Bæ–BÆWF†÷%ö–C¦ÖVÖ&W%6W76–öâçW6W"æ–BÆWF†÷%öæ–6¶æÖS¦vWDÖVÖ&W$æ–6¶æÖR‚’Æ&öG“§FW‡GÒ“°¢–b†W'&÷"—·6†÷uW6W$7F–öåFö7B†¸É>«ˆÉØBÊÉê^ÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“·&WGW&ã·Ð¢÷7Bæ6öÖÖVçG2ÇÃÒµÓ²÷7Bæ6öÖÖVçG2çW6‚‡²WF†÷#¢vWDÖVÖ&W$æ–6¶æÖR‚’ÂFW‡BÒ“²&VæFW$÷VåFÆ´Æ—7B‚“²&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“°§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´Æ—7Br’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢6öç7BFWF–Ä'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²Ö÷VåÒr“°¢–b†FWF–Ä'WGFöâ’²÷Vä÷VåFÆ´FWF–Â†FWF–Ä'WGFöâæFF6WBæ÷VåFÆ´÷Vâ“²v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“²&WGW&ã²Ð¢–b†WfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²×&W÷'EÒr’’°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚“²&WGW&ã²Ð¢6öç7B6&BÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²Ö–EÒr“²6öç7B÷7BÒ²ââæFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2Âââæ6öÖ×Væ—G•vW5²v÷Vâ×FÆ²uÒç&÷w5Òæf–æB‚†—FVÒ’Óâ—FVÒæ–BÓÓÒ6&BæFF6WBæ÷VåFÆ´–B“°¢VæF–æu&W÷'D6öçFW‡BÒ²—77VT–C¢v÷Vâ×FÆ²rÂ÷7D–C¢÷7Bæ–BÂ÷7EF—FÆS¢÷7BçF—FÆRÂWF†÷#¢÷7BæWF†÷"ÂÖVÖ&W%&Vc¢÷7BæÖVÖ&W%&VbÓ°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7&W÷'EF&vWEF—FÆRr’çFW‡D6öçFVçBÒ(	ÂG·÷7BçF—FÆWÞ(	Ò+rG·÷7BæWF†÷'Ö²Fö7VÖVçBçVW'•6VÆV7F÷"‚r7W6W%&W÷'Df÷&Òr’ç&W6WB‚“²Fö7VÖVçBçVW'•6VÆV7F÷"‚r7W6W%&W÷'DF–Æörr’ç6†÷tÖöFÂ‚“°¢Ð§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´FWF–Âr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢–b†WfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²ÖFWF–ÂÖ&6µÒr’’°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´FWF–Âr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´&ö&D6öçFVçBr’æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢&WGW&ã°¢Ð¢–b†WfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ÷Vâ×FÆ²×&W÷'EÒr’’°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚“²&WGW&ã²Ð¢6öç7B÷7BÒ²ââæFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2Âââæ6öÖ×Væ—G•vW5²v÷Vâ×FÆ²uÒç&÷w5Òæf–æB‚†—FVÒ’Óâ—FVÒæ–BÓÓÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´FWF–Âr’æFF6WBæ÷VåFÆ´–B“°¢–b‚÷7B’&WGW&ã°¢VæF–æu&W÷'D6öçFW‡BÒ²—77VT–C¢v÷Vâ×FÆ²rÂ÷7D–C¢÷7Bæ–BÂ÷7EF—FÆS¢÷7BçF—FÆRÂWF†÷#¢÷7BæWF†÷"ÂÖVÖ&W%&Vc¢÷7BæÖVÖ&W%&VbÓ°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7&W÷'EF&vWEF—FÆRr’çFW‡D6öçFVçBÒ(	ÂG·÷7BçF—FÆWÞ(	Ò+rG·÷7BæWF†÷'Ö²Fö7VÖVçBçVW'•6VÆV7F÷"‚r7W6W%&W÷'Df÷&Òr’ç&W6WB‚“²Fö7VÖVçBçVW'•6VÆV7F÷"‚r7W6W%&W÷'DF–Æörr’ç6†÷tÖöFÂ‚“°¢Ð§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´FWF–Âr’æFDWfVçDÆ—7FVæW"‚w7V&Ö—BrÂ7–æ2†WfVçB’Óâ°¢6öç7Bf÷&ÒÒWfVçBçF&vWBæ6Æ÷6W7B‚ræ÷Vâ×FÆ²Ö6öÖÖVçBÖf÷&Òr“°¢–b‚f÷&Ò’&WGW&ã°¢WfVçBç&WfVçDFVfVÇB‚“°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚“²&WGW&ã²Ð¢6öç7B÷7BÒ²ââæFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2Âââæ6öÖ×Væ—G•vW5²v÷Vâ×FÆ²uÒç&÷w5Òæf–æB‚†—FVÒ’Óâ—FVÒæ–BÓÓÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6÷VåFÆ´FWF–Âr’æFF6WBæ÷VåFÆ´–B“°¢6öç7BFW‡BÒæWrf÷&ÔFF†f÷&Ò’ævWB‚v6öÖÖVçBr“òçG&–Ò‚“°¢–b‚÷7BÇÂFW‡B’&WGW&ã°¢6öç7B¶W'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµö6öÖÖVçG2r’æ–ç6W'B‡·÷7Eö–C§÷7Bæ–BÆWF†÷%ö–C¦ÖVÖ&W%6W76–öâçW6W"æ–BÆWF†÷%öæ–6¶æÖS¦vWDÖVÖ&W$æ–6¶æÖR‚’Æ&öG“§FW‡GÒ“°¢–b†W'&÷"—·6†÷uW6W$7F–öåFö7B†¸É>«ˆÉØBÊÉê^ÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“·&WGW&ã·Ð¢÷7Bæ6öÖÖVçG2ÇÃÒµÓ²÷7Bæ6öÖÖVçG2çW6‚‡²WF†÷#¢vWDÖVÖ&W$æ–6¶æÖR‚’ÂFW‡BÒ“°¢&VæFW$÷VåFÆ´Æ—7B‚“²&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“²÷Vä÷VåFÆ´FWF–Â‡÷7Bæ–B“°§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäÆ—7Br’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢6öç7BFWF–Ä'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FF×F÷–2×7VvvW7F–öâÖ÷VåÒr“°¢–b†FWF–Ä'WGFöâ’²÷VåF÷–57VvvW7F–öäFWF–Â†FWF–Ä'WGFöâæFF6WBçF÷–57VvvW7F–öä÷Vâ“²v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“²&WGW&ã²Ð¢6öç7B–çFW&W7D'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ–çFW&W7BÖ–EÒr“°¢–b†–çFW&W7D'WGFöâ’FövvÆUF÷–57VvvW7F–öä–çFW&W7B†–çFW&W7D'WGFöâæFF6WBæ–çFW&W7D–B“°§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäFWF–Âr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢–b†WfVçBçF&vWBæ6Æ÷6W7B‚u¶FF×7VvvW7F–öâÖFWF–ÂÖ&6µÒr’’°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäFWF–Âr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öä&ö&D6öçFVçBr’æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢&WGW&ã°¢Ð¢6öç7B–çFW&W7D'WGFöâÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ–çFW&W7BÖ–EÒr“°¢–b†–çFW&W7D'WGFöâ’FövvÆUF÷–57VvvW7F–öä–çFW&W7B†–çFW&W7D'WGFöâæFF6WBæ–çFW&W7D–B“°§Ò“° ¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r7F÷–57VvvW7F–öäf÷&Òr’æFDWfVçDÆ—7FVæW"‚w7V&Ö—BrÂ7–æ2†WfVçB’Óâ°¢WfVçBç&WfVçDFVfVÇB‚“°¢–b‚—4ÖVÖ&W%6–væVD–â‚’’²÷VäÆöv–â‚“²&WGW&ã²Ð¢6öç7Bf÷&ÒÒWfVçBæ7W'&VçEF&vWC²6öç7BfÇVW2Òö&¦V7Bæg&öÔVçG&–W2†æWrf÷&ÔFF†f÷&Ò’æVçG&–W2‚’“°¢–b‚òŽÈJ«Î¸ÈÈJÎËIÞÈJÎÊx»
+žÈJ«Î«;^Ë)Â’òçFW7B‡fÇVW2çF—FÆR’’²6†÷uW6W$7F–öåFö7B‚~ÈJ««Hº
+‚Ê;ÎÊ	Î¸©BÊ	ÎÉX‚¸ÈÈ8ÉyÈIÂÊ	ÎÉ›Ž¹
+ž¸¸Ž¸ºBâr“²&WGW&ã²Ð¢6öç7B–ÆöC×¶WF†÷%ö–C¦ÖVÖ&W%6W76–öâçW6W"æ–BÆWF†÷%öæ–6¶æÖS¦vWDÖVÖ&W$æ–6¶æÖR‚’Æ6FVv÷'“§fÇVW2æ6FVv÷'’ÇF—FÆS§fÇVW2çF—FÆRçG&–Ò‚’Ç&F–öæÆS§fÇVW2ç&F–öæÆRçG&–Ò‚’Æf÷%÷FW‡C§fÇVW2æf÷%FW‡BçG&–Ò‚’Æv–ç7E÷FW‡C§fÇVW2æv–ç7EFW‡BçG&–Ò‚—Ó°¢6öç7B¶FFÆW'&÷'ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öç2r’æ–ç6W'B‡–ÆöB’ç6VÆV7B‚v–BÆ7&VFVEöBr’ç6–ævÆR‚“°¢–b†W'&÷"—·6†÷uW6W$7F–öåFö7B†Ê	ÎÉXŽÉØBÊÉê^ÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“·&WGW&ã·Ð¢FÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç2çVç6†–gB‡²–C¦FFæ–BÆ6FVv÷'“§–ÆöBæ6FVv÷'’ÇF—FÆS§–ÆöBçF—FÆRÇ&F–öæÆS§–ÆöBç&F–öæÆRÆf÷%FW‡C§–ÆöBæf÷%÷FW‡BÆv–ç7EFW‡C§–ÆöBæv–ç7E÷FW‡BÇ6VæFW#¦vWDÖVÖ&W$æ–6¶æÖR‚’ÆÖVÖ&W%&Vc¦ÖVÖ&W%6W76–öâçW6W"æ–BÆ–çFW&W7D6÷VçC£Ç7FGW3¢~«(Øj¸È«‹rÆ7&VFVDC¦FFæ7&VFVEöBÒ“°¢f÷&Òç&W6WB‚“²Fö7VÖVçBçVW'•6VÆV7F÷"‚u¶FFÖ&ö&B×FööÇ3Ò'7VvvW7F–öç2%Ò¶FFÖ&ö&BÖ6ÆV%Òr’æ6Æ–6²‚“²6WD6öÖ×Væ—G”6ö×÷6W"†Fö7VÖVçBçVW'•6VÆV7F÷"‚u¶FFÖ&ö&B×FööÇ3Ò'7VvvW7F–öç2%Ò¶FFÖ&ö&B×w&—FUÒr’ÂfÇ6R“²&VæFW$†öÖT6öÖ×Væ—G”&ö&B‚“²6†÷uW6W$7F–öåFö7B‚~Ê;ÎÊ	ÂÊ	ÎÉXŽÉØBÊ	È‰ŽÙhŽÈ«^¸¸Ž¸ºBâr“°§Ò“° ¦gVæ7F–öâ6÷'FVEV&Æ–4ææ÷Væ6VÖVçG2‚’°¢&WGW&âFÖ–ä÷W&F–öç2æææ÷Væ6VÖVçG2æf–ÇFW"‚†—FVÒ’Óâ—FVÒçV&Æ—6†VB’ç6÷'B‚†Â"’ÓâçVÖ&W"†"ç–ææVB’ÒçVÖ&W"†ç–ææVB’ÇÂæWrFFR†"æ7&VFVDB’ÒæWrFFR†æ7&VFVDB’“°§Ð ¦gVæ7F–öâ&VæFW$ææ÷Væ6VÖVçEF–6¶W"‚’°¢6öç7B—FVÒÒ6÷'FVEV&Æ–4ææ÷Væ6VÖVçG2‚•³Ó°¢6öç7BF—FÆRÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçEF–6¶W%F—FÆRr“°¢6öç7BF–6¶W"ÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçEF–6¶W"r“°¢–b‚F–6¶W"ÇÂF—FÆR’&WGW&ã°¢–b‚—FVÒ’°¢F–6¶W"æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢F—FÆRçFW‡D6öçFVçBÒ~«;^ÊxÈ*ÎÙZÒÊNË+B»;N«‹s°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçEF–6¶W$FFRr’çFW‡D6öçFVçBÒrs°¢FVÆWFRF–6¶W"æFF6WBæææ÷Væ6VÖVçD–C°¢&WGW&ã°¢Ð¢F–6¶W"æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢F—FÆRçFW‡D6öçFVçBÒ—FVÒçF—FÆS°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçEF–6¶W$FFRr’çFW‡D6öçFVçBÒæWrFFR†—FVÒæ7&VFVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçEF–6¶W"r’æFF6WBæææ÷Væ6VÖVçD–BÒ—FVÒæ–C°§Ð ¦gVæ7F–öâ&VæFW$ææ÷Væ6VÖVçDÆ—7B‚’°¢6öç7BÆ—7BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDÆ—7Br“°¢6öç7B—FV×2Ò6÷'FVEV&Æ–4ææ÷Væ6VÖVçG2‚“°¢Æ—7Bæ–ææW$…DÔÂÒ—FV×2æÖ‚†—FVÒ’ÓâÆ6Æ73Ò&ææ÷Væ6VÖVçB×&÷r"‡&VcÒ"6ææ÷Væ6VÖVçB"FFÖææ÷Væ6VÖVçBÖ–CÒ"G¶W66TFÖ–ä‡FÖÂ†—FVÒæ–B—Ò#ãÆF—b6Æ73Ò&ææ÷Væ6VÖVçB×&÷rÖÖWF#ãÇ7â6Æ73Ò&ææ÷Væ6VÖVçBÖ6FVv÷'’#âG¶W66TFÖ–ä‡FÖÂ†—FVÒæ6FVv÷'’—ÓÂ÷7ããÇF–ÖSâG¶æWrFFR†—FVÒæ7&VFVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r—ÓÂ÷F–ÖSâG¶—FVÒç–ææVBòsÆ#î«:Ê	SÂö#âr¢rwÓÂöF—cãÆƒ#âG¶W66TFÖ–ä‡FÖÂ†—FVÒçF—FÆR—ÓÂöƒ#ãÇâG¶W66TFÖ–ä‡FÖÂ†—FVÒç7VÖÖ'’—ÓÂ÷ãÂöæ’æ¦ö–â‚rr’ÇÂsÆF—b6Æ73Ò&ææ÷Væ6VÖVçBÖV×G’#î«(ÎÈ¹Î¹	Â«;^ÊxÈ*ÎÙZÞÉÛBÉxnÈ«^¸¸Ž¸ºBãÂöF—câs°§Ð ¦gVæ7F–öâ÷Väææ÷Væ6VÖVçG2†–BÒçVÆÂÂW6„†—7F÷'’ÒG'VR’°¢6WEF÷æd7F—fR‚vææ÷Væ6VÖVçG2r“°¢†öÖUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²öÆÄ&ö&Ef–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²—77VUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²&6†—fUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²÷VåFÆµf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²FÖ–åf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢–b‡W6„†—7F÷'’’W6„&÷WFR‚vææ÷Væ6VÖVçG2r“°¢ææ÷Væ6VÖVçG5f–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢&VæFW$ææ÷Væ6VÖVçDÆ—7B‚“°¢–b†–B’÷Väææ÷Væ6VÖVçDFWF–Â†–B“²VÇ6R&6´ææ÷Væ6VÖVçDÆ—7B‚“°¢–b‚–Bbb6÷'FVEV&Æ–4ææ÷Væ6VÖVçG2‚’æÆVæwF‚’&Vg&W6„ææ÷Væ6VÖVçG4g&öÕ7W&6R‚“°¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°§Ð ¦gVæ7F–öâ÷Väææ÷Væ6VÖVçDFWF–Â†–BÂW6„†—7F÷'’ÒG'VR’°¢6öç7B—FVÒÒ6÷'FVEV&Æ–4ææ÷Væ6VÖVçG2‚’æf–æB‚†VçG'’’ÓâVçG'’æ–BÓÓÒ–B“°¢–b‚—FVÒ’&WGW&â&6´ææ÷Væ6VÖVçDÆ—7B‚“°¢–b‡W6„†—7F÷'’’W6„&÷WFR‚vææ÷Væ6VÖVçG2rÂ²æ÷F–6T–C¢–BÒ“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDÆ—7Ef–Wrr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢6öç7BFWF–ÂÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDFWF–Åf–Wrr“°¢FWF–Âæ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢FWF–Âæ–ææW$…DÔÂÒÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò&ææ÷Væ6VÖVçBÖFWF–ÂÖ&6²"–CÒ&ææ÷Væ6VÖVçDFWF–Ä&6²#î(i«;^ÊxºªžºÓÂö'WGFöããÆF—b6Æ73Ò&ææ÷Væ6VÖVçB×&÷rÖÖWF#ãÇ7â6Æ73Ò&ææ÷Væ6VÖVçBÖ6FVv÷'’#âG¶W66TFÖ–ä‡FÖÂ†—FVÒæ6FVv÷'’—ÓÂ÷7ããÇF–ÖSâG¶æWrFFR†—FVÒæ7&VFVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r—ÓÂ÷F–ÖSãÂöF—cãÆƒâG¶W66TFÖ–ä‡FÖÂ†—FVÒçF—FÆR—ÓÂöƒãÇ6Æ73Ò&ææ÷Væ6VÖVçBÖÆVB#âG¶W66TFÖ–ä‡FÖÂ†—FVÒç7VÖÖ'’—ÓÂ÷ãÆF—b6Æ73Ò&ææ÷Væ6VÖVçBÖ&öG’#âG¶W66TFÖ–ä‡FÖÂ†—FVÒæ&öG’—ÓÂöF—cæ°§Ð ¦gVæ7F–öâ&6´ææ÷Væ6VÖVçDÆ—7B‚’°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDFWF–Åf–Wrr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDÆ—7Ef–Wrr’æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°§Ð ¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚u¶FFÖ÷VâÖææ÷Væ6VÖVçG5Òr’æf÷$V6‚‚†Æ–æ²’ÓâÆ–æ²æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢WfVçBç&WfVçDFVfVÇB‚“²6Æ÷6U6—FTÖ‚“²Fö7VÖVçBçVW'•6VÆV7F÷"‚ræFW6·F÷Öæbr’æ6Æ74Æ—7Bç&VÖ÷fR‚vÖö&–ÆRÖ÷Vâr“²÷Väææ÷Væ6VÖVçG2†Æ–æ²æFF6WBæææ÷Væ6VÖVçD–BÇÂçVÆÂ“°§Ò’“°¦gVæ7F–öâ6†÷uöÆÄ&ö&B‡W6„†—7F÷'’ÒG'VR’°¢6Æ÷6U6—FTÖ‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚ræFW6·F÷Öæbr’æ6Æ74Æ—7Bç&VÖ÷fR‚vÖö&–ÆRÖ÷Vâr“°¢†öÖUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²—77VUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²ææ÷Væ6VÖVçG5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²&6†—fUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²÷VåFÆµf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²FÖ–åf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢öÆÄ&ö&Ef–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢6WEF÷æd7F—fR‚wöÆÇ2r“°¢&VæFW%öÆÄ&ö&B‚“°¢–b‡W6„†—7F÷'’’W6„&÷WFR‚wöÆÂÖ&ö&Br“°¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°§Ð¦gVæ7F–öâ&VæFW%öÆÄ&ö&B‚’°¢6öç7BÆ—7BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7öÆÄ&ö&DÆ—7Br“°¢–b‚Æ—7B’&WGW&ã°¢Æ—7Bç&WÆ6T6†–ÆG&Vâ‚ââæ7F—fT—77VT–G2æÖ‚†–BÂ–æFW‚’Óâ°¢6öç7B—77VRÒ—77VW5¶–EÓ°¢6öç7B&÷rÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vr“°¢&÷ræ6Æ74æÖRÒv&6†—fR×&÷röÆÂÖ&ö&B×&÷rs²&÷ræ‡&VbÒö—77VSÒG¶Væ6öFUU$”6ö×öæVçB†–B—Ö²&÷ræFF6WBæ÷Vä—77VRÒ–C°¢6öç7BÖ–âÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“²Ö–âæ6Æ74æÖRÒv&6†—fRÖÖ–âs°¢6öç7BF—FÆRÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w7G&öærr“²F—FÆRçFW‡D6öçFVçBÒ—77VRçF—FÆS°¢6öç7BÖWFÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w7âr“²ÖWFçFW‡D6öçFVçBÒG¶—77VRæ6FVv÷'—Ò+rÊxNÙh’ÊIÉÛ‚ØŠÎÙÂG¶–æFW‚²ÒòG¶7F—fT—77VT–G2æÆVæwF‡Ò+rG¶f÷&ÖEöÆÄFVFÆ–æR†—77VR—ÒºxŽ«	°¢6öç7B7VÖÖ'’ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w6ÖÆÂr“²7VÖÖ'’çFW‡D6öçFVçBÒ—77VRæ–çG&ó°¢Ö–âæVæB‡F—FÆRÂÖWFÂ7VÖÖ'’“°¢6öç7B'&÷rÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“²'&÷ræ6Æ74æÖRÒv&6†—fRÖ'&÷rs²'&÷rçFW‡D6öçFVçBÒ~(i"s°¢&÷ræVæB†Ö–âÂ'&÷r“²&WGW&â&÷s°¢Ò’“°§Ð¦gVæ7F–öâ6†÷t&6†—fT&ö&B‡W6„†—7F÷'’ÒG'VR’°¢6Æ÷6U6—FTÖ‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚ræFW6·F÷Öæbr’æ6Æ74Æ—7Bç&VÖ÷fR‚vÖö&–ÆRÖ÷Vâr“°¢†öÖUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²öÆÄ&ö&Ef–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²—77VUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²ææ÷Væ6VÖVçG5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²÷VåFÆµf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²FÖ–åf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢&6†—fUf–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢6WEF÷æd7F—fR‚v&6†—fRr“°¢&VæFW$VF—F÷&–Ä&6†—fW2‚“°¢–b‡W6„†—7F÷'’’W6„&÷WFR‚v&6†—fRr“°¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°§Ð¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚u¶FFÖ÷VâÖ&6†—fUÒr’æf÷$V6‚‚†Æ–æ²’ÓâÆ–æ²æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ²WfVçBç&WfVçDFVfVÇB‚“²6†÷t&6†—fT&ö&B‚“²Ò’“°¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚u¶FFÖ÷Vâ×öÆÂÖ&ö&EÒr’æf÷$V6‚‚†Æ–æ²’ÓâÆ–æ²æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ²WfVçBç&WfVçDFVfVÇB‚“²6†÷uöÆÄ&ö&B‚“²Ò’“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r7öÆÄ&ö&D&6´†öÖRr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂvô†öÖR“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r7öÆÄ&ö&DÆ—7Br’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢6öç7B&÷rÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖ÷VâÖ—77VUÒr“°¢–b‡&÷r’²WfVçBç&WfVçDFVfVÇB‚“²÷Vä—77VR‡&÷ræFF6WBæ÷Vä—77VR“²Ð§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚ræFW6·F÷Öæb¶FFÖæbÖ¶W•Ó¦æ÷B…¶FFÖ÷VâÖææ÷Væ6VÖVçG5Ò“¦æ÷B…¶FFÖ÷VâÖ&6†—fUÒ“¦æ÷B…¶FFÖ÷Vâ×öÆÂÖ&ö&EÒ’Âç6—FRÖÖ×æVÂ¶FFÖæbÖ¶W•Ó¦æ÷B…¶FFÖ÷VâÖææ÷Væ6VÖVçG5Ò“¦æ÷B…¶FFÖ÷VâÖ&6†—fUÒ“¦æ÷B…¶FFÖ÷Vâ×öÆÂÖ&ö&EÒ’r’æf÷$V6‚‚†Æ–æ²’ÓâÆ–æ²æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢WfVçBç&WfVçDFVfVÇB‚“°¢6öç7B¶W’ÒÆ–æ²æFF6WBææd¶W“°¢–b†¶W’ÓÓÒv÷Vâ×FÆ²rÇÂ¶W’ÓÓÒw7VvvW7F–öç2r’²6†÷t†öÖT6öÖ×Væ—G”&ö&B†¶W’“²&WGW&ã²Ð¢W6„&÷WFR‚v†öÖRrÂ²†6ƒ¢Æ–æ²ævWDGG&–'WFR‚v‡&Vbr’Ò“°¢6WEF÷æd7F—fR†¶W’“°¢6Æ÷6U6—FTÖ‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚ræFW6·F÷Öæbr’æ6Æ74Æ—7Bç&VÖ÷fR‚vÖö&–ÆRÖ÷Vâr“°¢ææ÷Væ6VÖVçG5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²&6†—fUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²öÆÄ&ö&Ef–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²÷VåFÆµf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²—77VUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²FÖ–åf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²†öÖUf–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢6öç7BF&vWBÒFö7VÖVçBçVW'•6VÆV7F÷"†Æ–æ²ævWDGG&–'WFR‚v‡&Vbr’“°¢–b‡F&vWB’&WVW7Dæ–ÖF–öäg&ÖR‚‚’ÓâF&vWBç67&öÆÄ–çFõf–Wr‡²&V†f–÷#¢w6Öö÷F‚rÂ&Æö6³¢w7F'BrÒ’“°§Ò’“°¦Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚u¶FFÖ6öÖ×Væ—G’×vUÒr’æf÷$V6‚‚†Æ–æ²’ÓâÆ–æ²æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢WfVçBç&WfVçDFVfVÇB‚“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚ræFW6·F÷Öæbr’æ6Æ74Æ—7Bç&VÖ÷fR‚vÖö&–ÆRÖ÷Vâr“°¢6†÷t6öÖ×Væ—G•7V'vR†Æ–æ²æFF6WBæ6öÖ×Væ—G•vR“°§Ò’“°§v–æF÷ræFDWfVçDÆ—7FVæW"‚w67&öÆÂrÂ‚’Óâ°¢–b††öÖUf–Wræ6Æ74Æ—7Bæ6öçF–ç2‚v†–FFVâr’’&WGW&ã°¢6öç7B6V7F–öç2Òµ²wöÆÇ2rÂr7öÆÇ2uÒÂ²v&6†—fRrÂr6&6†—fRuÒÂ²w&–æ6—ÆW2rÂr7&–æ6—ÆW2uÒÂ²v6öÖ×Væ—G’rÂr6wV–FVÆ–æW2uÕÓ°¢ÆWB7W'&VçBÒwöÆÇ2s°¢6V7F–öç2æf÷$V6‚‚…¶¶W’Â6VÆV7F÷%Ò’Óâ²6öç7B6V7F–öâÒFö7VÖVçBçVW'•6VÆV7F÷"‡6VÆV7F÷"“²–b‡6V7F–öâbb6V7F–öâævWD&÷VæF–æt6Æ–VçE&V7B‚’çF÷ÃÒS’7W'&VçBÒ¶W“²Ò“°¢6WEF÷æd7F—fR†7W'&VçB“°§ÒÂ²76—fS¢G'VRÒ“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçD&6´†öÖRr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂvô†öÖR“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6&6†—fT&6´†öÖRr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂvô†öÖR“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDÆ—7EF÷r’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ&6´ææ÷Væ6VÖVçDÆ—7B“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDÆ—7Br’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ°¢6öç7BÆ–æ²ÒWfVçBçF&vWBæ6Æ÷6W7B‚u¶FFÖææ÷Væ6VÖVçBÖ–EÒr“²–b†Æ–æ²’²WfVçBç&WfVçDFVfVÇB‚“²÷Väææ÷Væ6VÖVçDFWF–Â†Æ–æ²æFF6WBæææ÷Væ6VÖVçD–B“²Ð§Ò“°¦Fö7VÖVçBçVW'•6VÆV7F÷"‚r6ææ÷Væ6VÖVçDFWF–Åf–Wrr’æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ†WfVçB’Óâ²–b†WfVçBçF&vWBæ6Æ÷6W7B‚r6ææ÷Væ6VÖVçDFWF–Ä&6²r’’vô&6µv—F†–ä‚“²Ò“° ¦gVæ7F–öâ6fTFÖ–ä÷W&F–öç2‚’°¢òò÷W&F–öæÂ&V6÷&G2&Ræ÷rW'6—7FVB'’F†V—"G—VB7W&6RF&ÆRBF†Rö–çBöbV6‚7F–öâà§Ð ¦gVæ7F–öâÆötFÖ–ä7F–öâ†7F–öâÂF&vWBÂ&V6öâÒrr’°¢FÖ–ä÷W&F–öç2æVF—BçVç6†–gB‡²7F–öâÂF&vWBÂ&V6öâÂC¢æWrFFR‚’çFô•4õ7G&–ær‚’Â÷W&F÷#¢~É«NÉˆ«HºjÎÉérÒ“°¢–b†—5fW&–f–VDFÖ–âbfÖVÖ&W%6W76–öãòçW6W"’ÖVÖ&W$WFƒòæg&öÒ‚vFÖ–åöVF—EöÆörr’æ–ç6W'B‡¶7F÷%ö–C¦ÖVÖ&W%6W76–öâçW6W"æ–BÆ7F–öâÇF&vWBÇ&V6öçÒ’çF†Vâ‚‡¶W'&÷'Ò“Óç¶–b†W'&÷"–6öç6öÆRçv&â‚~É«NÉˆºÎ«{‚ÊÉêRÈºNØÊƒ¢rÆW'&÷"æÖW76vR“·Ò“°¢6fTFÖ–ä÷W&F–öç2‚“°§Ð ¦7–æ2gVæ7F–öâ&Vg&W6„ææ÷Væ6VÖVçG4g&öÕ7W&6R†FÖ–ãÖfÇ6R’°¢–b‚ÖVÖ&W$WF‚—&WGW&ã°¢ÆWBVW'“ÖÖVÖ&W$WF‚æg&öÒ‚vææ÷Væ6VÖVçG2r’ç6VÆV7B‚v–BÆ6FVv÷'’ÇF—FÆRÇ7VÖÖ'’Æ&öG’ÇV&Æ—6†VBÇ–ææVBÆ7&VFVEöBr’æ÷&FW"‚w–ææVBrÇ¶66VæF–æs¦fÇ6WÒ’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ“°¢–b‚FÖ–â—VW'“×VW'’æW‚wV&Æ—6†VBrÇG'VR“°¢6öç7B¶FFÆW'&÷'ÓÖv—BVW'“°¢–b†W'&÷"—¶6öç6öÆRçv&â‚~«;^Êx¸ùž«‹Ù™BÈºNØÊƒ¢rÆW'&÷"æÖW76vR“·&WGW&ã·Ð¢–b‚FÖ–âbb—5fW&–f–VDFÖ–â’&WGW&ã°¢FÖ–ä÷W&F–öç2æææ÷Væ6VÖVçG3Ò†FFÇÅµÒ’æÖ‡&÷sÓâ‡¶–C§&÷ræ–BÆ6FVv÷'“§&÷ræ6FVv÷'’ÇF—FÆS§&÷rçF—FÆRÇ7VÖÖ'“§&÷rç7VÖÖ'’Æ&öG“§&÷ræ&öG’ÇV&Æ—6†VC§&÷rçV&Æ—6†VBÇ–ææVC§&÷rç–ææVBÆ7&VFVDC§&÷ræ7&VFVEöGÒ’“°¢&VæFW$ææ÷Væ6VÖVçEF–6¶W"‚“·&VæFW$ææ÷Væ6VÖVçDÆ—7B‚“°§Ð ¦7–æ2gVæ7F–öâ&Vg&W6„FÖ–ä÷W&F–öç2‚’°¢–b‚ÖVÖ&W$WF‚—F‡&÷ræWrW'&÷"‚u7W&6RÈJNÊ	^ÉÛBÉxnÈ«^¸¸Ž¸ºBâr“°¢–b‚ÖVÖ&W%6W76–öãòçW6W"—¶6öç7B¶FFÓÖv—BÖVÖ&W$WF‚æWF‚ævWE6W76–öâ‚“¶ÖVÖ&W%6W76–öãÖFFòç6W76–öçÇÆçVÆÃ·Ð¢–b‚ÖVÖ&W%6W76–öãòçW6W"—F‡&÷ræWrW'&÷"‚~É«NÉˆÉéÉÛŽÊiÒÈKŽÈYŽÉÛBÉxnÈ«^¸¸Ž¸ºBâ¸ºNÈ¹ÂºÎ«{ŽÉÛŽÙ[BÊ;ÎÈKŽÉ©Bâr“°¢6öç7BVW&–W3Öv—B&öÖ—6RæÆÂ…°¢ÖVÖ&W$WF‚æg&öÒ‚vÖVÖ&W%÷&öf–ÆW2r’ç6VÆV7B‚wW6W%ö–BÆæ–6¶æÖRÇ7FGW2ÇG'W7EöÆWfVÂÆ7&VFVEöBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚wW6W%÷&W÷'G2r’ç6VÆV7B‚r¢r’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚wW6W%ö–çV—&–W2r’ç6VÆV7B‚r¢r’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚w'FæW'6†—ö–çV—&–W2r’ç6VÆV7B‚r¢r’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚vææ÷Væ6VÖVçG2r’ç6VÆV7B‚v–BÆ6FVv÷'’ÇF—FÆRÇ7VÖÖ'’Æ&öG’ÇV&Æ—6†VBÇ–ææVBÆ7&VFVEöBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’À¢ÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµ÷÷7G2r’ç6VÆV7B‚v–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÆ&öG’Ç7FGW2Æ7&VFVEöBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷7VvvW7F–öç2r’ç6VÆV7B‚v–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÆ6FVv÷'’ÇF—FÆRÇ&F–öæÆRÆf÷%÷FW‡BÆv–ç7E÷FW‡BÇ7FGW2Æ7&VFVEöBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚v—77VU÷÷7G2r’ç6VÆV7B‚v–BÇF÷–5ö–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÇ7Fæ6RÆ¶–æBÇF—FÆRÆ&öG’Ç7FGW2Æ7&VFVEöBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ’À¢ÖVÖ&W$WF‚æg&öÒ‚vFÖ–åöVF—EöÆörr’ç6VÆV7B‚v7F–öâÇF&vWBÇ&V6öâÆ7&VFVEöBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ’æÆ–Ö—Bƒ#’À¢ÖVÖ&W$WF‚æg&öÒ‚vFÖ–å÷6—FU÷7FFRr’ç6VÆV7B‚w–ÆöBr’æW‚w7FFUö¶W’rÂvVF—F÷&–Âr’æÖ–&U6–ævÆR‚¢Ò“°¢6öç7Bf–ÆVC×VW&–W2æf–æB‡ƒÓç‚æW'&÷"“¶–b†f–ÆVB—F‡&÷rf–ÆVBæW'&÷#°¢6öç7B¶ÖVÖ&W'2Ç&W÷'G2Æ–çV—&–W2Ç'FæW'2Ææ÷F–6W2ÇFÆ²Ç7VvvW7F–öç2Ç÷7G2ÆVF—BÇ6—FU7FFUÓ×VW&–W2æÖ‡ƒÓç‚æFFÇÅµÒ“°¢–b‡6—FU7FFSòç–ÆöB’°¢ö&¦V7Bæ76–vâ†VF—F÷&–Å7FFRÇ6—FU7FFRç–ÆöB“°¢6öç7B6fVD†—7F÷'’Ò'&’æ—4'&’†VF—F÷&–Å7FFRæ†—7F÷'’’òVF—F÷&–Å7FFRæ†—7F÷'’¢µÓ°¢VF—F÷&–Å7FFRæ†—7F÷'’Ò6fVD†—7F÷'’æf–ÇFW"‚†VçG'’’ÓâVçG'’ç7FGW2ÓÒ~ºûŽÈJØ9Òr“°¢–b†VF—F÷&–Å7FFRæ†—7F÷'’æÆVæwF‚ÓÒ6fVD†—7F÷'’æÆVæwF‚’6fTVF—F÷&–Å7FFR‚“°¢Ð¢ÖVÖ&W%F÷FÄ6÷VçCÖÖVÖ&W'2æÆVæwFƒ°¢6öç7BF&vWDÖÖæWrÖ…²ââçFÆ²æÖ‡ƒÓå·‚æ–BÇ¶÷væW#§‚æWF†÷%ö–BÆæ–6¶æÖS§‚æWF†÷%öæ–6¶æÖRÇF—FÆS§‚çF—FÆRÇ7FGW3§‚ç7FGW7ÕÒ’Âââç÷7G2æÖ‡ƒÓå·‚æ–BÇ¶÷væW#§‚æWF†÷%ö–BÆæ–6¶æÖS§‚æWF†÷%öæ–6¶æÖRÇF—FÆS§‚çF—FÆRÇ7FGW3§‚ç7FGW7ÕÒ•Ò“°¢FÖ–ä÷W&F–öç2æÖVÖ&W'3ÖÖVÖ&W'2æÖ‡ƒÓâ‡¶–C§‚çW6W%ö–BÆæ–6¶æÖS§‚ææ–6¶æÖRÆWF…&Vc§‚çW6W%ö–BÆ¦ö–æVC¦æWrFFR‡‚æ7&VFVEöB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r’Ç7FGW3¢‡¶7F—fS¢~Ê	^È8rÇv&æVC¢~Ê;ÎÉÙ‚rÇ7W7VæFVC¢s~ÉÛÂÊ	^ÊxrÆFVÆWFVC¢~Ø8ŽØ{BwÒ•·‚ç7FGW5×ÇÂ~Ê	^È8rÇ&öÆS§‚çG'W7EöÆWfVÃÓÓÒwG'W7FVBsò~Èºº+Ù¨ÎÉ¹s¢~ÉÛÎ»	‚Ù¨ÎÉ¹rÇ&W÷'G3§&W÷'G2æf–ÇFW"‡#ÓçF&vWDÖævWB‡"çF&vWEö–B“òæ÷væW#ÓÓ×‚çW6W%ö–B’æÆVæwF‡Ò’“°¢FÖ–ä÷W&F–öç2ç&W÷'G3×&W÷'G2æÖ‡ƒÓç¶6öç7BF&vWC×F&vWDÖævWB‡‚çF&vWEö–B—ÇÇ·Ó·&WGW&â¶–C§‚æ–BÆÖVÖ&W$–C§F&vWBæ÷væW'ÇÂrrÆæ–6¶æÖS§F&vWBææ–6¶æÖWÇÂ~ÉÛ^º¨RÉéÈKÉérÆ&V§‚çF&vWE÷G—SÓÓÒv÷Vå÷FÆµ÷÷7Bsò~ÉéÉÊ«(ÎÈ¹ÎØÉs¢~Øjº«(ÎÈ¹Î«ˆrÇ7VÖÖ'“§‚æFWF–Ç2Ç&V6öã§‚ç&V6öâÆ6÷VçC£Ç7FGW3¢‡·VæF–æs¢~ºûŽ«(ØjrÇ&Wf–Wv–æs¢~«(ØjÊIrÇ&W6öÇfVC¢~ÊË™‚É˜Nº8ÂrÆF—6Ö—76VC¢~ÉÈN»	‚ÉXN¸¹‚wÒ•·‚ç7FGW5ÒÇ÷7E7FGW3¢‡·V&Æ—6†VC¢~«;^«	ÂrÆ†–FFVã¢~ÈŠŽ«˜rÇ&VÖ÷fVC¢~È*ÞÊ	Î¹
+‚wÒ•·F&vWBç7FGW5×ÇÂ~«;^«	ÂrÇ÷7D–C§‚çF&vWEö–BÇ÷7EF—FÆS§F&vWBçF—FÆRÆ—77VT–C§‚çF&vWE÷G—SÓÓÒv÷Vå÷FÆµ÷÷7Bsòv÷Vâ×FÆ²s¦F÷–2ÒG·÷7G2æf–æB‡Óçæ–CÓÓ×‚çF&vWEö–B“òçF÷–5ö–GÇÂrwÖÇ&W÷'FVDC§‚æ7&VFVEöGÓ·Ò“°¢FÖ–ä÷W&F–öç2æ–çV—&–W3Ö–çV—&–W2æÖ‡ƒÓâ‡¶–C§‚æ–BÇG—S§‚æ6FVv÷'’ÇF—FÆS§‚çF—FÆRÇ6VæFW#§‚ç6VæFW"ÆÖVÖ&W$–C§‚çW6W%ö–BÇ&V6V—fVC¦æWrFFR‡‚æ7&VFVEöB’çFôÆö6ÆU7G&–ær‚v¶òÔµ"r’Ç7FGW3¢‡·VæF–æs¢~ºûŽ¸»^»8rÆç7vW&VC¢~¸»^»8É˜Nº8ÂrÆ6Æ÷6VC¢~É˜Nº8ÂwÒ•·‚ç7FGW5ÒÆÖW76vS§‚æÖW76vRÇ&WÇ“§‚æFÖ–åöæ÷FRÆç7vW&VDC§‚æç7vW&VEöBÆ7&VFVDC§‚æ7&VFVEöGÒ’“°¢FÖ–ä÷W&F–öç2ç'FæW'6†—3×'FæW'2æÖ‡ƒÓâ‡¶–C§‚æ–BÇG—S§‚æ6FVv÷'’ÇF—FÆS§‚çF—FÆRÇ6VæFW#§‚æ÷&væ—¦F–öâÇ&V6V—fVC¦æWrFFR‡‚æ7&VFVEöB’çFôÆö6ÆU7G&–ær‚v¶òÔµ"r’Ç7FGW3¢‡·VæF–æs¢~ºûŽÙ™^ÉÛ‚rÇ&Wf–Wv–æs¢~«(ØjÊIrÆç7vW&VC¢~¸»^»8ÊIrÆ6Æ÷6VC¢~É˜Nº8ÂwÒ•·‚ç7FGW5ÒÆÖW76vS§‚æÖW76vRÇ&WÇ“§‚æFÖ–åöæ÷FRÆ7&VFVDC§‚æ7&VFVEöGÒ’“°¢FÖ–ä÷W&F–öç2æææ÷Væ6VÖVçG3Öæ÷F–6W2æÖ‡ƒÓâ‡¶–C§‚æ–BÆ6FVv÷'“§‚æ6FVv÷'’ÇF—FÆS§‚çF—FÆRÇ7VÖÖ'“§‚ç7VÖÖ'’Æ&öG“§‚æ&öG’ÇV&Æ—6†VC§‚çV&Æ—6†VBÇ–ææVC§‚ç–ææVBÆ7&VFVDC§‚æ7&VFVEöGÒ’“°¢FÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G3×FÆ²æÖ‡ƒÓâ‡¶–C§‚æ–BÆ6FVv÷'“§‚æ6FVv÷'’ÇF—FÆS§‚çF—FÆRÆ&öG“§‚æ&öG’ÆWF†÷#§‚æWF†÷%öæ–6¶æÖRÆÖVÖ&W%&Vc§‚æWF†÷%ö–BÇ7FGW3¢‡·V&Æ—6†VC¢~«;^«	ÂrÆ†–FFVã¢~ÈŠŽ«˜rÇ&VÖ÷fVC¢~È*ÞÊ	Î¹
+‚wÒ•·‚ç7FGW5ÒÆ7&VFVDC§‚æ7&VFVEöBÆ6öÖÖVçG3¥µ×Ò’“°¢FÖ–ä÷W&F–öç2çF÷–57VvvW7F–öç3×7VvvW7F–öç2æÖ‡ƒÓâ‡¶–C§‚æ–BÆ6FVv÷'“§‚æ6FVv÷'’ÇF—FÆS§‚çF—FÆRÇ&F–öæÆS§‚ç&F–öæÆRÆf÷%FW‡C§‚æf÷%÷FW‡BÆv–ç7EFW‡C§‚æv–ç7E÷FW‡BÇ6VæFW#§‚æWF†÷%öæ–6¶æÖRÇÂ~ËŽÉzÎÉérÆÖVÖ&W%&Vc§‚æWF†÷%ö–BÆ–çFW&W7D6÷VçC£Ç7FGW3¢‡·VæF–æs§‚çVÆ–f–VEöCò~«(Øj¸È«‹s¢~»	ŽÉÙºªŽÊyÊIrÆ&÷fVC¢~ËNØ9ÒrÇ&V¦V7FVC§‚ç&Wf–Wuöæ÷FSÓÓÒ~«‹«BºxÎº8Â+rºªžÙÂºûŽ¸ºÂs÷‚ç&Wf–Wuöæ÷FS¢~»	Žº
+BrÇv—F†G&vã¢~Ë*Ù¨ÂwÒ•·‚ç7FGW5ÒÆ7&VFVDC§‚æ7&VFVEöBÇ&Wf–Wtæ÷FS§‚ç&Wf–Wuöæ÷FRÇVÆ–f–VDC§‚çVÆ–f–VEöGÒ’“°¢FÖ–äF—67W76–öå÷7G3×÷7G2æÖ‡ƒÓâ‡¶–C§‚æ–BÆ—77VT–C¦F÷–2ÒG·‚çF÷–5ö–GÖÇ7Fæ6S§‚ç7Fæ6RÆ¶–æC§‚æ¶–æBÇF—FÆS§‚çF—FÆRÆ6öçFVçC§‚æ&öG’ÆWF†÷#§‚æWF†÷%öæ–6¶æÖRÆ7&VFVDC§‚æ7&VFVEöBÇ7FGW3§‚ç7FGW3ÓÓÒwV&Æ—6†VBsò~«;^«	Âs§‚ç7FGW3ÓÓÒv†–FFVâsò~ÈŠŽ«˜s¢~È*ÞÊ	Î¹
+‚wÒ’“°¢6öç7B¶FF§FÆ´6öÖÖVçG7ÓÖv—BÖVÖ&W$WF‚æg&öÒ‚v÷Vå÷FÆµö6öÖÖVçG2r’ç6VÆV7B‚v–BÇ÷7Eö–BÆWF†÷%öæ–6¶æÖRÆ&öG’Æ7&VFVEöBr’æ÷&FW"‚v7&VFVEöBr“°¢f÷"†6öç7B&÷röbFÆ´6öÖÖVçG7ÇÅµÒ—¶6öç7B÷7CÖFÖ–ä÷W&F–öç2æ÷VåFÆµ÷7G2æf–æB‡ƒÓç‚æ–CÓÓ×&÷rç÷7Eö–B“¶–b‡÷7B—÷7Bæ6öÖÖVçG2çW6‚‡¶–C§&÷ræ–BÆWF†÷#§&÷ræWF†÷%öæ–6¶æÖRÇFW‡C§&÷ræ&öG’Æ7&VFVDC§&÷ræ7&VFVEöGÒ“·Ð¢FÖ–ä÷W&F–öç2æVF—CÖVF—BæÖ‡ƒÓâ‡¶7F–öã§‚æ7F–öâÇF&vWC§‚çF&vWBÇ&V6öã§‚ç&V6öâÆC§‚æ7&VFVEöBÆ÷W&F÷#¢~É«NÉˆ«HºjÎÉéwÒ’“°§Ð ¦gVæ7F–öâ6fTVF—F÷&–Å7FFR‚’°¢VF—F÷&–Å7FFRæ7F—fT—77VT–G2Ò7F—fT—77VT–G3°¢Æö6Å7F÷&vRç6WD—FVÒ†VF—F÷&–Å7F÷&vT¶W’Â¥4ôâç7G&–æv–g’†VF—F÷&–Å7FFR’“°¢–b†—5fW&–f–VDFÖ–âbfÖVÖ&W%6W76–öãòçW6W"–ÖVÖ&W$WFƒòæg&öÒ‚vFÖ–å÷6—FU÷7FFRr’çW6W'B‡·7FFUö¶W“¢vVF—F÷&–ÂrÇ–ÆöC¦VF—F÷&–Å7FFRÇWFFVEö'“¦ÖVÖ&W%6W76–öâçW6W"æ–BÇWFFVEöC¦æWrFFR‚’çFô•4õ7G&–ær‚—ÒÇ¶öä6öæfÆ–7C¢w7FFUö¶W’wÒ’çF†Vâ‚‡¶W'&÷'Ò“Óç¶–b†W'&÷"–6öç6öÆRçv&â‚~ØëŽÊyÈ8Ø9ÂÈIÎ»(BÊÉêRÈºNØÊƒ¢rÆW'&÷"æÖW76vR“·Ò“°§Ð ¦gVæ7F–öâvWD—77VTFF†—77VT–B’°¢&WGW&â—77VW5¶—77VT–EÒÇÂ&6†—fVE6×ÆT—77VW5¶—77VT–EÒÇÂçVÆÃ°§Ð ¦gVæ7F–öâvWD—77VT&6†—fU&V6÷&B†—77VT–B’°¢6öç7BV&Æ—6†VD&6†—fRÒV&Æ—6†VD&6†—fUF÷–72æf–æB‚‡F÷–2’ÓâF÷–2æ–BÓÓÒ—77VT–B“°¢–b‡V&Æ—6†VD&6†—fR’&WGW&â²–C¢—77VT–BÂ&6†—fVDC¢V&Æ—6†VD&6†—fRæ&6†—fVDBÇÂV&Æ—6†VD&6†—fRçV&Æ—6†VDBÓ°¢&WGW&âVF—F÷&–Å7FFRæ&6†—fVBæf–æB‚‡&V6÷&B’Óâ&V6÷&Bæ–BÓÓÒ—77VT–B’ÇÂçVÆÃ°§Ð ¦gVæ7F–öâvWEW'6—7FVEF÷–5WV–B†—77VT–B’°¢6öç7BF—&V7BÒ7G&–ær†—77VT–B’æÖF6‚‚õçF÷–2Ò…³Ó–ÖbÕ×³3gÒ’Bö’“°¢–b†F—&V7B’&WGW&âF—&V7E³Ó°¢6öç7B&÷fVBÒVF—F÷&–Å7FFRæ&÷fVBæf–æB‚†VçG'’’ÓâVçG'’æ–BÓÓÒ—77VT–B“°¢6öç7B†—7F÷'’ÒVF—F÷&–Å7FFRæ†—7F÷'’æf–æB‚†VçG'’’ÓâVçG'’ç7FGW2ÓÓÒ~È«žÉÛ‚rbbVçG'’çF—FÆRÓÓÒ&÷fVCòæ—77VSòçF—FÆR“°¢&WGW&âõå³Ó–ÖbÕ×³3gÒBö’çFW7B††—7F÷'“òæG&gD–BÇÂrr’ò†—7F÷'’æG&gD–B¢çVÆÃ°§Ð ¦gVæ7F–öâf÷FT¶W’†—77VT–BÒ7F—fT—77VT–B’°¢&WGW&âG·7F÷&vU&Vf—‡×f÷FS¢G¶—77VT–GÖ°§Ð ¦gVæ7F–öâ7–æ56VôÖWFFF†—77VT–BÒçVÆÂÂ†—7F÷'”ÖöFRÒvæöæRr’°¢6öç7B—77VRÒ—77VT–BòvWD—77VTFF†—77VT–B’¢çVÆÃ°¢6öç7B&6UW&ÂÒæWrU$Â†ÖVÖ&W$&ö÷EW&Â“°¢–b†—77VRbb7G&–ær†—77VT–B’ç7F'G5v—F‚‚wF÷–2Òr’’°¢6öç7B6ÇVrÒ7G&–ær†—77VRçF—FÆR’çFôÆ÷vW$66R‚’ç&WÆ6R‚õµåÇ´ÇÕÇ´çÕÒ²öwRÂrÒr’ç&WÆ6R‚õâ×ÂÒBörÂrr’ç6Æ–6RƒÂcB’ç&WÆ6R‚òÒBörÂrr“°¢&6UW&ÂçF†æÖRÒG¶&6UW&ÂçF†æÖRç&WÆ6R‚õÂòBòÂrr—Ò÷F÷–72òG¶Væ6öFUU$”6ö×öæVçB†G·6ÇVwÒÒGµ7G&–ær†—77VT–B’ç6Æ–6Rƒb—Ö—Òö°¢ÒVÇ6R–b†—77VR’&6UW&Âç6V&6…&×2ç6WB‚v—77VRrÂ—77VT–B“°¢6öç7B6æöæ–6ÅW&ÂÒ&6UW&Âæ‡&Vc°¢6öç7BF—FÆRÒ—77VRòG¶—77VRçF—FÆWÒÂÈ¹ÎÈJ¢~È¹ÎÈJ(	B¸ºNº[‚«HÊ	ÉÛBºªŽÉÛN¸©B«;2s°¢6öç7BFW67&—F–öâÒ†—77VRòG¶—77VRæ–çG&÷ÒÉzÎ¹úÂ«HÊ	ÉÙ‚«{Î«º[ÂÈ+NØëN»;N«:ÉÙŽ«*ÎÉØB¸)Ž¸Š»;NÈKŽÉ©Bæ¢~È*ÎÙ¨ÂÉøÊ	ÉØBÉzÎ¹úÂ«HÊ	ÉyÈIÂÈ+NØëN»;N«:«{Î«É˜ÙZŽ«¹‚¸ÈÙ™NÙYŽ¸©BËºNºêN¸¸ŽØ»ÂÈ¹ÎÈJâr’ç6Æ–6RƒÂc“°¢Fö7VÖVçBçF—FÆRÒF—FÆS°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚vÖWF¶æÖSÒ&FW67&—F–öâ%Òr’æ6öçFVçBÒFW67&—F–öã°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚vÖWF·&÷W'G“Ò&ös§F—FÆR%Òr’æ6öçFVçBÒF—FÆS°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚vÖWF·&÷W'G“Ò&ös¦FW67&—F–öâ%Òr’æ6öçFVçBÒFW67&—F–öã°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚vÖWF·&÷W'G“Ò&ös§W&Â%Òr’æ6öçFVçBÒ6æöæ–6ÅW&Ã°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚vÆ–æµ·&VÃÒ&6æöæ–6Â%Òr’æ‡&VbÒ6æöæ–6ÅW&Ã°¢6öç7BvV'6—FUW&ÂÒG·v–æF÷ræÆö6F–öâæ÷&–v–çÒG·v–æF÷ræÆö6F–öâçF†æÖWÖ°¢6öç7B66†VÖÒ—77VP¢ò²t6öçFW‡Bs¢v‡GG3¢ò÷66†VÖæ÷&rrÂtG—Rs¢t'F–6ÆRrÂ†VFÆ–æS¢—77VRçF—FÆRÂFW67&—F–öâÂ'F–6ÆU6V7F–öã¢—77VRæ6FVv÷'’Â'F–6ÆT&öG“¢G¶—77VRæ–çG&÷ÒG²†—77VRæf7G2ÇÂµÒ’æ¦ö–â‚rr—ÒG²†—77VRæ6&Df÷"ÇÂrr—ÒG²†—77VRæ6&Dv–ç7BÇÂrr—Öç6Æ–6RƒÂS’ÂW&Ã¢6æöæ–6ÅW&ÂÂÖ–äVçF—G”öevS¢6æöæ–6ÅW&ÂÂ—5'Döc¢²tG—Rs¢uvV%6—FRrÂæÖS¢~È¹ÎÈJrÂW&Ã¢vV'6—FUW&ÂÒÐ¢¢²t6öçFW‡Bs¢v‡GG3¢ò÷66†VÖæ÷&rrÂtG—Rs¢uvV%6—FRrÂæÖS¢~È¹ÎÈJrÂW&Ã¢vV'6—FUW&ÂÂFW67&—F–öâÓ°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r76Võ7G'V7GW&VDFFr’çFW‡D6öçFVçBÒ¥4ôâç7G&–æv–g’‡66†VÖ“°¢–b††—7F÷'”ÖöFRÓÓÒwW6‚r’v–æF÷ræ†—7F÷'’çW6…7FFR‡²—77VT–BÂ6—6Vöå&÷WFS¢v—77VRrÒÂrrÂ&÷WFUW&Â‚v—77VRrÂ²—77VT–BÒ’“°¢–b††—7F÷'”ÖöFRÓÓÒw&WÆ6Rr’v–æF÷ræ†—7F÷'’ç&WÆ6U7FFR‡²âââ‡v–æF÷ræ†—7F÷'’ç7FFRÇÂ·Ò’Â—77VT–BÂ6—6Vöå&÷WFS¢—77VT–Bòv—77VRr¢‡v–æF÷ræ†—7F÷'’ç7FFSòç6—6Vöå&÷WFRÇÂv†öÖRr’ÒÂrrÂ—77VT–Bò&÷WFUW&Â‚v—77VRrÂ²—77VT–BÒ’¢ÖVÖ&W$&ö÷EW&Â“°§Ð ¦ÆWBV&Æ—6†VEF÷–75&öÖ—6S°¦ÆWBV&Æ—6†VD&6†—fUF÷–72ÒµÓ°¦gVæ7F–öâÆöEV&Æ—6†VEF÷–72‚’°¢–b‚V&Æ—6†VEF÷–75&öÖ—6R’V&Æ—6†VEF÷–75&öÖ—6RÒ†7–æ2‚’Óâ°¢6öç7B6öæf–rÒv–æF÷rå4•4Tôåõ5U$4Uô4ôäd”s°¢–b‚6öæf–sòçW&ÂÇÂ6öæf–sòçV&Æ—6†&ÆT¶W’’&WGW&âµÓ°¢6öç7B&W7öç6RÒv—BfWF6‚†G¶6öæf–rçW&Âç&WÆ6R‚õÂòBòÂrr—ÒögVæ7F–öç2÷cö6öçFVçBÖFÖ–æÂ°¢ÖWF†öC¢uõ5BrÂ†VFW'3¢²–¶W“¢6öæf–rçV&Æ—6†&ÆT¶W’Âv6öçFVçB×G—Rs¢vÆ–6F–öâö§6öârÒÀ¢&öG“¢¥4ôâç7G&–æv–g’‡²7F–öã¢wF÷–72×V&Æ–2rÒ¢Ò“°¢–b‚&W7öç6Ræö²’F‡&÷ræWrW'&÷"‚~«;^«	ÂÉXŽ«NÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºBâr“°¢6öç7B²F÷–72ÒµÒÒÒv—B&W7öç6Ræ§6öâ‚“°¢6öç7BÖVBÒF÷–72æÖ‚‡&÷r’Óâ°¢6öç7B–BÒF÷–2ÒG·&÷ræ–GÖ°¢&WGW&â²–BÂ•W'7V7F—fW3§&÷ræ•÷W'7V7F—fW2ÓÓÒG'VRÂf÷FT÷F–öç3§&÷rçf÷FUö÷F–öç2ÇÂ²~Ë
+ÎÈKrÂ~»	Ž¸ÈrÂ~ØÉ¸º‚»;NºY‚uÒÂ—4‡—÷F†WF–6Ã§&÷ræ—5ö‡—÷F†WF–6ÂÂvVæW&F–öäÖöFS§&÷rævVæW&F–öåöÖöFRÂ6FVv÷'“¢&÷ræ6FVv÷'’ÂF—FÆS¢&÷rçF—FÆRÂ–çG&ó¢&÷ræ–çG&òÂf7G3¢&÷ræf7G2ÇÂµÒÂ6÷W&6S¢&÷rç6÷W&6RÂ6÷W&6UW&Ã¢&÷rç6÷W&6U÷W&ÂÀ¢f÷$&wVÖVçG3¢µ²~Ê;ÎÉ©B¸[Î«rÂ&÷ræf÷%÷FW‡EÕÒÂv–ç7D&wVÖVçG3¢µ²~Ê;ÎÉ©B¸[Î«rÂ&÷ræv–ç7E÷FW‡EÕÒÂ6&Df÷#¢&÷ræf÷%÷FW‡BÂ6&Dv–ç7C¢&÷ræv–ç7E÷FW‡BÀ¢FVÖõ&W7VÇG3¢³ÂÂÒÂ6×ÆU÷7G3¢µÒÂV&Æ—6†VDC¢&÷rçV&Æ—6†VEöBÇÂ&÷ræFV6–FVEöBÂW‡—&W4C¢&÷ræW‡—&W5öBÂF÷–5WV–C¢&÷ræ–BÂ7FGW3¢&÷rç7FGW2Â&6†—fVDC¢&÷ræ&6†—fVEöBÓ°¢Ò“°¢V&Æ—6†VD&6†—fUF÷–72ÒÖVBæf–ÇFW"‚†—FVÒ’Óâ—FVÒç7FGW2ÓÓÒv&6†—fVBr“°¢&WGW&âÖVC°¢Ò’‚“°¢&WGW&âV&Æ—6†VEF÷–75&öÖ—6S°§Ð ¦7–æ2gVæ7F–öâ÷Vä—77VR†—77VT–BÂ†—7F÷'”ÖöFRÒwW6‚r’°¢ÆWB—77VRÒvWD—77VTFF†—77VT–B“°¢–b‚—77VRbb7G&–ær†—77VT–B’ç7F'G5v—F‚‚wF÷–2Òr’’°¢6öç7BF÷–72Òv—BÆöEV&Æ—6†VEF÷–72‚“°¢—77VRÒF÷–72æf–æB‚†—FVÒ’Óâ—FVÒæ–BÓÓÒ—77VT–B“°¢–b†—77VR’°¢—77VW5¶—77VT–EÒÒ—77VS°¢–b†—77VRç7FGW2ÓÒv&6†—fVBr’7F—fT—77VT–G2Ò¶—77VT–BÂââæ7F—fT—77VT–G2æf–ÇFW"‚†–B’Óâ–BÓÒ—77VT–B•Òç6Æ–6RƒÂ3“°¢&VæFW%öÆÄ6&G2‚“°¢7–æ5öÆÄ6&÷W6VÂ‚“°¢Ð¢Ð¢–b‚—77VR’&WGW&ã°¢6öç7B&6†—fU&V6÷&BÒvWD—77VT&6†—fU&V6÷&B†—77VT–B“°¢7F—fT—77VT–BÒ—77VT–C°¢7F—fT—77VT—4&6†—fVBÒ&ööÆVâ†&6†—fU&V6÷&BÇÂ†—77VRæW‡—&W4BbbFFRç'6R†—77VRæW‡—&W4B’ÃÒFFRææ÷r‚’’“°¢6öç7B&VDöæÇ”BÒ—77VRçV&Æ—6†VDBòæWrFFR†—77VRçV&Æ—6†VDB’¢çVÆÃ°¢–b‡&VDöæÇ”BbbçVÖ&W"æ—4æâ‡&VDöæÇ”BævWEF–ÖR‚’’’&VDöæÇ”Bç6WEF–ÖR‡&VDöæÇ”BævWEF–ÖR‚’²“¢#B¢c¢c¢“°¢7F—fT—77VT—5&VDöæÇ’Ò&ööÆVâ‡&VDöæÇ”BbbFFRææ÷r‚’ãÒ&VDöæÇ”BævWEF–ÖR‚’“°¢6WEF÷æd7F—fR‚wöÆÇ2r“°¢7–æ56VôÖWFFF†—77VT–BÂ†—7F÷'”ÖöFR“°¢&VæFW$—77VT6öçFVçB‚“°¢†öÖUf–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“²öÆÄ&ö&Ef–Wræ6Æ74Æ—7BæFB‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6FÖ–åf–Wrr’æ6Æ74Æ—7BæFB‚v†–FFVâr“°¢ææ÷Væ6VÖVçG5f–Wsòæ6Æ74Æ—7BæFB‚v†–FFVâr“²&6†—fUf–Wsòæ6Æ74Æ—7BæFB‚v†–FFVâr“°¢÷VåFÆµf–Wsòæ6Æ74Æ—7BæFB‚v†–FFVâr“²F÷–57VvvW7F–öç5f–Wsòæ6Æ74Æ—7BæFB‚v†–FFVâr“°¢—77VUf–Wræ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢v–æF÷rç67&öÆÅFò‡²F÷¢Â&V†f–÷#¢v–ç7FçBrÒ“°¢v—BÆöDÖVÖ&W$—77VTFF†—77VT–B“°¢&VæFW%f÷FU7FFR‚“°¢&W7VÖUVæF–ætWF…f÷FR‚“°§Ð ¦gVæ7F–öâ÷VäÆöv–â†gFW$Æöv–âÒçVÆÂ’°¢VæF–ætÖVÖ&W$7F–öâÒG—VöbgFW$Æöv–âÓÓÒvgVæ7F–öârògFW$Æöv–â¢çVÆÃ°¢–b†ÖVÖ&W%6W76–öãòçW6W"bb—4ÖVÖ&W%6–væVD–â‚’’²÷Väæ–6¶æÖU6WGW‚“²&WGW&ã²Ð¢–b‚Æöv–äF–Æöræ÷Vâ’Æöv–äF–Æörç6†÷tÖöFÂ‚“°§Ð ¦gVæ7F–öâ67DFVÖõf÷FR†6†ö–6R’°¢&WGW&â67DÖVÖ&W%f÷FR†6†ö–6R“°§Ð ¦6öç7BÖVÖ&W%f÷FT6†ævW5W6VBÒæWr6WB‚“° ¦gVæ7F–öâÖ—77VU÷7B‡&÷r’°¢&WGW&â¶–C§&÷ræ–BÂ7Fæ6S§&÷rç7Fæ6RÂ¶–æC§&÷ræ¶–æBÂF—FÆS§&÷rçF—FÆRÂ6öçFVçC§&÷ræ&öG’À¢WF†÷#§&÷ræWF†÷%öæ–6¶æÖRÂ7&VFVDC§&÷ræ7&VFVEöBÂÆ–¶W3¤çVÖ&W"‡&÷ræÆ–¶W2ÇÂ—Ó°§Ð ¦7–æ2gVæ7F–öâÆöDÖVÖ&W$—77VTFF†—77VT–BÂ²f÷FTöæÇ’ÒfÇ6RÒÒ·Ò’°¢6öç7BF÷–4–BÒvWEW'6—7FVEF÷–5WV–B†—77VT–B“°¢–b‚F÷–4–BÇÂÖVÖ&W$WF‚’&WGW&ã°¢–b†7F—fT—77VT–BÓÓÒ—77VT–Bbb7F—fT—77VT—4&6†—fVB’°¢6öç7B¶FFÂW'&÷'ÒÒv—BÖVÖ&W$WF‚ç'2‚vvWEö6Æ÷6VE÷öÆÅöF—67W76–öârÂ·÷F÷–5ö–C§F÷–4–GÒ“°¢–b†W'&÷"’²6†÷uW6W$7F–öåFö7B‚~ºxŽ«	¹	ÂÉXŽ«NÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºBâr“²&WGW&ã²Ð¢ÖVÖ&W%f÷FU&W7VÇG2ç6WB†—77VT–BÂFFæ6÷VçG2“°¢—77VU÷7G466†Rç6WB†—77VT–BÂFFç÷7G2æÖ†Ö—77VU÷7B’“°¢6öç7B6öÖÖVçG2Ò·Ó°¢f÷"†6öç7B&÷röbFFæ6öÖÖVçG2’†6öÖÖVçG5·&÷rç÷7Eö–EÒÇÃÒµÒ’çW6‚‡°¢–C§&÷ræ–BÂWF†÷#§&÷ræWF†÷%öæ–6¶æÖRÂFW‡C§&÷ræ&öG’Â7&VFVDC§&÷ræ7&VFVEö@¢Ò“°¢—77VT6öÖÖVçG466†Rç6WB†—77VT–BÂ6öÖÖVçG2“°¢–b†7F—fT—77VT–BÓÓÒ—77VT–B’&VæFW%f÷FU7FFR‚“°¢&WGW&ã°¢Ð¢–b‚—4ÖVÖ&W%6–væVD–â‚’’&WGW&ã°¢6öç7BW6W$–BÒÖVÖ&W%6W76–öâçW6W"æ–C°¢6öç7B²FF¢÷våf÷FRÂW'&÷#¢f÷FTW'&÷"ÒÒv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷f÷FW2r’ç6VÆV7B‚v6†ö–6RÆ6†ævVEöBr’æW‚wF÷–5ö–BrÂF÷–4–B’æW‚wW6W%ö–BrÂW6W$–B’æÖ–&U6–ævÆR‚“°¢–b†ÖVÖ&W%6W76–öãòçW6W#òæ–BÓÒW6W$–B’&WGW&ã°¢–b‡f÷FTW'&÷"’°¢–b‡f÷FTöæÇ’’F‡&÷rf÷FTW'&÷#°¢6öç6öÆRçv&â‚~ØŠÎÙÂÉzÎ»hº[Â»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢rÂf÷FTW'&÷"æÖW76vR“°¢&WGW&ã°¢Ð¢–b†÷våf÷FSòæ6†ö–6R’ÖVÖ&W%f÷FT6†ö–6W2ç6WB†—77VT–BÂ÷våf÷FRæ6†ö–6R“²VÇ6RÖVÖ&W%f÷FT6†ö–6W2æFVÆWFR†—77VT–B“°¢–b†÷våf÷FSòæ6†ævVEöB’ÖVÖ&W%f÷FT6†ævW5W6VBæFB†—77VT–B“²VÇ6RÖVÖ&W%f÷FT6†ævW5W6VBæFVÆWFR†—77VT–B“°¢–b‡f÷FTöæÇ’’&WGW&ã°¢6öç7B6†ö–6RÒ÷våf÷FSòæ6†ö–6S°¢–b†6†ö–6RÇÂ7F—fT—77VT—4&6†—fVB’°¢6öç7B²FF¢6÷VçG2ÂW'&÷#¢&W7VÇDW'&÷"ÒÒv—BÖVÖ&W$WF‚ç'2‚vvWEö&WF÷öÆÅ÷&W7VÇG2rÂ²÷F÷–5ö–C¢F÷–4–BÒ“°¢–b‚&W7VÇDW'&÷"’ÖVÖ&W%f÷FU&W7VÇG2ç6WB†—77VT–BÂ6÷VçG2ÇÂµÒ“°¢VÇ6R6öç6öÆRçv&â‚~ØŠÎÙÂ«+«;Îº[Â»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢rÂ&W7VÇDW'&÷"æÖW76vR“°¢Ð¢–b†6†ö–6RÇÂ7F—fT—77VT—4&6†—fVB’°¢6öç7B²FF¢÷7G2ÂW'&÷#¢÷7DW'&÷"ÒÒv—BÖVÖ&W$WF‚æg&öÒ‚v—77VU÷÷7G2r’ç6VÆV7B‚v–BÇF÷–5ö–BÆWF†÷%ö–BÆWF†÷%öæ–6¶æÖRÇ7Fæ6RÆ¶–æBÇF—FÆRÆ&öG’Æ7&VFVEöBr’æW‚wF÷–5ö–BrÂF÷–4–B’æW‚w7FGW2rÂwV&Æ—6†VBr’æ÷&FW"‚v7&VFVEöBrÇ¶66VæF–æs¦fÇ6WÒ“°¢–b‡÷7DW'&÷"’6öç6öÆRçv&â‚~Øjº«ˆÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢rÂ÷7DW'&÷"æÖW76vR“°¢6öç7BÖVBÒ‡÷7G2ÇÂµÒ’æÖ‚‡&÷r’Óâ‡²–C¢&÷ræ–BÂ7Fæ6S¢&÷rç7Fæ6RÂ¶–æC¢&÷ræ¶–æBÂF—FÆS¢&÷rçF—FÆRÂ6öçFVçC¢&÷ræ&öG’Â6÷W&6UW&Ã¢&÷rç6÷W&6U÷W&ÂÂWF†÷#¢&÷ræWF†÷%öæ–6¶æÖRÂ7&VFVDC¢&÷ræ7&VFVEöBÒ’“°¢—77VU÷7G466†Rç6WB†—77VT–BÂÖVB“°¢6öç7B–G2Ò‡÷7G2ÇÂµÒ’æÖ‚‡&÷r’Óâ&÷ræ–B“°¢—77VT6öÖÖVçG466†Rç6WB†—77VT–BÂ·Ò“°¢–b†–G2æÆVæwF‚’°¢6öç7B²FF¢6öÖÖVçG2ÂW'&÷#¢6öÖÖVçDW'&÷"ÒÒv—BÖVÖ&W$WF‚æg&öÒ‚v—77VUö6öÖÖVçG2r’ç6VÆV7B‚v–BÇ÷7Eö–BÆWF†÷%öæ–6¶æÖRÆ&öG’Æ7&VFVEöBr’æ–â‚w÷7Eö–BrÂ–G2’æW‚w7FGW2rÂwV&Æ—6†VBr’æ÷&FW"‚v7&VFVEöBr“°¢–b†6öÖÖVçDW'&÷"’6öç6öÆRçv&â‚~¸É>«ˆÉØB»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢rÂ6öÖÖVçDW'&÷"æÖW76vR“°¢f÷"†6öç7B&÷röb6öÖÖVçG2ÇÂµÒ’†—77VT6öÖÖVçG466†RævWB†—77VT–B•·&÷rç÷7Eö–EÒÇÃÒµÒ’çW6‚‡²–C¢&÷ræ–BÂWF†÷#¢&÷ræWF†÷%öæ–6¶æÖRÂFW‡C¢&÷ræ&öG’Â7&VFVDC¢&÷ræ7&VFVEöBÒ“°¢Ð¢Ð¢–b†7F—fT—77VT–BÓÓÒ—77VT–B’&VæFW%f÷FU7FFR‚“°§Ð ¦7–æ2gVæ7F–öâÆöD†öÖWvUf÷FU7FGW6W2‚’°¢–b‚—4ÖVÖ&W%6–væVD–â‚’ÇÂÖVÖ&W$WF‚’&WGW&ã°¢6öç7BVçG&–W2Ò7F—fT—77VT–G2æÖ‚†—77VT–B’Óâ¶—77VT–BÂvWEW'6—7FVEF÷–5WV–B†—77VT–B•Ò’æf–ÇFW"‚…²ÂF÷–4–EÒ’ÓâF÷–4–B“°¢6öç7BF÷–4–G2Ò²ââææWr6WB†VçG&–W2æÖ‚…²ÂF÷–4–EÒ’ÓâF÷–4–B’•Ó°¢–b‚F÷–4–G2æÆVæwF‚’&WGW&ã°¢6öç7BW6W$–BÒÖVÖ&W%6W76–öâçW6W"æ–C°¢6öç7B66†T¶W’ÒG·W6W$–GÓ¢G·F÷–4–G2ç6Æ–6R‚’ç6÷'B‚’æ¦ö–â‚rÂr—Ö°¢–b††öÖWvUf÷FU7FGW466†T¶W’ÓÓÒ66†T¶W’’°¢VçG&–W2æf÷$V6‚‚…¶—77VT–EÒ’Óâ&VæFW$†öÖWvUf÷FU7FFR†—77VT–B’“°¢&WGW&ã°¢Ð¢6öç7B²FFÂW'&÷"ÒÒv—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷f÷FW2r’ç6VÆV7B‚wF÷–5ö–BÆ6†ö–6RÆ6†ævVEöBr’æW‚wW6W%ö–BrÂW6W$–B’æ–â‚wF÷–5ö–BrÂF÷–4–G2“°¢–b†W'&÷"’F‡&÷rW'&÷#°¢–b†ÖVÖ&W%6W76–öãòçW6W#òæ–BÓÒW6W$–B’&WGW&ã°¢6öç7B—77VT'•F÷–4–BÒæWrÖ†VçG&–W2æÖ‚…¶—77VT–BÂF÷–4–EÒ’Óâ·F÷–4–BÂ—77VT–EÒ’“°¢VçG&–W2æf÷$V6‚‚…¶—77VT–EÒ’Óâ²ÖVÖ&W%f÷FT6†ö–6W2æFVÆWFR†—77VT–B“²ÖVÖ&W%f÷FT6†ævW5W6VBæFVÆWFR†—77VT–B“²Ò“°¢f÷"†6öç7Bf÷FRöbFFÇÂµÒ’°¢6öç7B—77VT–BÒ—77VT'•F÷–4–BævWB‡f÷FRçF÷–5ö–B“°¢–b‚—77VT–B’6öçF–çVS°¢ÖVÖ&W%f÷FT6†ö–6W2ç6WB†—77VT–BÂf÷FRæ6†ö–6R“°¢–b‡f÷FRæ6†ævVEöB’ÖVÖ&W%f÷FT6†ævW5W6VBæFB†—77VT–B“°¢Ð¢†öÖWvUf÷FU7FGW466†T¶W’Ò66†T¶W“°¢VçG&–W2æf÷$V6‚‚…¶—77VT–EÒ’Óâ&VæFW$†öÖWvUf÷FU7FFR†—77VT–B’“°§Ð ¦gVæ7F–öâ&VæFW$†öÖWvUf÷FU7FFR†—77VT–B’°¢6öç7B6&BÒ²ââæFö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚r67F—fUöÆÄÆ—7BçöÆÂÖ6&B×7F÷'’r•Òæf–æB‚†—FVÒ’Óâ—FVÒæFF6WBæ—77VT–BÓÓÒ—77VT–B“°¢–b‚6&B’&WGW&ã°¢6öç7B6†ö–6RÒÖVÖ&W%f÷FT6†ö–6W2ævWB†—77VT–B“°¢6öç7B6†ævVBÒÖVÖ&W%f÷FT6†ævW5W6VBæ†2†—77VT–B“°¢6öç7B6–væVD–âÒ—4ÖVÖ&W%6–væVD–â‚“°¢6öç7B7FGW2Ò6&BçVW'•6VÆV7F÷"‚rçöÆÂ×7F÷'’×7FGW2r“°¢–b‡7FGW2’7FGW2çFW‡D6öçFVçBÒ6–væVD–à¢ò~ºÎ«{ŽÉÛ‚Ù¸Bº™NÉÛŽÉyÈIÂ»	NºÂØŠÎÙÎÙZÈ‰‚ÉèŽÉkNÉ©Bâp¢¢6†ö–6RòØŠÎÙÂÉ˜Nº8Â+rG¶6†ö–6WÒG¶6†ævVBòr+rÈJØ9Ò»8«+ÒÉ˜Nº8Âr¢r+rÙYÂ»(‚»8«+Ò«¸ªRwÖ ¢¢~ÈJØ9ÞÊxº[Â¸ˆNº[Nº›B»	NºÂØŠÎÙÎ¹
+ž¸¸Ž¸ºBâs°¢6&BçVW'•6VÆV7F÷$ÆÂ‚u¶FFÖ†öÖR×f÷FUÒr’æf÷$V6‚‚†'WGFöâ’Óâ°¢6öç7B6VÆV7FVBÒ6†ö–6RÓÓÒ'WGFöâæFF6WBæ†öÖUf÷FS°¢'WGFöâæ6Æ74Æ—7BçFövvÆR‚w6VÆV7FVBrÂ6VÆV7FVB“°¢'WGFöâç6WDGG&–'WFR‚v&–×&W76VBrÂ7G&–ær‡6VÆV7FVB’“°¢'WGFöâæF—6&ÆVBÒ6&BæFF6WBçf÷F–ærÓÓÒwG'VRrÇÂ&ööÆVâ‡6–væVD–âbb6†ö–6Rbb‡6VÆV7FVBÇÂ6†ævVB’“°¢Ò“°§Ð ¦7–æ2gVæ7F–öâ67DÖVÖ&W%f÷FR†6†ö–6RÂ—77VT–BÒ7F—fT—77VT–B’°¢6öç7BF÷–4–BÒvWEW'6—7FVEF÷–5WV–B†—77VT–B“°¢–b‚ÖVÖ&W$WF‚ÇÂÖVÖ&W%6W76–öãòçW6W"ÇÂF÷–4–B’²6†÷uW6W$7F–öåFö7B‚~ØŠÎÙÂÈIÎ»(BÉ{«+ÉØBÙ™^ÉÛŽÙZÈ‰‚ÉxnÈ«^¸¸Ž¸ºBâr“²&WGW&âfÇ6S²Ð¢6öç7B&Wf–÷W2ÒÖVÖ&W%f÷FT6†ö–6W2ævWB†—77VT–B“°¢6öç7B—77VRÒvWD—77VTFF†—77VT–B“°¢6öç7B&6†—fVBÒ—77VT–BÓÓÒ7F—fT—77VT–@¢ò7F—fT—77VT—4&6†—fV@¢¢&ööÆVâ†vWD—77VT&6†—fU&V6÷&B†—77VT–B’ÇÂ†—77VSòæW‡—&W4BbbFFRç'6R†—77VRæW‡—&W4B’ÃÒFFRææ÷r‚’’“°¢–b†&6†—fVBÇÂ&Wf–÷W2ÓÓÒ6†ö–6RÇÂÖVÖ&W%f÷FT6†ævW5W6VBæ†2†—77VT–B’’&WGW&âfÇ6S°¢–b‡&Wf–÷W2bbv–æF÷ræ6öæf—&Ò‚~ÉÛBÉXŽ«NÉyÈIÂØŠÎÙÂ»8«+ÞÉØÙYÂ»(ŽºxÂÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBâÈJØ9ÞÉØB»	N«ø«˜ÎÉ©Còr’’&WGW&âfÇ6S°¢6öç7Bf÷FW$–BÒÖVÖ&W%6W76–öâçW6W"æ–C°¢6öç7B²W'&÷"ÒÒ&Wf–÷W0¢òv—BÖVÖ&W$WF‚ç'2‚v6†ævU÷F÷–5÷f÷FRrÂ·÷F÷–5ö–C§F÷–4–BÂö6†ö–6S¦6†ö–6WÒ¢¢v—BÖVÖ&W$WF‚æg&öÒ‚wF÷–5÷f÷FW2r’æ–ç6W'B‡²F÷–5ö–C¢F÷–4–BÂW6W%ö–C¢f÷FW$–BÂ6†ö–6RÒ“°¢–b†ÖVÖ&W%6W76–öãòçW6W#òæ–BÓÒf÷FW$–B’&WGW&âfÇ6S°¢–b‚W'&÷"bb&Wf–÷W2’ÖVÖ&W%f÷FT6†ævW5W6VBæFB†—77VT–B“°¢–b†W'&÷"’°¢6†÷uW6W$7F–öåFö7B†W'&÷"æ6öFRÓÓÒs#3SRrò~ÉÛNºû‚ÉÛBÉXŽ«NÉyØŠÎÙÎÙhŽÈ«^¸¸Ž¸ºBâ«	žÉØË›NË›NÉŠB«8NÊ	^ÉËÎºÂÉêÎ«Éè^Ù[N¸øB¸ºNÈ¹ÂØŠÎÙÎÙZÈ‰‚ÉxnÈ«^¸¸Ž¸ºBâr¢ØŠÎÙÎº[ÂÊÉê^ÙYŽÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢G¶W'&÷"æÖW76vWÖ“°¢v—BÆöDÖVÖ&W$—77VTFF†—77VT–B“°¢&VæFW$†öÖWvUf÷FU7FFR†—77VT–B“°¢&WGW&âfÇ6S°¢Ð¢ÖVÖ&W%f÷FT6†ö–6W2ç6WB†—77VT–BÂ6†ö–6R“°¢VæF–æuf÷FRÒçVÆÃ°¢&VæFW$†öÖWvUf÷FU7FFR†—77VT–B“°¢–b†7F—fT—77VT–BÓÓÒ—77VT–B’°¢&VæFW%f÷FU7FFR‚“°¢G'’²v—BÆöDÖVÖ&W$—77VTFF†—77VT–B“²Ð¢6F6‚†W'&÷"’²6öç6öÆRçv&â‚~ÊÉê^ÙYÂØŠÎÙÎÉÙ‚«+«;Îº[Â»hŽ¹úÎÉŠNÊxº«¾ÙhŽÈ«^¸¸Ž¸ºC¢rÂW'&÷"æÖW76vR“²Ð¢Ð¢&WGW&âG'VS°§Ð ¦gVæ7F–öâ7Fæ6T–æfò†6†ö–6R’°¢–b†6†ö–6RÓÓÒ~Ë
+ÎÈKr’&WGW&â²6Æ74æÖS¢vf÷"rÂÆ&VÃ¢~Ë
+ÎÈKÉÙŽ«*ÂrÂ–6öã¢r²rÓ°¢–b†6†ö–6RÓÓÒ~»	Ž¸Èr’&WGW&â²6Æ74æÖS¢vv–ç7BrÂÆ&VÃ¢~»	Ž¸ÈÉÙŽ«*ÂrÂ–6öã¢~(‰"rÓ°¢&WGW&â²6Æ74æÖS¢v†öÆBrÂÆ&VÃ¢W66U6—FUFW‡B†6†ö–6RÇÂ~ØÉ¸º‚»;NºY‚r’Â–6öã¢~(
+brÓ°§Ð ¦gVæ7F–öâ÷–æ–öåFr†6†ö–6R’°¢6öç7B7Fæ6RÒ7Fæ6T–æfò†6†ö–6R“°¢&WGW&âÇ7â6Æ73Ò'FrG·7Fæ6Ræ6Æ74æÖWÒ#ãÆ’6Æ73Ò&÷–æ–öâÖ–6öâ#âG·7Fæ6Ræ–6öçÓÂö“âG·7Fæ6RæÆ&VÇÓÂ÷7ãæ°§Ð ¦gVæ7F–öâ&VDÆö6ÄÆ—7B†¶W’’°¢G'’°¢6öç7BfÇVRÒ¥4ôâç'6R†Æö6Å7F÷&vRævWD—FVÒ†¶W’’ÇÂuµÒr“°¢&WGW&â'&’æ—4'&’‡fÇVR’òfÇVR¢µÓ°¢Ò6F6‚°¢&WGW&âµÓ°¢Ð§Ð ¦gVæ7F–öâ6fVE÷7G4¶W’†—77VT–B’°¢&WGW&âG·7F÷&vU&Vf—‡×÷7G3¢G¶—77VT–GÖ°§Ð ¦gVæ7F–öâ6fVD6öÖÖVçG4¶W’†—77VT–BÂ÷7D–B’°¢&WGW&âG·7F÷&vU&Vf—‡Ö6öÖÖVçG3¢G¶—77VT–GÓ¢G·÷7D–GÖ°§Ð ¦gVæ7F–öâVæD6öÖÖVçDVÆVÖVçB†Æ—7BÂ6öÖÖVçB’°¢6öç7BVçG'’ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚wr“°¢VçG'’æ6Æ74æÖRÒv6öÖÖVçBÖVçG'’s°¢6öç7BWF†÷"ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v"r“°¢WF†÷"çFW‡D6öçFVçBÒ6öÖÖVçBæWF†÷"ÇÂ~ËŽÉzÎÉés°¢6öç7BFW‡BÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w7âr“°¢FW‡BçFW‡D6öçFVçBÒ6öÖÖVçBçFW‡BÇÂrs°¢VçG'’æVæB†WF†÷"ÂFW‡B“°¢Æ—7BæVæB†VçG'’“°§Ð ¦gVæ7F–öâ7&VFTF—67W76–öå÷7B‡÷7B’°¢6öç7B'F–6ÆRÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v'F–6ÆRr“°¢'F–6ÆRæ6Æ74æÖRÒvF—67W76–öâ×÷7Bs°¢'F–6ÆRæFF6WBç÷7D–BÒ÷7Bæ–C°¢'F–6ÆRæFF6WBç÷7DWF†÷"Ò÷7BæWF†÷"ÇÂ~È¹ÎÉ{È*ÎÉªžÉés°¢'F–6ÆRæFF6WBç÷7EF—FÆRÒ÷7BçF—FÆRÇÂrs°¢'F–6ÆRæFF6WBç7Fæ6RÒ÷7Bç7Fæ6S°¢'F–6ÆRæFF6WBæ¶–æBÒ÷7Bæ¶–æBÇÂv÷–æ–öâs°¢'F–6ÆRæVæB†7&VFT÷–æ–öåFr‡7Fæ6T–æfò‡÷7Bç7Fæ6R’’“°¢–b‡÷7Bæ¶–æBbb÷7Bæ¶–æBÓÒv÷–æ–öâr’°¢6öç7B¶–æEFrÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w7âr“²¶–æEFræ6Æ74æÖRÒwFrF—67W76–öâÖ¶–æB×Frs°¢¶–æEFrçFW‡D6öçFVçBÒ‡²VW7F–öã¢~ÊxŽºË‚rÂ6÷W&6S¢~Ééº8ÂrÂ6÷'&V7F–öã¢~Ê	^Ê	RÉ©NË*ÒrÒ•·÷7Bæ¶–æEÒÇÂ~Øjºs°¢'F–6ÆRæVæB†¶–æEFr“°¢Ð ¢6öç7BF—FÆT'WGFöâÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v'WGFöâr“°¢F—FÆT'WGFöâæ6Æ74æÖRÒw÷7B×F—FÆR×FövvÆRs°¢F—FÆT'WGFöâçG—RÒv'WGFöâs°¢F—FÆT'WGFöâç6WDGG&–'WFR‚v&–ÖW‡æFVBrÂvfÇ6Rr“°¢F—FÆT'WGFöâç6WDGG&–'WFR‚v&–Ö6öçG&öÇ2rÂ÷7BÖ&öG’ÒG·÷7Bæ–GÖ“°¢6öç7BF—FÆRÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w7âr“°¢F—FÆRçFW‡D6öçFVçBÒ÷7BçF—FÆS°¢6öç7B–6öâÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w7âr“°¢–6öâæ6Æ74æÖRÒw÷7B×FövvÆRÖ–6öâs°¢–6öâç6WDGG&–'WFR‚v&–Ö†–FFVârÂwG'VRr“°¢–6öâçFW‡D6öçFVçBÒ~(ÈBs°¢F—FÆT'WGFöâæVæB‡F—FÆRÂ–6öâ“° ¢6öç7BÖWFÒFö7VÖVçBæ7&VFTVÆVÖVçB‚wr“°¢ÖWFæ6Æ74æÖRÒvF—67W76–öâ×÷7BÖÖWFs°¢6öç7B–æ—F–Ä6öÖÖVçG2Ò‡÷7Bæ–æ—F–Ä6öÖÖVçG2ÇÂµÒ’æÖ‚‡FW‡B’Óâ‡²WF†÷#¢~ËŽÉzÎÉérÂFW‡BÒ’“°¢6öç7B6fVD6öÖÖVçG2Ò—77VT6öÖÖVçG466†RævWB†7F—fT—77VT–B“òå·÷7Bæ–EÒÇÂµÓ°¢6öç7B6öÖÖVçD6÷VçBÒ–æ—F–Ä6öÖÖVçG2æÆVæwF‚²6fVD6öÖÖVçG2æÆVæwFƒ°¢ÖWFæFF6WBæ6öÖÖVçD6÷VçBÒ7G&–ær†6öÖÖVçD6÷VçB“°¢ÖWFçFW‡D6öçFVçBÒG·÷7BæWF†÷"ÇÂ~ËŽÉzÎÉéwÒ+r¸É>«ˆG¶6öÖÖVçD6÷VçGÖ° ¢6öç7B÷7EFööÇ2ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“°¢÷7EFööÇ2æ6Æ74æÖRÒvF—67W76–öâ×÷7B×FööÇ2s°¢6öç7B&W÷'D'WGFöâÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v'WGFöâr“°¢&W÷'D'WGFöâçG—RÒv'WGFöâs°¢&W÷'D'WGFöâæ6Æ74æÖRÒw÷7B×&W÷'BÖ'WGFöâs°¢&W÷'D'WGFöâæFF6WBç&W÷'E÷7BÒwG'VRs°¢&W÷'D'WGFöâçFW‡D6öçFVçBÒ~Èº«:ÙYŽ«‹s°¢&W÷'D'WGFöâç6WDGG&–'WFR‚v&–ÖÆ&VÂrÂG·÷7BçF—FÆWÒ«(ÎÈ¹Î«ˆÈº«:ÙYŽ«‹“°¢÷7EFööÇ2æVæB†ÖWFÂ&W÷'D'WGFöâ“°¢–b†'F–6ÆRæFF6WBæ¶–æBÓÓÒv÷–æ–öâr’÷7EFööÇ2æVæB†7&VFU&V7F–öä&"‚v—77VRrÂ÷7Bæ–B’“° ¢6öç7BW‡æFVBÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“°¢W‡æFVBæ6Æ74æÖRÒw÷7BÖW‡æFVB†–FFVâs°¢W‡æFVBæ–BÒ÷7BÖ&öG’ÒG·÷7Bæ–GÖ°¢6öç7B&öG’ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚wr“°¢&öG’æ6Æ74æÖRÒw÷7BÖ&öG’s°¢&öG’çFW‡D6öçFVçBÒ÷7Bæ6öçFVçC°¢W‡æFVBæVæB†&öG’“° ¢6öç7Bf÷&ÒÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vf÷&Òr“°¢f÷&Òæ6Æ74æÖRÒv6öÖÖVçBÖf÷&Òs°¢6öç7BFW‡F&VÒFö7VÖVçBæ7&VFTVÆVÖVçB‚wFW‡F&Vr“°¢FW‡F&VææÖRÒv6öÖÖVçBs°¢FW‡F&Vç&÷w2Ò3°¢FW‡F&VæÖ„ÆVæwF‚Ò°¢FW‡F&Vç&WV—&VBÒG'VS°¢FW‡F&VçÆ6V†öÆFW"Ò~¸É>«ˆÉØBÉè^º
+^ÙYŽÈKŽÉ©Bs°¢FW‡F&Vç6WDGG&–'WFR‚v&–ÖÆ&VÂrÂG·÷7BçF—FÆWÒ¸É>«ˆ“°¢6öç7Bf÷&Ôfö÷FW"ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“°¢f÷&Ôfö÷FW"æ6Æ74æÖRÒv6öÖÖVçBÖf÷&ÒÖfö÷FW"s°¢6öç7B†–çBÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w6ÖÆÂr“°¢†–çBçFW‡D6öçFVçBÒ~ËYÎ¸ÈÃÉés°¢6öç7B7V&Ö—BÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v'WGFöâr“°¢7V&Ö—BçG—RÒw7V&Ö—Bs°¢7V&Ö—Bæ6Æ74æÖRÒw&–Ö'’Ö'WGFöâs°¢7V&Ö—BçFW‡D6öçFVçBÒ~¸É>«ˆ¹;ºÒs°¢f÷&Ôfö÷FW"æVæB††–çBÂ7V&Ö—B“°¢f÷&ÒæVæB‡FW‡F&VÂf÷&Ôfö÷FW"“° ¢6öç7B6öÖÖVçG2ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“°¢6öÖÖVçG2æ6Æ74æÖRÒv6öÖÖVçBÖÆ—7Bs°¢6öÖÖVçG2ç6WDGG&–'WFR‚v&–ÖÆ—fRrÂwöÆ—FRr“°¢²ââæ–æ—F–Ä6öÖÖVçG2Âââç6fVD6öÖÖVçG5Òæf÷$V6‚‚†6öÖÖVçB’ÓâVæD6öÖÖVçDVÆVÖVçB†6öÖÖVçG2Â6öÖÖVçB’“°¢W‡æFVBæVæB†f÷&ÒÂ6öÖÖVçG2“°¢'F–6ÆRæVæB‡F—FÆT'WGFöâÂ÷7EFööÇ2ÂW‡æFVB“°¢&WGW&â'F–6ÆS°§Ð ¦6öç7B7F÷'•–Æ÷EF÷–4–BÒsCCs“ƒsvbÖC"ÓC&cÓƒCsrÓƒ3&CFC36#&"s°¦6öç7B7F÷'•F÷–46÷fW'2ÒæWrÖ…°¢²vC–C&VcbÓF#–"ÓFCÖV&"ÖFVCs&6FcVcbrÂ²w7F÷'’Ö6÷fW'2öC–C&VcbçærrÂ~»˜‚»)^Ê	RuÕÒÀ¢²vCVf#CFcbÖfFÓC“32ÖVV2Ó3C–CFF6CSrÂ²w7F÷'’Ö6÷fW'2öCVf#CFcbçærrÂ~Ë›NØéŽÉyÈIÂºxŽÊ;ÂÉXžÉØ¹Ë™Î«ZÂuÕÒÀ¢²sVfVcSvcÓS#3‚ÓF6SÓ–ƒÓ3–CF66S“c3brÂ²w7F÷'’Ö6÷fW'2óVfVcSvcçærrÂ~ØŠÎÉéÈJØ9ÞÉØBÈ8Êy^ÙYŽ¸©B»HžØŠÎÉ˜ÈIÎºY‚uÕÒÀ¢²v#s““s–2Ó3SsÓCƒBÓ†CcbÓ3†6#SƒCcƒ–crÂ²w7F÷'’Ö6÷fW'2ö#s““s–2çærrÂ~»HžØŠÎÉ˜ÉÛ^º¨RÈº«:ÙZ‚uÕÒÀ¢²s63#s–2Ö&#6bÓF3BÓ–VVbÓs6S3s6cSvRrÂ²w7F÷'’Ö6÷fW'2ó63#s–2çærrÂ~ËºNÙKÂË»^«;ÂØŠÎÙÎÙZ‚uÕÒÀ¢²s“6#“sBÓ&3c’ÓCc‚Ó†CbÓS3vCf&#6#&2rÂ²w7F÷'’Ö6÷fW'2ó“6#“sBçærrÂ~È¹ÎÙyŽÉêRË^È8«;Â«	È¹ÂË›Nº™N¹ÛÂuÕÒÀ¢²sS–#SbÖC’ÓF"Ó“SS"ÓVc33&SvCs"rÂ²w7F÷'’Ö6÷fW'2óS–#SbçærrÂ~¹ÛÎº›N«;ÂØk^ÊºkÂuÕÒÀ¢²vCsf3C#’Ö3Sf2ÓCV3ÓƒVVBÖcS“#3Sƒ†rÂ²w7F÷'’Ö6÷fW'2öCsf3C#’çærrÂ~«NÈJNÉª’ÉXŽÊNºªŽÉ˜«ˆžÉzÂÈIÎºY‚uÕÒÀ¢²ss“SsS‚Ö#†’ÓFF6RÓ–62ÓC3cV#“c‚rÂ²w7F÷'’Ö6÷fW'2ós“SsS‚çærrÂ~«ˆžÉzÂ»HžØŠÎÉ˜«8NÈ+«‹uÕÒÀ¢²v#“c–&&c"ÓV–bÓFc62Ó–fFbÓ#sƒ#SsƒV#““2rÂ²w7F÷'’Ö6÷fW'2ö#“c–&&c"çærrÂ~ÊË‹R¸øNÈ¹ÎÙ‰RÊ;ÎØ9ÒuÕÒÀ¢²sCS3c–VfÖF&F2ÓC&crÖV#"Óc#sf#C#–†RrÂ²w7F÷'’Ö6÷fW'2óCS3c–VfçærrÂ~«‹ÙÎÈhÎÉ˜ØŠÎÙÎÙZ‚uÕÒÀ¢²vfsƒrÓƒS&RÓFcsRÓƒcCÖcsfc3“CcrÂ²w7F÷'’Ö6÷fW'2öfsƒrçærrÂ~¸[ŽÙ¸BÉXNØÈÎØ«ŽÉ˜«;^È*ÂÙˆNÉêRuÕÒÀ¢²sf6VCvV2ÖV3RÓCƒƒRÖFF"Öv&“scV#BrÂ²w7F÷'’Ö6÷fW'2óf6VCvV2çærrÂ~ÉéÉØÉ¹º;‚¸+N»huÕÒÀ¢²scFvS2Ös#"ÓFÓ†FCRÓc“FfC66"rÂ²w7F÷'’Ö6÷fW'2ócFvS2çærrÂ~ÈªNºxŽØ«ŽØûÉÙ‚¸›NÈªBºªžºÒuÕÒÀ¢²sCsSvSÓ†C#2ÓF3V"Ö#&BÓSfcs3s#srÂ²w7F÷'’Ö6÷fW'2óCsSvSçærrÂ~ÉXŽÊB«YÉÊÉê^»˜BuÕÒÀ¢²s63ƒ33ÖCRÓFC&Ó“svÖSfFccSsfSrrÂ²w7F÷'’Ö6÷fW'2ó63ƒ33çærrÂ~«(Ë+BÉªž«‹«¸i>ÉÛ‚É{«ZÎÈºBuÕÒÀ¢²vSCC2ÓC–CÓC32ÖS"Óƒ6#–&33&FRrÂ²w7F÷'’Ö6÷fW'2öSCC2çærrÂ~«‹È*ÎÉ˜ØjºÉØBÈ8Êy^ÙYŽ¸©BØëŽÊyË^È8uÕÒÀ¥Ò“° ¦gVæ7F–öâÖ÷VçE7F÷'•–Æ÷B†FWF–ÂÂ—77VRÂ÷F–öç2ÂF÷–5WV–B’°¢6öç7B7F÷'’ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w6V7F–öâr“°¢7F÷'’æ6Æ74æÖRÒw7F÷'’×–Æ÷Bs°¢7F÷'’ç6WDGG&–'WFR‚v&–ÖÆ&VÂrÂ~ÉXŽ«BÈ*ÎÊxN«;ÂÙ[^ÈºÂºËŽ«ZÂr“°¢7F÷'’æ–ææW$…DÔÂÒÆf–wW&SãÆF—b6Æ73Ò'7F÷'’×–Æ÷B×†÷Fò#à¢Æ–ÖrÇCÒ""v–GFƒÒ#cs""†V–v‡CÒ#“C#ãÆF—b6Æ73Ò'7F÷'’×–Æ÷BÖ÷fW&Æ’"&–Ö†–FFVãÒ'G'VR#ãÂöF—cà¢ÂöF—cãÆf–v6F–öãä’È9ÞÈKÉˆŽÈ¹ÂÉÛNºûŽÊxÂöf–v6F–öããÂöf–wW&Sà¢ÆF—b6Æ73Ò'7F÷'’×–Æ÷BÖ6öçG&öÇ2#ãÆ'WGFöâG—SÒ&'WGFöâ"&–ÖÆ&VÃÒ.ÉÛNÊBÈ*ÎÊxB#î(“Âö'WGFöããÆF—cãÇ7â&–ÖÆ—fSÒ'öÆ—FR#ãÂ÷7ããÆF—b6Æ73Ò'7F÷'’×–Æ÷BÖF÷G2"&–Ö†–FFVãÒ'G'VR#ãÂöF—cãÂöF—cãÆ'WGFöâG—SÒ&'WGFöâ"&–ÖÆ&VÃÒ.¸ºNÉØÂÈ*ÎÊxB#î(£Âö'WGFöããÂöF—cæ°¢–b‡F÷–5WV–BÓÓÒ7F÷'•–Æ÷EF÷–4–B’°¢6öç7B&VF–ærÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vF—br“°¢&VF–æræ6Æ74æÖRÒw7F÷'’×–Æ÷B×&VF–ærs°¢6öç7B6V7F–öç2Ò°¢°¢F—FÆS¢~«;^ÊxËŽÉzÎº[ÂÊ	ÎÙYÎÙ[NÉ[ÂÙZ«˜ÃòrÀ¢FW‡C¢—77VRæ–çG&òÇÂ~«˜«NÙÚÂÉzÎÈ*ÎÉÙ‚»hØÊ‚È*Î«NÉØB«8N«‹ºÂ¸ÈØk^º’»É«Éé««;^ÊxÉØBºz¸©B«+ÞÉ«Éy¸ÈÙYÂ«yÎÊ	ÂÙXNÉ©NÈKÉÛBÊ	Î«‹¹	Ž«:ÉèŽÈ«^¸¸Ž¸ºBâÊ	ÎÙYÂÉzÎ»hº[Â¹«:¸[ÎÉÙŽ«Ù™Î»	ÎÙZž¸¸Ž¸ºBâp¢ÒÀ¢°¢F—FÆS¢~ÈJØ9ÞÉÛB«ŽºjÎ¸©BÊxÊ	rÀ¢FW‡C¢~»É«ÉéÉÙ‚«;^ÊxËŽÉzÎº[ÂÊ	ÎÙYÎÙZÊxÂÊ	ÎÙYÂÉxnÉÛBÉÊÊxÙZÊxÈJØ9ÞÙ[B»;NÈKŽÉ©BârÀ¢÷F–öç3¢÷F–öç2ç6Æ–6RƒÂ"¢ÒÀ¢°¢F—FÆS¢~ÉkN¹jB«‹ÊHÉØBÊÉªžÙZ«˜ÃòrÀ¢FW‡C¢~«;^ÊxÉÙ‚Ë^ÉèNÈK«;Â»É«ÉéÉÙ‚ÊxÉxRÈJØ9ÒÉéÉÊº[ÂÉkN¹jB«‹ÊHÉËÎºÂÙZŽ«¹‚»;ÎÊxÈ9Þ«Ù[B»;NÈKŽÉ©BâÉXN¹éŽÉyÈIÂ«ÈJØ9ÞÉÙ‚ÉÛNÉÊº[ÂÉÛÞ«:ÉÙŽ«*ÎÉØB¸*Ž«‹‚È‰‚ÉèŽÈ«^¸¸Ž¸ºBâp¢Ð¢Ó°¢6V7F–öç2æf÷$V6‚‚‡²F—FÆRÂFW‡BÂ÷F–öç3¢6†ö–6W2Ò’Óâ°¢6öç7B6V7F–öâÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w6V7F–öâr“°¢6öç7B†VF–ærÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vƒ"r“°¢†VF–ærçFW‡D6öçFVçBÒF—FÆS°¢6V7F–öâæVæB††VF–ær“°¢–b‡FW‡B’°¢6öç7B&w&‚ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚wr“°¢&w&‚çFW‡D6öçFVçBÒFW‡C°¢6V7F–öâæVæB‡&w&‚“°¢Ð¢–b†6†ö–6W3òæÆVæwF‚’°¢6öç7BÆ—7BÒFö7VÖVçBæ7&VFTVÆVÖVçB‚wVÂr“°¢6†ö–6W2æf÷$V6‚‚†6†ö–6R’Óâ°¢6öç7B—FVÒÒFö7VÖVçBæ7&VFTVÆVÖVçB‚vÆ’r“°¢—FVÒçFW‡D6öçFVçBÒ6†ö–6S°¢Æ—7BæVæB†—FVÒ“°¢Ò“°¢6V7F–öâæVæB†Æ—7B“°¢Ð¢&VF–æræVæB‡6V7F–öâ“°¢Ò“°¢7F÷'’æVæB‡&VF–ær“°¢Ð¢6öç7B6÷fW"Ò7F÷'•F÷–46÷fW'2ævWB‡F÷–5WV–B“°¢6öç7B6Æ–FW2ÒF÷–5WV–BÓÓÒ7F÷'•–Æ÷EF÷–4–Bò°¢²–ÖvS¢w7F÷'’×V&Æ–2×&öÆRçærrÂÇC¢~»˜‚Ù¨ÎÉÙŽÈºBrÂ†VFÆ–æS¢~«;^ÊxËŽÉzÎº[ÅÆîÊ	ÎÙYÎÙ[NÉ[ÂÙZ«˜ÃòrÒÀ¢²–ÖvS¢w7F÷'’×V&Æ–2×&öÆRÖ6†ö–6W2çærrÂÇC¢~Ë^È8ÉiÊ«ÞÉy¸i>ÉÛ‚ºËŽÈIÎË*rÂ†VFÆ–æS¢~Ê	ÎÙYÎÙYÎ¸ºBg5ÆîÊ	ÎÙYÂÉxnÉÛBÉÊÊxÙYÎ¸ºBrÒÀ¢²–ÖvS¢w7F÷'’×V&Æ–2×&öÆRÖFV6—6–öâçærrÂÇC¢~»˜NÉkBÉèŽ¸©B«;^Ë*ÞÙ¨Â»	ÎÉkŽ¸ÈrÂ†VFÆ–æS¢~«;^Ê	^ÈK«;ÂÊxÉxRÉéÉÊÅÆîÉkN¹jB«‹ÊHÉØBÊÉªžÙZ«˜ÃòrÐ¢Ò¢6÷fW"ò·²–ÖvS¢6÷fW%³ÒÂÇC¢6÷fW%³ÒÂ†VFÆ–æS¢—77VRçF—FÆRÕÒ¢µÓ°¢–b‚6Æ–FW2æÆVæwF‚’&WGW&ã°¢6öç7B†÷FòÒ7F÷'’çVW'•6VÆV7F÷"‚v–Örr“°¢†÷FòæFDWfVçDÆ—7FVæW"‚vW'&÷"rÂ‚’Óâ°¢7F÷'’çVW'•6VÆV7F÷"‚vf–wW&Rr’æ†–FFVâÒG'VS°¢7F÷'’çVW'•6VÆV7F÷"‚rç7F÷'’×–Æ÷BÖ6öçG&öÇ2r’æ†–FFVâÒG'VS°¢Ò“°¢6öç7B·&Wf–÷W2ÂæW‡EÒÒ7F÷'’çVW'•6VÆV7F÷$ÆÂ‚v'WGFöâr“°¢ÆWB–æFW‚Ò°¢6öç7B6†÷rÒ‚’Óâ°¢6öç7B²–ÖvRÂÇBÂ†VFÆ–æRÒÒ6Æ–FW5¶–æFW…Ó°¢6öç7B7&2ÒæWrU$Â†76WG2òG¶–ÖvWÖÂÖVÖ&W$&ö÷EW&Â’æ‡&Vc°¢–b‡†÷Fòç7&2ÓÒ7&2’†÷Fòç7&2Ò7&3°¢†÷FòæÇBÒÇC°¢7F÷'’çVW'•6VÆV7F÷"‚rç7F÷'’×–Æ÷BÖ÷fW&Æ’r’çFW‡D6öçFVçBÒ†VFÆ–æS°¢7F÷'’çVW'•6VÆV7F÷"‚rç7F÷'’×–Æ÷BÖ6öçG&öÇ27âr’çFW‡D6öçFVçBÒÈ*ÎÊxBG¶–æFW‚²ÒòG·6Æ–FW2æÆVæwF‡Ö°¢7F÷'’çVW'•6VÆV7F÷"‚rç7F÷'’×–Æ÷BÖF÷G2r’ç&WÆ6T6†–ÆG&Vâ‚ââç6Æ–FW2æÖ‚…òÂ’’Óâ°¢6öç7BF÷BÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v’r“°¢F÷Bæ6Æ74Æ—7BçFövvÆR‚v7W'&VçBrÂ’ÓÓÒ–æFW‚“°¢&WGW&âF÷C°¢Ò’“°¢&Wf–÷W2æF—6&ÆVBÒ–æFW‚ÓÓÒ°¢æW‡BæF—6&ÆVBÒ–æFW‚ÓÓÒ6Æ–FW2æÆVæwF‚Ò°¢Ó°¢6öç7BÖ÷fRÒ†F—&V7F–öâ’Óâ°¢–æFW‚ÒÖF‚æÖ‚ƒÂÖF‚æÖ–â‡6Æ–FW2æÆVæwF‚ÒÂ–æFW‚²F—&V7F–öâ’“°¢6†÷r‚“°¢Ó°¢&Wf–÷W2æFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ‚’ÓâÖ÷fR‚Ó’“°¢æW‡BæFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ‚’ÓâÖ÷fRƒ’“°¢ÆWB7F'C°¢7F÷'’çVW'•6VÆV7F÷"‚vf–wW&Rr’æFDWfVçDÆ—7FVæW"‚wF÷V6‡7F'BrÂ†WfVçB’Óâ°¢6öç7BF÷V6‚ÒWfVçBçF÷V6†W5³Ó°¢7F'BÒ·F÷V6‚æ6Æ–VçE‚ÂF÷V6‚æ6Æ–VçE•Ó°¢ÒÂ²76—fS¢G'VRÒ“°¢7F÷'’çVW'•6VÆV7F÷"‚vf–wW&Rr’æFDWfVçDÆ—7FVæW"‚wF÷V6†VæBrÂ†WfVçB’Óâ°¢–b‚7F'B’&WGW&ã°¢6öç7BF÷V6‚ÒWfVçBæ6†ævVEF÷V6†W5³Ó°¢6öç7BG‚ÒF÷V6‚æ6Æ–VçE‚Ò7F'E³ÒÂG’ÒF÷V6‚æ6Æ–VçE’Ò7F'E³Ó°¢7F'BÒçVÆÃ°¢–b„ÖF‚æ'2†G‚’âC‚bbÖF‚æ'2†G‚’âÖF‚æ'2†G’’’Ö÷fR†G‚Âò¢Ó“°¢ÒÂ²76—fS¢G'VRÒ“°¢6†÷r‚“°¢FWF–ÂçVW'•6VÆV7F÷"‚vƒr’ægFW"‡7F÷'’“°§Ð ¦gVæ7F–öâ&VæFW$—77VT6öçFVçB‚’°¢6öç7B—77VRÒvWD—77VTFF†7F—fT—77VT–B“°¢6öç7B&6†—fU&V6÷&BÒ7F—fT—77VT—4&6†—fVBòvWD—77VT&6†—fU&V6÷&B†7F—fT—77VT–B’¢çVÆÃ°¢6öç7B&6†—fVDFFRÒ&6†—fU&V6÷&Còæ&6†—fVDBòæWrFFR†&6†—fU&V6÷&Bæ&6†—fVDB’çFôÆö6ÆTFFU7G&–ær‚v¶òÔµ"r’¢rs°¢6öç7BW66T‡FÖÂÒ‡fÇVR’Óâ7G&–ær‡fÇVRóòrr’ç&WÆ6R‚õ²cÃâ"uÒörÂ†6†&7FW"’Óâ‡²rbs¢rf×²rÂsÂs¢rfÇC²rÂsâs¢rfwC²rÂr"s¢rgV÷C²rÂ"r#¢rb33“²rÒ•¶6†&7FW%Ò“°¢6öç7B÷F–öç2Ò—77VRçf÷FT÷F–öç2ÇÂ²~Ë
+ÎÈKrÂ~»	Ž¸ÈrÂ~ØÉ¸º‚»;NºY‚uÓ°¢ ¢6öç7B7FæF&BÒ¥4ôâç7G&–æv–g’†÷F–öç2’ÓÓÒ¥4ôâç7G&–æv–g’…²~Ë
+ÎÈKrÂ~»	Ž¸ÈrÂ~ØÉ¸º‚»;NºY‚uÒ“°¢6öç7Bf7G2Ò—77VRæf7G2æÖ‚†f7B’ÓâÆÆ“âG¶W66T‡FÖÂ†f7B—ÓÂöÆ“æ’æ¦ö–â‚rr“°¢6öç7B&wVÖVçD6&G2Ò†—FV×2Â6–FRÂF—FÆR’ÓâÆ'F–6ÆR6Æ73Ò&&wVÖVçBÖ6&BG·6–FWÒ#ãÆƒ3ãÇ7ãâG·6–FRÓÓÒvf÷"ròr²r¢~(‰"wÓÂ÷7ãâG¶W66T‡FÖÂ‡F—FÆR—ÓÂöƒ3ãÆF—b6Æ73Ò&&wVÖVçBÖ&öG’#ãÆöÂ6Æ73Ò&&wVÖVçB×ö–çG2#âG¶—FV×2æfÆDÖ‚…¶†VF–ærÂFW‡EÒ’Óâ7Æ—E&VF&ÆUö–çG2‡FW‡B’æÖ‚‡ö–çB’Óâ‡²†VF–ærÂö–çBÒ’’’æÖ‚‡²†VF–ærÂö–çBÒ’ÓâÆÆ“âG¶†VF–ærbb†VF–ærÓÒ~Ê;ÎÉ©B¸[Î«ròÆ#âG¶W66T‡FÖÂ††VF–ær—ÓÂö#æ¢rwÓÇâG¶W66T‡FÖÂ‡ö–çB—ÓÂ÷ãÂöÆ“æ’æ¦ö–â‚rr—ÓÂööÃãÇ6ÖÆÃî«ÙZÞºªžÉØØjºÉª’«HÊ	ÉÛNº›ÂÈ*ÎÈºNÉØËiÎË)ŽÉyÈIÂÙ™^ÉÛŽÙ[BÊ;ÎÈKŽÉ©BãÂ÷6ÖÆÃãÂöF—cãÂö'F–6ÆSæ°¢6öç7BFWF–ÂÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6—77VUf–Wræ—77VRÖ6öçFVçBr“°¢FWF–Âæ–ææW$…DÔÂÒ ¢ÆF—b6Æ73Ò&—77VRÖÖWF#ãÇ7â6Æ73Ò&6FVv÷'’#âG¶W66T‡FÖÂ†—77VRæ6FVv÷'’—ÓÂ÷7ããÇ7ãâG¶7F—fT—77VT—4&6†—fVBòG¶7F—fT—77VT—5&VDöæÇ’ò~Êx¸)ÂØŠÎÙÂ+rÉÛÞ«‹ÊNÉª’r¢~Êx¸)ÂØŠÎÙÂ+r¸É>«ˆ«¸ªRwÒG¶&6†—fVDFFRò+r»;N«HG¶&6†—fVDFFWÖ¢rwÖ¢ØŠÎÙÂºxŽ«	G¶f÷&ÖEöÆÄFVFÆ–æR†—77VR—ÖÓÂ÷7ããÇ7ãì+sÂ÷7ããÇ7ãîÉÛÞ¸©BÈ¹Î«B>»hCÂ÷7ããÂöF—cà¢ÆƒâG¶W66T‡FÖÂ†—77VRçF—FÆR—ÓÂöƒâG·&VæFW%&VF&ÆU&w&‡2†—77VRæ–çG&òÂv—77VRÖ–çG&òr—Ð¢Ç6V7F–öâ6Æ73Ò&f7G2Ö6&B#ãÆF—b6Æ73Ò&6&BÖW–V'&÷r#âG¶—77VRæ—4‡—÷F†WF–6Âò~«È8È8Ùš’+rÈJØ9ÞÉÙ‚Ê«Br¢~ÉXŽ«BÉXŽ¸+BwÓÂöF—cãÆƒ#î»«+ÓÂöƒ#ãÇVÃâG¶f7G7ÓÂ÷VÃãÂ÷6V7F–öãà¢Æƒ"6Æ73Ò'7V&†VB#îÈJØ9ÒÊNÉyÉÛÞÉkN»;ÂÉÛNÉÊÂöƒ#âG¶—77VRæ•W'7V7F—fW2òsÇä’ÉéÈK«HÊ	+rÉ«NÉˆÉé«(ØjÂ÷âr¢rwÓÆF—b6Æ73Ò&&wVÖVçG2#âG¶&wVÖVçD6&G2†—77VRæf÷$&wVÖVçG2Âvf÷"rÂ÷F–öç5³ÒÇÂ~Ë*²»(ŽÊ{‚«HÊ	r—ÒG¶&wVÖVçD6&G2†—77VRæv–ç7D&wVÖVçG2Âvv–ç7BrÂ÷F–öç5³ÒÇÂ~¹»(ŽÊ{‚«HÊ	r—ÓÂöF—cà¢Ç6V7F–öâ6Æ73Ò'f÷FRÖ6&B#ãÆF—b6Æ73Ò&6&BÖW–V'&÷r#âG¶7F—fT—77VT—4&6†—fVBòt$4„•dR$U5TÅE2r¢u”õU"dô”4RwÓÂöF—cãÆƒ#âG¶7F—fT—77VT—4&6†—fVBò~Êx¸)ÂØŠÎÙÂ«+«;Âr¢~¸»žÈºÉÙ‚È9Þ«ÉØÉkN¹jN«É©CòwÓÂöƒ#ãÇâG¶7F—fT—77VT—4&6†—fVBò~ØŠÎÙÎ«Ê(^º8Î¹	ÂÊ;ÎÊ	ÎÉÙ‚«+«;ÎÉ˜Øjº«‹ºÞÉè^¸¸Ž¸ºBâr¢~ØŠÎÙÎÙYŽº›B«+«;ÎÉ˜ØjºÉÛBÉ{NºkÞ¸¸Ž¸ºBâºxŽ«	ÊN«˜ÎÊxÈJØ9ÞÉØBÙYÂ»(‚»	N«øÈ‰‚ÉèŽÉkNÉ©BâwÓÂ÷ãÆF—b6Æ73Ò'f÷FRÖ÷F–öç2G¶7F—fT—77VT—4&6†—fVBòv†–FFVâr¢rwÒ#âG¶÷F–öç2æÖ‚†÷F–öâÆ–æFW‚“ÓæÆ'WGFöâFF×f÷FSÒ"G¶W66T‡FÖÂ†÷F–öâ—Ò"6Æ73Ò"G¶–æFW‚ÓÓÒòvf÷"r¢–æFW‚ÓÓÒòvv–ç7Br¢v†öÆBwÒ#ãÇ7ãâG¶–æFW‚³ÓÂ÷7ãâG¶W66T‡FÖÂ†÷F–öâ—ÓÂö'WGFöãæ’æ¦ö–â‚rr—ÓÂöF—cãÆF—b–CÒ'f÷FTÖW76vR"6Æ73Ò'f÷FRÖÖW76vR#âG¶7F—fT—77VT—4&6†—fVBò~Êx¸)ÂØŠÎÙÂ«+«;ÎÉ˜ØjºÉØB»;N«:ÉèŽÈ«^¸¸Ž¸ºBâr¢~ØŠÎÙÂÙ¸B«+«;ÎÉ˜ØjºÉÛBÉ{NºkÞ¸¸Ž¸ºBâwÓÂöF—cãÆF—b–CÒ'÷7Ef÷FU&W7VÇG2"6Æ73Ò&†–FFVâ#ãÂöF—cãÂ÷6V7F–öãà¢Ç6V7F–öâ6Æ73Ò&F—67W76–öâ†–FFVâ"–CÒ&F—67W76–öå6V7F–öâ#ãÆF—b6Æ73Ò&F—67W76–öâ×F—FÆR#ãÆF—b6Æ73Ò&6&BÖW–V'&÷r#ä4ôÔÕTä•E’dô”4U3ÂöF—cãÆƒ#îÉÛBÉÛNÈ¨ŽÉÙ‚ØjºÂöƒ#ãÇ6Æ73Ò&F—67W76–öâÖFVÖòÖæ÷FR#îÉè^ÉêR«ˆ«;ÂÊxŽºËŒ+~Ééº8Ì+~Ê	^Ê	RÉ©NË*ÞÉØB¸)Ž¸ˆNÉkBÈ+NØëN»;NÈKŽÉ©BãÂ÷ãÂöF—cãÆF—b6Æ73Ò'F'2#ãÆ'WGFöâ6Æ73Ò&7F—fR"FFÖF—67W76–öâÖf–ÇFW#Ò&ÆÂ#îÊNË+CÂö'WGFöãâG·7FæF&BòsÆ'WGFöâFFÖF—67W76–öâÖf–ÇFW#Ò&f÷"#îË
+ÎÈKÉè^ÉêSÂö'WGFöããÆ'WGFöâFFÖF—67W76–öâÖf–ÇFW#Ò&v–ç7B#î»	Ž¸ÈÉè^ÉêSÂö'WGFöãâr¢rwÓÆ'WGFöâFFÖF—67W76–öâÖf–ÇFW#Ò'VW7F–öâ#îÊxŽºË‚+rÉéº8ÃÂö'WGFöããÆ'WGFöâFFÖF—67W76–öâÖf–ÇFW#Ò&6÷'&V7F–öâ#îÊ	^Ê	RÉ©NË*ÓÂö'WGFöããÂöF—cãÆF—b–CÒ&F—67W76–öå÷7G2"6Æ73Ò&F—67W76–öâ×÷7BÖÆ—7B#ãÂöF—cãÆ'WGFöâ6Æ73Ò'&–Ö'’Ö'WGFöâw&—FRÖ'WGFöâ"–CÒ'w&—FT'WGFöâ#îÉÙŽ«*Â¸*Ž«‹«‹Ç7ãî(i#Â÷7ããÂö'WGFöããÂ÷6V7F–öãæ°¢6öç7BF÷–5WV–BÒvWEW'6—7FVEF÷–5WV–B†7F—fT—77VT–B“°¢6öç7B7F÷'”Æ–÷WBÒ&ööÆVâ‡F÷–5WV–Bbb7F—fT—77VT—4&6†—fVB“°¢FWF–Âæ6Æ74Æ—7BçFövvÆR‚v—77VR×7F÷'’ÖÆ–÷WBrÂ7F÷'”Æ–÷WB“°¢–b‡7F÷'”Æ–÷WB’°¢Ö÷VçE7F÷'•–Æ÷B†FWF–ÂÂ—77VRÂ÷F–öç2ÂF÷–5WV–B“°¢–b‡F÷–5WV–BÓÓÒ7F÷'•–Æ÷EF÷–4–B’FWF–ÂçVW'•6VÆV7F÷"‚ræ—77VRÖ–çG&òr“òç&VÖ÷fR‚“°¢6öç7Bf7G46&BÒFWF–ÂçVW'•6VÆV7F÷"‚ræf7G2Ö6&Br“°¢6öç7B&wVÖVçG4&Æö6²ÒFWF–ÂçVW'•6VÆV7F÷"‚ræ&wVÖVçG2r“°¢6öç7BW'7V7F—fT†VF–ærÒFWF–ÂçVW'•6VÆV7F÷"‚rç7V&†VBr“°¢6öç7B6†V6²ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w6V7F–öâr“°¢6†V6²æ6Æ74æÖRÒw7F÷'’Ö&Vf÷&R×f÷FRs°¢6†V6²æ–ææW$…DÔÂÒsÆƒ#îÈJØ9ÒÊBÙ™^ÉÛƒÂöƒ#âs°¢f7G46&Bæ&Vf÷&R†6†V6²“°¢6öç7BW'7V7F—fTæ÷FRÒW'7V7F—fT†VF–ærææW‡DVÆVÖVçE6–&Æ–æs°¢6†V6²æVæB†f7G46&BÂW'7V7F—fT†VF–ær“°¢–b‡W'7V7F—fTæ÷FRÓÒ&wVÖVçG4&Æö6²’6†V6²æVæB‡W'7V7F—fTæ÷FR“°¢6†V6²æVæB†&wVÖVçG4&Æö6²“°¢Ð¢–b‡F÷–5WV–B’°¢6öç7B6†&RÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v'WGFöâr“°¢6†&RçG—RÒv'WGFöâs°¢6†&Ræ6Æ74æÖRÒwFW‡BÖÆ–æ²s°¢6†&RçFW‡D6öçFVçBÒ~«;^ÉÊÙYŽ«‹s°¢FWF–ÂçVW'•6VÆV7F÷"‚ræ—77VRÖÖWFr’æVæB‡6†&R“°¢6öç7BfÆÆ&6µ6†&RÒæWrU$Â†ÖVÖ&W$&ö÷EW&Â“°¢fÆÆ&6µ6†&Rç6V&6…&×2ç6WB‚w6†&RrÂF÷–5WV–B“°¢6öç7BF÷–5vRÒæWrU$Â†F÷–72òG¶Væ6öFUU$”6ö×öæVçB‡F÷–5WV–B—ÒöÂÖVÖ&W$&ö÷EW&Â“°¢ÆWB6†&UW&ÂÒfÆÆ&6µ6†&Ræ‡&Vc°¢òòæWvÇ’V&Æ—6†VBöÆÇ2Ö’&V6VFRF†RæW‡Bv—D‡V"vW2'V–ÆBà¢fö–BfWF6‚‡F÷–5vRæ‡&VbÂ²ÖWF†öC¢t„TBrÂ66†S¢væòÖ66†RrÂ&VF—&V7C¢vW'&÷"rÒ¢çF†Vâ‡&W7öç6RÓâ²–b‡&W7öç6Ræö²’6†&UW&ÂÒF÷–5vRæ‡&Vc²Ò¢æ6F6‚‚‚’Óâ·Ò“°¢6†&RæFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ7–æ2‚’Óâ°¢6öç7BW&ÂÒ6†&UW&Ã°¢G'’°¢–b†æf–vF÷"ç6†&R’°¢6öç7BFW6·F÷Òv–æF÷ræÖF6„ÖVF–‚r††÷fW#¢†÷fW"’æB‡ö–çFW#¢f–æR’r’æÖF6†W3°¢v—Bæf–vF÷"ç6†&R†FW6·F÷ò²F—FÆS¢—77VRçF—FÆRÂFW‡C¢—77VRçF—FÆRÂW&ÂÒ¢²W&ÂÒ“°¢&WGW&ã°¢Ð¢v—Bæf–vF÷"æ6Æ—&ö&Bçw&—FUFW‡B†G¶—77VRçF—FÆWÕÆâG·W&ÇÖ“°¢6†÷uW6W$7F–öåFö7B‚~ÉXŽ«BÊ	Îºªž«;Â«;^ÉÊºxØÎº[Â»;^È*ÎÙhŽÈ«^¸¸Ž¸ºBâr“°¢Ò6F6‚†W'&÷"’°¢–b†W'&÷"ææÖRÓÒt&÷'DW'&÷"r’v–æF÷rç&ö×B‚~ÉXŽ«BÊ	Îºªž«;Â«;^ÉÊºxØÎº[Â»;^È*ÎÙ[BÊ;ÎÈKŽÉ©BârÂG¶—77VRçF—FÆWÒG·W&ÇÖ“°¢Ð¢Ò“°¢Ð¢&VæFW%&—fFTF—67W76–öâ‚“°§Ð ¦gVæ7F–öâ&VæFW%&—fFTF—67W76–öâ‚’°¢6öç7B÷7DÆ—7BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6F—67W76–öå÷7G2r“°¢–b‚÷7DÆ—7B’&WGW&ã°¢÷7DÆ—7Bç&WÆ6T6†–ÆG&Vâ‚“°¢6öç7B—4ÖVÖ&W"Ò—4ÖVÖ&W%6–væVD–â‚“°¢6öç7B†5f÷FVBÒ&ööÆVâ†ÖVÖ&W%f÷FT6†ö–6W2ævWB†7F—fT—77VT–B’“°¢–b‚7F—fT—77VT—4&6†—fVBbb‚—4ÖVÖ&W"ÇÂ†5f÷FVB’’&WGW&ã°¢6öç7B—77VRÒvWD—77VTFF†7F—fT—77VT–B“°¢–b‚—77VR’&WGW&ã°¢6öç7BVæf–Æ&ÆU÷7D–G2ÒæWr6WB…²ââæFÖ–ä÷W&F–öç2ç&W÷'G2æf–ÇFW"‚‡&W÷'B’Óâ&W÷'Bæ—77VT–BÓÓÒ7F—fT—77VT–Bbb&W÷'Bç÷7E7FGW2ÓÒ~«;^«	Âr’æÖ‚‡&W÷'B’Óâ&W÷'Bç÷7D–B’ÂââæFÖ–ä÷W&F–öç2æ†–FFVäF—67W76–öå÷7G5Ò“°¢²âââ†—77VU÷7G466†RævWB†7F—fT—77VT–B’ÇÂµÒ•Ð¢æf–ÇFW"‚‡÷7B’ÓâVæf–Æ&ÆU÷7D–G2æ†2‡÷7Bæ–B’¢æf÷$V6‚‚‡÷7B’Óâ÷7DÆ—7BæVæB†7&VFTF—67W76–öå÷7B‡÷7B’’“°¢6öç7B÷VÆ"ÒFö7VÖVçBæ7&VFTVÆVÖVçB‚w6V7F–öâr“°¢÷VÆ"æ6Æ74æÖRÒw÷VÆ"Ö÷–æ–öç2†–FFVâs°¢÷7DÆ—7Bç&WVæB‡÷VÆ"“°¢&Vg&W6…÷7E&V7F–öç2‡÷7DÆ—7BÂv—77VRr“°¢Ç”F—67W76–öäf–ÇFW"‚vÆÂr“°¢–b†7F—fT—77VT—5&VDöæÇ’ÇÂ—4ÖVÖ&W"’÷7DÆ—7BçVW'•6VÆV7F÷$ÆÂ‚ræ6öÖÖVçBÖf÷&Òr’æf÷$V6‚†f÷&ÒÓâf÷&Òæ6Æ74Æ—7BæFB‚v†–FFVâr’“°¢–b‚—4ÖVÖ&W"bb7F—fT—77VT—5&VDöæÇ’’°¢6öç7BÆöv–âÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v'WGFöâr“²Æöv–âçG—RÒv'WGFöâs°¢Æöv–âçFW‡D6öçFVçBÒ~ºÎ«{ŽÉÛ‚Ù¸B¸É>«ˆ¸*Ž«‹«‹s²Æöv–âæFDWfVçDÆ—7FVæW"‚v6Æ–6²rÂ‚’Óâ÷VäÆöv–â‚’“°¢÷7DÆ—7Bç&WVæB†Æöv–â“°¢Ð§Ð ¦gVæ7F–öâÇ”F—67W76–öäf–ÇFW"†f–ÇFW"’°¢6öç7B÷VÆ"ÒFö7VÖVçBçVW'•6VÆV7F÷"‚"ç÷VÆ"Ö÷–æ–öç2"“°¢–b‡÷VÆ"’÷VÆ"æ†–FFVâÒfÇ6S°¢Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚r6F—67W76–öå6V7F–öâ¶FFÖF—67W76–öâÖf–ÇFW%Òr’æf÷$V6‚‚†'WGFöâ’Óâ'WGFöâæ6Æ74Æ—7BçFövvÆR‚v7F—fRrÂ'WGFöâæFF6WBæF—67W76–öäf–ÇFW"ÓÓÒf–ÇFW"’“°¢Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚r6F—67W76–öå÷7G2æF—67W76–öâ×÷7Br’æf÷$V6‚‚‡÷7B’Óâ°¢6öç7B¶–æBÒ÷7BæFF6WBæ¶–æC²6öç7B7Fæ6RÒ÷7BæFF6WBç7Fæ6S°¢6öç7B6†÷rÒf–ÇFW"ÓÓÒvÆÂrÇÂ†f–ÇFW"ÓÓÒvf÷"rbb7Fæ6RÓÓÒ~Ë
+ÎÈKrbb¶–æBÓÓÒv÷–æ–öâr’ÇÂ†f–ÇFW"ÓÓÒvv–ç7Brbb7Fæ6RÓÓÒ~»	Ž¸Èrbb¶–æBÓÓÒv÷–æ–öâr’ÇÂ†f–ÇFW"ÓÓÒwVW7F–öârbb²wVW7F–öârÂw6÷W&6RuÒæ–æ6ÇVFW2†¶–æB’’ÇÂ†f–ÇFW"ÓÓÒv6÷'&V7F–öârbb¶–æBÓÓÒv6÷'&V7F–öâr“°¢÷7Bæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ6†÷r“°¢Ò“°§Ð ¦gVæ7F–öâ&VæFW%f÷FU7FFR‚’°¢–b‚7F—fT—77VT–B’&WGW&ã°¢6öç7B—4ÖVÖ&W"Ò—4ÖVÖ&W%6–væVD–â‚“°¢–b†7F—fT—77VT—4&6†—fVB’°¢&VæFW$FVÖõ&W7VÇG2†ÖVÖ&W%f÷FU&W7VÇG2æ†2†7F—fT—77VT–B’“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6F—67W76–öå6V7F–öâr’æ6Æ74Æ—7Bç&VÖ÷fR‚v†–FFVâr“°¢Fö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚r6—77VUf–Wrçf÷FRÖ÷F–öç2r’æf÷$V6‚‚†÷F–öç2’Óâ÷F–öç2æ6Æ74Æ—7BæFB‚v†–FFVâr’“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7f÷FTÖW76vRr’çFW‡D6öçFVçBÒ7F—fT—77VT—5&VDöæÇ’ò~ÉXŽ«B«;^«	ÎÉÛÎºÎ»hØK“ÉÛÎÉÛBÊx¸)‚ÉÛÞ«‹ÊNÉªžÉËÎºÂÉ{N¹èÂÊIÉè^¸¸Ž¸ºBâr¢~ØŠÎÙÎ«Ê(^º8Î¹	ÂÊ;ÎÊ	ÎÉè^¸¸Ž¸ºBâ«+«;ÎÉ˜ØjºÉØBÙ™^ÉÛŽÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBâs°¢&VæFW%&—fFTF—67W76–öâ‚“°¢6öç7Bw&—FT'WGFöâÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7w&—FT'WGFöâr“°¢w&—FT'WGFöâæ6Æ74Æ—7BæFB‚v†–FFVâr“°¢&WGW&ã°¢Ð¢6öç7B6†ö–6RÒÖVÖ&W%f÷FT6†ö–6W2ævWB†7F—fT—77VT–B“°¢6öç7B6å6VU&—fFRÒ&ööÆVâ†—4ÖVÖ&W"bb6†ö–6R“°¢6öç7BF—67W76–öâÒFö7VÖVçBçVW'•6VÆV7F÷"‚r6F—67W76–öå6V7F–öâr“°¢6öç7BÖW76vRÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7f÷FTÖW76vRr“°¢6öç7Bf÷FT'WGFöç2Ò²ââæFö7VÖVçBçVW'•6VÆV7F÷$ÆÂ‚r6—77VUf–Wr¶FF×f÷FUÒr•Ó°¢&VæFW$FVÖõ&W7VÇG2†6å6VU&—fFR“°¢F—67W76–öâæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ—4ÖVÖ&W"“°¢6öç7BF—67W76–öäæ÷FRÒF—67W76–öâçVW'•6VÆV7F÷"‚ræF—67W76–öâÖFVÖòÖæ÷FRr“°¢–b†F—67W76–öäæ÷FR’F—67W76–öäæ÷FRçFW‡D6öçFVçBÒ—4ÖVÖ&W ¢ò~ºÎ«{ŽÉÛ‚Ù¸BØŠÎÙÎÙYŽº›B«+«;ÎÉ˜Øjº«ˆÉØBÙ™^ÉÛŽÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBâp¢¢6†ö–6Rò~Éè^ÉêR«ˆ«;ÂÊxŽºËŒ+~Ééº8Ì+~Ê	^Ê	RÉ©NË*ÞÉØB¸)Ž¸ˆNÉkBÈ+NØëN»;NÈKŽÉ©Bâr¢~ØŠÎÙÎº[ÂºxŽË™Žº›BÉÛN«;>ÉyÈIÂ«+«;ÎÉ˜ØjºÉØBÙ™^ÉÛŽÙYŽ«:ÉÙŽ«*ÎÉØB¸*Ž«‹‚È‰‚ÉèŽÈ«^¸¸Ž¸ºBâs°¢F—67W76–öâçVW'•6VÆV7F÷"‚rçF'2r“òæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ6å6VU&—fFR“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r6F—67W76–öå÷7G2r“òæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ6å6VU&—fFR“°¢Fö7VÖVçBçVW'•6VÆV7F÷"‚r7w&—FT'WGFöâr“òæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂ6å6VU&—fFRÇÂ7F—fT—77VT—5&VDöæÇ’“°¢f÷FT'WGFöç2æf÷$V6‚‚†'WGFöâ’Óâ°¢'WGFöâæF—6&ÆVBÒ&ööÆVâ†6†ö–6Rbb†'WGFöâæFF6WBçf÷FRÓÓÒ6†ö–6RÇÂÖVÖ&W%f÷FT6†ævW5W6VBæ†2†7F—fT—77VT–B’’“°¢'WGFöâç6WDGG&–'WFR‚v&–×&W76VBrÂ7G&–ær†6†ö–6RÓÓÒ'WGFöâæFF6WBçf÷FR’“°¢Ò“°¢ÖW76vRçFW‡D6öçFVçBÒ—4ÖVÖ&W ¢ò~ºÎ«{ŽÉÛŽÙYŽº›BØŠÎÙÎÙZÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBâÉXŽ«N«;ÂÉiÊ«ÒÉÙŽ«*ÎÉØ«;^«	Î¹	ŽÉkBÉèŽÈ«^¸¸Ž¸ºBâp¢¢6†ö–6RòØŠÎÙÂÉ˜Nº8Ã¢G¶6†ö–6WÒâ«+«;ÎÉ˜ØjºÉÛBÉ{NºŽÈ«^¸¸Ž¸ºBæ¢~ØŠÎÙÂÙ¸B«+«;ÎÉ˜ØjºÉÛBÉ{NºkÞ¸¸Ž¸ºBâs°¢&VæFW%&—fFTF—67W76–öâ‚“°§Ð ¦gVæ7F–öâ&VæFW$FVÖõ&W7VÇG2‡f—6–&ÆR’°¢6öç7BF&vWBÒFö7VÖVçBçVW'•6VÆV7F÷"‚r7÷7Ef÷FU&W7VÇG2r“°¢F&vWBç&WÆ6T6†–ÆG&Vâ‚“°¢F&vWBæ6Æ74Æ—7BçFövvÆR‚v†–FFVârÂf—6–&ÆR“°¢–b‚f—6–&ÆR’&WGW&ã°¢6öç7B&÷w2ÒÖVÖ&W%f÷FU&W7VÇG2ævWB†7F—fT—77VT–B’ÇÂµÓ°¢6öç7B6÷VçG2Òö&¦V7Bæg&öÔVçG&–W2‡&÷w2æÖ‚‡&÷r’Óâ·&÷ræ6†ö–6RÂçVÖ&W"‡&÷rçf÷FUö6÷VçB•Ò’“°¢6öç7BF÷FÂÒö&¦V7BçfÇVW2†6÷VçG2’ç&VGV6R‚‡7VÒÂfÇVR’Óâ7VÒ²fÇVRÂ“°¢6öç7BW&6VçBÒ†6†ö–6R’ÓâF÷FÂòÖF‚ç&÷VæB‚†6÷VçG5¶6†ö–6UÒÇÂ’¢òF÷FÂ’¢°¢6öç7B÷F–öç2ÒvWD—77VTFF†7F—fT—77VT–B“òçf÷FT÷F–öç2ÇÂ²~Ë
+ÎÈKrÂ~»	Ž¸ÈrÂ~ØÉ¸º‚»;NºY‚uÓ°¢F&vWBæ–ææW$…DÔÂÒÆF—b6Æ73Ò'&W7VÇBÖ†VF–ær#ãÇ7G&öæsîÙˆNÉêÂ«+«;ÃÂ÷7G&öæsãÇ7ãîËIÒG·F÷FÇÞÙÃÂ÷7ããÂöF—câG¶÷F–öç2æÖ†÷F–öãÓæÆF—b6Æ73Ò&÷F–öâ×&W7VÇB#ãÆF—cãÆ#âG¶W66U6—FUFW‡B†÷F–öâ—ÓÂö#ãÇ7ãâG¶6÷VçG5¶÷F–öåÒÇÂÞÙÂ+rG·W&6VçB†÷F–öâ—ÒSÂ÷7ããÂöF—cãÇ&öw&W72ÖƒÒ#"fÇVSÒ"G·W&6VçB†÷F–öâ—Ò"&–ÖÆ&VÃÒ"G¶W66U6—FUFW‡B†÷F–öâ—Ò#ãÂ÷&öw&W73ãÂöF—cæ’æ¦ö–â‚rr—ÓÇ6ÖÆÃî»*Ø8ØXÎÈªNØ«‚¸ùžÉX‚’ÙÎ«ÙZž«8NÉyØúÎÙZŽ¹
+È‰‚ÉèŽÈ«^¸¸Ž¸ºBâÊNË+BÉzÎºÉØB¸ÈÙÎÙYŽÊxÉX®È«^¸¸Ž¸ºBâ»	ŽÉŠÎºkÎÉËÎºÂÙZž«8N«^É˜¸ºNº[ÂÈ‰‚ÉèŽÈ«^¸¸Ž¸ºBãÂ÷6ÖÆÃæ° §Ð ¦gVæ7F–öâ&VæFW%öÆÄ6&G2‚’°¢6öç7BÆ—7BÒFö7VÖVçBçVW'•6VÆV7F÷"‚r67F—fUöÆÄÆ—7Br“°¢6öç7B6÷VçD&FvRÒFö7VÖVçBçVW'•6VÆV7F÷"‚ræ6÷VçB×–ÆÂr“°¢–b‚Æ—7B’&WGW&ã°¢6öç7BVçG&–W2Ò7F—fT—77VT–G2æÖ‚†–B’Óâ¶–BÂ—77VW5¶–EÕÒ’æf–ÇFW"‚…²Â—77VUÒ’Óâ&ööÆVâ†—77VR’“°¢6öç7BW66T‡FÖÂÒ‡fÇVR’Óâ7G&–ær‡fÇVRóòrr’ç&WÆ6R‚õ²cÃâ"uÒörÂ†6†&7FW"’Óâ‡²rbs¢rf×²rÂsÂs¢rfÇC²rÂsâs¢rfwC²rÂr"s¢rgV÷C²rÂ"r#¢rb33“²rÒ•¶6†&7FW%Ò“°¢Æ—7Bç&WÆ6T6†–ÆG&Vâ‚ââæVçG&–W2æÖ‚…¶–BÂ—77VUÒÂ–æFW‚’Óâ°¢6öç7B6&BÒFö7VÖVçBæ7&VFTVÆVÖVçB‚v'F–6ÆRr“°¢6öç7BF÷–4–BÒvWEW'6—7FVEF÷–5WV–B†–B“°¢6öç7B6÷fW"ÒF÷–4–BÓÓÒ7F÷'•–Æ÷EF÷–4–@¢ò²w7F÷'’×V&Æ–2×&öÆRçærrÂ~«;^ÊxËŽÉzÂ«yÎ»)NÉØB¸[ÎÉÙŽÙYŽ¸©B«;^«;RÙ¨ÎÉÙŽÈºBuÐ¢¢7F÷'•F÷–46÷fW'2ævWB‡F÷–4–B“°¢6öç7B÷F–öç2Ò—77VRçf÷FT÷F–öç3òæÆVæwF‚ò—77VRçf÷FT÷F–öç2¢²~Ë
+ÎÈKrÂ~»	Ž¸ÈuÓ°¢6öç7B†VFÆ–æRÒF÷–4–BÓÓÒ7F÷'•–Æ÷EF÷–4–Bò~«;^ÊxËŽÉzÎº[ÅÆîÊ	ÎÙYÎÙ[NÉ[ÂÙZ«˜Ãòr¢—77VRçF—FÆS°¢6öç7B6÷fW$6öçFVçBÒ6÷fW ¢òÆ–Ör7&3Ò&76WG2òG¶W66T‡FÖÂ†6÷fW%³Ò—Ò"ÇCÒ"G¶W66T‡FÖÂ†6÷fW%³Ò—Ò#æ ¢¢sÇ7â6Æ73Ò'öÆÂ×7F÷'’Ö6÷fW"ÖfÆÆ&6²"&–Ö†–FFVãÒ'G'VR#ãÂ÷7ãâs°¢6&Bæ6Æ74æÖRÒwöÆÂÖ6&BöÆÂÖ6&B×7F÷'’s°¢6&BæFF6WBæ—77VT–BÒ–C°¢6&Bæ–ææW$…DÔÂÒÆF—b6Æ73Ò'öÆÂ×F÷#ãÇ7â6Æ73Ò&Æ—fRÖÆ&VÂ#ãÆ“ãÂö“âÊxNÙh’ÊIÉÛ‚ØŠÎÙÂÆ#âGµ7G&–ær†–æFW‚²’çE7F'Bƒ"Âsr—ÒòG¶VçG&–W2æÆVæwF‡ÓÂö#ãÂ÷7ããÇ7â6Æ73Ò&FVFÆ–æR"FF×öÆÂÖFVFÆ–æSÒ"G¶W66T‡FÖÂ†–B—Ò#âG¶f÷&ÖEöÆÄFVFÆ–æR†—77VR—ÓÂ÷7ããÂöF—cãÆ6Æ73Ò'öÆÂ×7F÷'’Ö6÷fW""FFÖ÷VâÖ—77VSÒ"G¶W66T‡FÖÂ†–B—Ò"‡&VcÒ#ö—77VSÒG¶Væ6öFUU$”6ö×öæVçB†–B—Ò#âG¶6÷fW$6öçFVçGÓÇ7â6Æ73Ò'öÆÂ×7F÷'’Ö6÷fW"Ö÷fW&Æ’#ãÇ7ãîÙYÎ¸ˆŽÉy»;N¸©BÉøÊ	Â÷7ããÇ7G&öæsâG¶W66T‡FÖÂ††VFÆ–æR’ç&WÆ6R‚õÆâörÂsÆ'#âr—ÓÂ÷7G&öæsãÂ÷7ããÂöãÆF—b6Æ73Ò'öÆÂÖ&öG’öÆÂ×7F÷'’Ö&öG’#ãÆF—b6Æ73Ò'öÆÂÖÖWF#ãÇ7â6Æ73Ò&6FVv÷'’#âG¶W66T‡FÖÂ†—77VRæ6FVv÷'’—ÓÂ÷7ããÇ7ãîÙ[^ÈºÂÈJØ9ÓÂ÷7ããÂöF—câG·&VæFW%&VF&ÆU&w&‡2†—77VRæ–çG&òÂwöÆÂ×7VÖÖ'’r—ÓÇ6Æ73Ò'öÆÂ×7F÷'’×VW7F–öâ#î¸»žÈºÉÛN¹ÛÎº›BÉkN¹jBÈJØ9ÞÉØBÙZ«˜ÎÉ©CóÂ÷ãÆF—b6Æ73Ò'öÆÂ×7F÷'’Ö÷F–öç2"&öÆSÒ&w&÷W"&–ÖÆ&VÃÒ.ØŠÎÙÂÈJØ9ÞÊx#âG¶÷F–öç2æÖ‚†÷F–öâÂ÷F–öä–æFW‚’ÓâÆ'WGFöâG—SÒ&'WGFöâ"6Æ73Ò"G¶÷F–öä–æFW‚ÓÓÒòvf÷"r¢÷F–öä–æFW‚ÓÓÒòvv–ç7Br¢v÷F†W"wÒ"FFÖ†öÖR×f÷FSÒ"G¶W66T‡FÖÂ†÷F–öâ—Ò"FFÖ—77VRÖ–CÒ"G¶W66T‡FÖÂ†–B—Ò#âG¶W66T‡FÖÂ†÷F–öâ—ÓÂö'WGFöãæ’æ¦ö–â‚rr—ÓÂöF—cãÇ6Æ73Ò'öÆÂ×7F÷'’×7FGW2"&–ÖÆ—fSÒ'öÆ—FR#îºÎ«{ŽÉÛ‚Ù¸Bº™NÉÛŽÉyÈIÂ»	NºÂØŠÎÙÎÙZÈ‰‚ÉèŽÉkNÉ©BãÂ÷ãÆF—b6Æ73Ò'öÎ÷ç{h‘éì¶»§q«^vÂˆœÜÔ™\Ý[Ëœ]Y\žTÙ[XÝÜŠ	Ú[œ]˜ÚXÚÙY	ÊOË™›ØÝ\Ê
+NÂŸJNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ\ØÛÝ™\•ÜXÓ™]ÜÉÊOË˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È]™[OˆÂˆÛÛœÝ]ÛˆH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝÝ]\ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û”Ý]\ÉÊNÂˆ]Û‹™\ØX›YHYNÂˆÛÛœÝ[ÙHHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û“[ÙIÊK˜[YNÂˆÝ]\Ë^ÛÛ[H[ÙHOOH	ØÛÛ[][š]IÈÈ	û"é;"ç:¬!:ì¨;"©;b®;%ä;!';a¨:èh;!£;'«:éo;,/º¬è:¬íz¬':ã$ú® ;'a:¬ ;a¨;ef:¬è;'¢;"­zââ:âé8 )‰Èˆ	ú­kzà­;%®:èh; «;'f;-g:­ï:ìí:ãá;%ä;!';c$:âê;eh:éã;eg;!£;'«:éo;,/º¬è;'¢;"­zââ:âé8 )‰ÎÂˆžHÂˆÛÛœÝ™\Ý[H]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹™\ØÛÝ™\ŠØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û’Ù^]ÛÜ™	ÊK˜[YKØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û‘šY[	ÊK˜[YK[ÙJNÂˆYˆ
+[ÙHOOHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û“[ÙIÊK˜[YJH™]\›ŽÂˆ\ØÛÝ™\™Y™]ÜÈH™\Ý[˜\XÛ\È×NÂˆÙ[XÝYÜXÓ™]ÜË˜ÛX\Š
+NÂˆš[š\ÚÜXÔÙ[XÝ[Û‹™\ØX›YHYNÂˆÚÝÕÜXÔÙ[XÝ[ÛŠYJNÂˆœÜÑ\™XÝ[ÛœËœ™\XÙPÚ[™[Š
+NÂˆÛÛœÝÛÛ[Y[™]šY]ÈH][HOˆÂˆÛÛœÝ™]šY]ÈH][K˜ÛÛ[Y[™]šY]ÎÂˆYˆ
+[ÙHOOH	ØÛÛ[][š]IÊH™]\›ˆ	ÉÎÂˆYˆ
+™]šY]ÏËœÝ]\ÈOOH	Ü™XYIÊH™]\›ˆÛX[Ý›Û™Ï»)â:ë.:ì*{e©OÜÝ›Û™Ïˆ	Ù\ØØ\PYZ[’[
+™]šY]Ë™\™XÝ[ÛŠ_OÜÛX[ÛX[‰Ù\ØØ\PYZ[’[
+™]šY]ËšY]ÜËš›Ú[Š	ÈÈ	ÊJ_H0­È:¬íz¬':ã$ú® 	Ü™]šY]Ëœ™]šY]ÙYz¬':¬ ;a¨ÜÛX[˜Âˆ™]\›ˆ	ÏÛX[‰È
+È
+™]šY]ÏËœÝ]\ÈOOH	Û›×ÜÜ]	ÈÈ	ú¬íz¬':ã$ú® ;%ä;!':æ§:è-ûeg:ã :é¯{'a;fe{'n;ef;)à:ê®ûe¢;"­zââ:âé‰Èˆ	ú¬íz¬';&ä:ë.;'m:à¦:ã$ú® ;'a;-ªzí¡;g¢;'o{)à:ê®ûe¢;"­zââ:âé‰ÊH
+È	ÏÜÛX[‰ÎÂˆNÂˆÛÛœÝ›ÝÜÈH\ØÛÝ™\™Y™]ÜË›X\
+
+][K[™^
+HO‚ˆ]ˆÛ\ÜÏHÜXË[™]ÜËXÚÚXÙHX™[[œ]\OH˜ÚXÚØ›Þˆ˜[YOH‰Ú[™^HÜ[Ý›Û™Ï‰Ù\ØØ\PYZ[’[
+][K]J_OÜÝ›Û™ÏÛX[‰Ù\ØØ\PYZ[’[
+][KœÛÝ\˜ÙJ_IÛ[ÙHOOH	ØÛÛ[][š]IÈ	‰ˆ][K™\ØÜš\[ÛˆÈ	È0­È	È
+È\ØØ\PYZ[’[
+][K™\ØÜš\[ÛŠHˆ	ÉßOÜÛX[‰Ú][K™XÚ\Ú[ÛˆÈ	ÏÛX[»c$:âê;eh:¬¬;(%H0­È	È
+È\ØØ\PYZ[’[
+][K™XÚ\Ú[ÛŠH
+È	ÏÜÛX[‰Èˆ	ÉßIØÛÛ[Y[™]šY]Ê][J_OÜÜ[ÛX™[H™YH‰Ù\ØØ\PYZ[’[
+][K\›
+_Hˆ\™Ù]H—Ø›[šÈˆ™[H››ÛÜ[™\ˆ›Ü™Y™\œ™\ˆˆ\šXK[X™[H‰Ù\ØØ\PYZ[’[
+][K]J_H;&ä:ë.»&ä:ë.8¡¥ÏØOÙ]˜ˆ
+NÂˆœÜÔ™\Ý[Ëš[›™\’SH›ÝÜË›[™ÝˆÈ›ÝÜËœÛXÙJ
+Kš›Ú[Š	ÉÊH
+È
+›ÝÜË›[™ÝˆÈ]Z[ÏÝ[[X\žO»(ï;('	Ü›ÝÜË›[™ÝHz¬':ãe:ìí:®,ÜÝ[[X\žO‰Ü›ÝÜËœÛXÙJ
+Kš›Ú[Š	ÉÊ_OÙ]Z[Ï˜ˆ	ÉÊBˆˆ	Ï»(l:¬m;%ä:éçºâ¥;!£;'«:¬ ;%á»"­zââ:âéˆ:¬ ; â{%­:éo:ì%:¯®:¬l:à¦:âé:én:í¡;%o:èg:âé;"ç;"&;)ä{em;(ï;!.;&¥Ü‰ÎÂˆÝ]\Ë^ÛÛ[H	Û[ÙHOOH	ØÛÛ[][š]IÈÈ	ûa¨:èh;!£;'«	Èˆ	û-g:­ï:®,; «	ßH	Ù\ØÛÝ™\™Y™]ÜË›[™Ýz¬m0­È	Ê™\Ý[Ø\›š[™ÜÈ×JKš›Ú[Š	È0­È	Ê_XÂˆHØ]Ú
+\œ›ÜŠHÈÝ]\Ë^ÛÛ[H	û"&;)äH;"é;c*ˆ	È
+È\œ›Ü‹›Y\ÜØYÙNÈBˆš[˜[HÈ]Û‹™\ØX›YH˜[ÙNÈBŸJNÂ‚œœÜÔ™\Ý[ÏË˜Y]™[\Ý[™\Š	ØÚ[™ÙIË]™[OˆÂˆÛÛœÝ[œ]H]™[\™Ù]ÂˆYˆ
+Z[œ]›X]Ú\Ê	Ú[œ]Ý\OXÚXÚØ›ÞIÊJH™]\›ŽÂˆÛÛœÝ[™^H[X™\Š[œ]˜[YJNÂˆÛÛœÝ\XÛHH\ØÛÝ™\™Y™]ÜÖÚ[™^NÂˆYˆ
+X\XÛJH™]\›ŽÂˆYˆ
+[œ]˜ÚXÚÙY
+HÂˆYˆ
+Ù[XÝYÜXÓ™]ÜËœÚ^™HHJHÂˆ[œ]˜ÚXÚÙYH˜[ÙNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û”Ý]\ÉÊK^ÛÛ[H	û(ï;(':â¥;-g:ã z¬':®c;)à;!(;`ç{eh;"&;'¢;"­zââ:âé‰ÎÂˆ™]\›ŽÂˆBˆÛÛœÝÜ›Ý\HØÝ[Y[˜Ü™X]Q[[Y[
+	ÙšY[Ù]	ÊNÂˆÜ›Ý\š[›™\’SHYÙ[™‰Ù\ØØ\PYZ[’[
+\XÛK]J_OÛYÙ[™X™[»b+;dg;(':êªO[œ]]KY˜Y]]HX^[™ÝHŒˆXÙZÛ\H»&"ˆ;aí:­ï;fá; à{ «;.m;a¨K;)à:®":âí{eh:®c:à­;'o:âí{eh:®cÈ
+;!(;`çJHÛX™[X™[»)â:ë.:ì*{e©O^\™XH]KY˜YY\™XÝ[ÛˆX^[™ÝHŒˆ›ÝÜÏHŒˆÝ^\™XOÛX™[˜ÂˆÙ[XÝYÜXÓ™]ÜËœÙ]
+[™^È\XÛKÜ›Ý\JNÂˆœÜÑ\™XÝ[ÛœË˜\[™
+Ü›Ý\
+NÂˆYˆ
+\XÛK˜ÛÛ[Y[™]šY]ÏËœÝ]\ÈOOH	Ü™XYIÊHÂˆÜ›Ý\œ]Y\žTÙ[XÝÜŠ	ÖÙ]KY˜YY\™XÝ[Û—IÊK˜[YHH\XÛK˜ÛÛ[Y[™]šY]Ë™\™XÝ[ÛŽÂˆBˆH[ÙHÂˆÙ[XÝYÜXÓ™]ÜË™Ù]
+[™^
+OË™Ü›Ý\œ™[[Ý™J
+NÂˆÙ[XÝYÜXÓ™]ÜË™[]J[™^
+NÂˆBˆš[š\ÚÜXÔÙ[XÝ[Û‹™\ØX›YHÙ[XÝYÜXÓ™]ÜËœÚ^™HOOHÂŸJNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙÙ[™\˜]UÜXÐØ[™Y]\Ð]Û‰ÊOË˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+]™[
+HOˆÂˆÛÛœÝ]ÛˆH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝÝ]\ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û”Ý]\ÉÊNÂˆÛÛœÝ\HHÚ[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRSŽÂˆYˆ
+X\JHÈÝ]\Ë^ÛÛ[H	ú­ :é«;'¤Ý\X˜\ÙH;%ì:¬¬;'a:ê/;( ;fe{'n;em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆÛÛœÝ™]ÜÓ[ÙHHÉÛ™]ÜÉË	ØÛÛ[][š]I×Kš[˜ÛY\ÊØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û“[ÙIÊK˜[YJNÂˆYˆ
+™]ÜÓ[ÙH	‰ˆ\Ù[XÝYÜXÓ™]ÜËœÚ^™JHÈÝ]\Ë^ÛÛ[H	û-g:­ï:ìí:ãá:éo;"&;)ä{eg:ä©;(ï;(':éo;ef:à¦;'m; àH;!(;`ç{em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆÛÛœÝÙ[XÝY™]ÜÈH™]ÜÓ[ÙHÈË‹‹œÙ[XÝYÜXÓ™]ÜË˜[Y\Ê
+WK›X\
+
+Ø\XÛKÜ›Ý\JHOˆ
+Âˆ‹‹˜\XÛK˜Y]NˆÜ›Ý\œ]Y\žTÙ[XÝÜŠ	ÖÙ]KY˜Y]]WIÊK˜[YKˆ\™XÝ[ÛŽˆÜ›Ý\œ]Y\žTÙ[XÝÜŠ	ÖÙ]KY˜YY\™XÝ[Û—IÊK˜[YBˆJJHˆ[™Yš[™YÂˆÛÛœÝÜXÑšY[HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û‘šY[	ÊK˜[YNÂˆ]Û‹™\ØX›YHYNÈÝ]\Ë^ÛÛ[H	û!(;`ç{eg:ì*{"ç{'/:èg;)â:ë.:¬ï;!(;`ç{)à:éo:éã:äé:¬è;'¢;"­zââ:âé8 )‰ÎÂˆžHÂˆÛÛœÝ™\Ý[H]ØZ]\K™Ù[™\˜]JÈÜXÑšY[Ù[XÝY™]ÜËÙ[™\˜][Û“[ÙNˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û“[ÙIÊK˜[YKÜXÒÙ^]ÛÜ™ˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û’Ù^]ÛÜ™	ÊK˜[YKÛÝ\˜ÙU^ˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û”ÛÝ\˜ÙU^	ÊK˜[YKÛÝ\˜ÙU\›ˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û”ÛÝ\˜ÙU\›	ÊK˜[YKœšYYŽˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][ÛœšYY‰ÊK˜[YK^\Ý[™Õ]\ÎˆXÝ]™R\ÜÝYRYË›X\
+
+Y
+HOˆ\ÜÝY\ÖÚYOË]JK™š[\Š›ÛÛX[ŠHJNÂˆÝ]\Ë^ÛÛ[H;fá:ìí	Ü™\Ý[™Ù[™\˜]YÛÝ[z¬':éo;-¥:¬ ;e¢;"­zââ:âéˆ;)â:ë.0­û!(;`ç{)à0­ú¬ ; àH;dg;"ç;&`;,.:¬è;'¤:èã:éo;fe{'n;em;(ï;!.;&¥‰Ü™\Ý[™\ØÛÝ™\žUØ\›š[™ÜÏË›[™ÝÈˆ;'o:í :¬ ; â{%ä;"é;c*;ef;%ë;"&;)äzä';'¤:èã:éã; «;&ª{e¢;"­zââ:âéˆˆˆˆŸXÂˆ™[™\”™]šY]Ô]Y]YJ
+NÂˆHØ]Ú
+\œ›ÜŠHÂˆÝ]\Ë^ÛÛ[H; ç{!,{%ä;"é;c*;e¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÂˆHš[˜[HÈ]Û‹™\ØX›YH˜[ÙNÈBŸJNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜ™YÚ\Ý\“X[X[ÜXÐ]Û‰ÊOË˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+]™[
+HOˆÂˆÛÛœÝ]ÛˆH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝÝ]\ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û”Ý]\ÉÊNÂˆÛÛœÝ\HHÚ[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRSŽÂˆÛÛœÝ]HHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÕ]IÊK˜[YKš[J
+NÂˆÛÛœÝ[›ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÒ[›ÉÊK˜[YKš[J
+NÂˆÛÛœÝ˜XÝÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÑ˜XÝÉÊK˜[YKœÜ]
+	×‰ÊK›X\
+˜[YHOˆ˜[YKš[J
+JK™š[\Š›ÛÛX[ŠNÂˆÛÛœÝ›ÝSÜ[ÛœÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÓÜ[ÛœÉÊK˜[YKœÜ]
+	×‰ÊK›X\
+˜[YHOˆ˜[YK››Ü›X[^™J	Ó‘ÉÊKš[J
+JK™š[\Š›ÛÛX[ŠNÂˆÛÛœÝ›Ü•^HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÑ›Ü‰ÊK˜[YKš[J
+NÂˆÛÛœÝYØZ[œÝ^HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÐYØZ[œÝ	ÊK˜[YKš[J
+NÂˆÛÛœÝØ]YÛÜžHHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û‘šY[	ÊK˜[YNÂˆÛÛœÝ™\]Z\™YHÖÉû%b:¬m;(':êªIË]WKÉúì,:¬¯z¬ï;)â:ë.	Ë[›×KÉû,+;!,H:­ ;($	Ë›Ü•^KÉúì&:ã :­ ;($	ËYØZ[œÝ^WNÂˆÛÛœÝZ\ÜÚ[™ÈH™\]Z\™Y™š[™
+
+Ë˜[YWJHOˆ]˜[YJNÂˆYˆ
+Z\ÜÚ[™ÈØ]YÛÜžHOOH	û(!;,­:í¡;%o	È˜XÝË›[™Ýˆ˜XÝË›[™ÝˆÈ›ÝSÜ[ÛœË›[™Ýˆ›ÝSÜ[ÛœË›[™ÝˆJHÂˆÝ]\Ë^ÛÛ[HZ\ÜÚ[™ÈÈZ\ÜÚ[™ÖÌH
+È	û'a;'¡zè){em;(ï;!.;&¥‰ÈˆØ]YÛÜžHOOH	û(!;,­:í¡;%o	ÈÈ	û)à{($H;'¡zè)H;%b:¬m;'f:í¡;%o:éo;!(;`ç{em;(ï;!.;&¥‰Èˆ˜XÝË›[™Ýˆ˜XÝË›[™ÝˆÈÈ	û «;"é:æ$:â¥:¬ ;(%H;(l:¬m;'aŸŒú¬';'¡zè){em;(ï;!.;&¥‰Èˆ	ûb+;dg;!(;`ç{)à:â¥Ÿz¬';'¡zè){em;(ï;!.;&¥‰ÎÂˆ™]\›ŽÂˆBˆYˆ
+X\OË˜Ü™X]SX[X[
+HÈÝ]\Ë^ÛÛ[H	û)à{($H;'¡zè)H;( ;'©H:®,:â©{'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ;c¦;'m;)à:éo; â:èg:¬è;.j;em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆ]Û‹™\ØX›YHYNÂˆÝ]\Ë^ÛÛ[H	û)à{($H;'¤{!,{eg;(ï;(';.m:äç:éo:¬ ;a¨:ã :®,:êªzèg{%ä:äìzèg{ef:¬è;'¢;"­zââ:âé8 )‰ÎÂˆžHÂˆ]ØZ]\K˜Ü™X]SX[X[
+ÈØ]YÛÜžK]K[›Ë˜XÝË›ÝSÜ[ÛœË›Ü•^YØZ[œÝ^JNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÕ]IÊK˜[YHH	ÉÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÒ[›ÉÊK˜[YHH	ÉÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÑ˜XÝÉÊK˜[YHH	ÉÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÓÜ[ÛœÉÊK˜[YHH	ÉÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÑ›Ü‰ÊK˜[YHH	ÉÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX[X[ÜXÐYØZ[œÝ	ÊK˜[YHH	ÉÎÂˆÝ]\Ë^ÛÛ[H	û(ï;(';.m:äç;-";%b;'aÝ\X˜\ÙH:¬ ;a¨:ã :®,:êªzèg{%ä:äìzèg{e¢;"­zââ:âéˆ;"®{'n;(!;%ä:â¥:¬íz¬':ä&;)à;%b»"­zââ:âé‰ÎÂˆHØ]Ú
+\œ›ÜŠHÂˆÝ]\Ë^ÛÛ[H	û)à{($H;'¡zè)H;-";%b:äìzèg{%ä;"é;c*;e¢;"­zââ:âéˆ	È
+È\œ›Ü‹›Y\ÜØYÙNÂˆHš[˜[HÈ]Û‹™\ØX›YH˜[ÙNÈBŸJNÂ‚™[˜Ý[Ûˆ™[™\“Y[X™\œÕX›J
+HÂˆÛÛœÝ›ÙHHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\•X›P›ÙIÊNÂˆYˆ
+X›ÙJH™]\›ŽÂˆÛÛœÝ]Y\žHHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\”ÙX\˜Ú	ÊOË˜[YKš[J
+KÓÝÙ\Ø\ÙJ
+H	ÉÎÂˆÛÛœÝÝ]\ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\”Ý]\Ñš[\‰ÊOË˜[YH	û(!;,­	ÎÂˆÛÛœÝY[X™\œÈHYZ[“Ü\˜][ÛœË›Y[X™\œË™š[\Š
+Y[X™\ŠHOˆ
+Ý]\ÈOOH	û(!;,­	ÈY[X™\‹œÝ]\ÈOOHÝ]\ÊH	‰ˆ	ÛY[X™\‹›šXÚÛ˜[Y_H	ÛY[X™\‹šYXÓÝÙ\Ø\ÙJ
+Kš[˜ÛY\Ê]Y\žJJNÂˆ›ÙKš[›™\’SHY[X™\œË›X\
+
+Y[X™\ŠHOˆÝ›Û™Ï‰Ù\ØØ\PYZ[’[
+Y[X™\‹›šXÚÛ˜[YJ_OÜÝ›Û™ÏÛX[‰Ù\ØØ\PYZ[’[
+Y[X™\‹šY
+_OÜÛX[Ý‰Ù\ØØ\PYZ[’[
+Y[X™\‹š›Ú[™Y
+_OÝÜ[ˆÛ\ÜÏH˜YZ[‹\Ý]\È	ÛY[X™\‹œÝ]\ÈOOH	û(%{ àIÈÈ	ÜÝ]\ËYÛÛÙ	ÈˆY[X™\‹œÝ]\ÈOOH	Íû'o;(%{)à	ÈÈ	ÜÝ]\ËX›ØÚÙY	Èˆ	ÜÝ]\Ë]Ø\›‰ßH‰Ù\ØØ\PYZ[’[
+Y[X™\‹œÝ]\Ê_OÜÜ[Ý‰ÛY[X™\‹œ™\Üßz¬mÝÙ[XÝÛ\ÜÏH›Y[X™\‹\›ÛK\Ù[XÝˆ]K[Y[X™\‹\›ÛOH‰Ù\ØØ\PYZ[’[
+Y[X™\‹šY
+_Hˆ\šXK[X™[H‰Ù\ØØ\PYZ[’[
+Y[X™\‹›šXÚÛ˜[YJ_H:­£;egÜ[Ûˆ	È[Y[X™\‹œ›ÛHY[X™\‹œ›ÛHOOH	û'o:ì&;f£;&ä	ÈÈ	ÜÙ[XÝY	Èˆ	ÉßO»'o:ì&;f£;&äÛÜ[ÛÜ[Ûˆ	ÛY[X™\‹œ›ÛHOOH	û"è:è¬;f£;&ä	ÈÈ	ÜÙ[XÝY	Èˆ	ÉßO»"è:è¬;f£;&äÛÜ[ÛÜÙ[XÝÝÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ]Ûˆ]KXYZ[‹XXÝ[ÛHØ\›‹[Y[X™\ˆˆ]KZYH‰ÛY[X™\‹šYHº¬¯z¬èØ]Û]Ûˆ]KXYZ[‹XXÝ[ÛHœÝ\Ü[™[Y[X™\ˆˆ]KZYH‰ÛY[X™\‹šYHû'o;(%{)àØ]Û‰ÛY[X™\‹œÝ]\ÈOOH	Íû'o;(%{)à	ÈÈ]Ûˆ]KXYZ[‹XXÝ[ÛHœ™\ÝÜ™K[Y[X™\ˆˆ]KZYH‰ÛY[X™\‹šYH»(%{)à;em;('Ø]Û˜ˆ	ÉßOÝÝ˜
+Kš›Ú[Š	ÉÊH	ÏÛÛÜ[HˆˆÛ\ÜÏHX›KY[\Hº¬ ; âH:¬¬:¬ï:¬ ;%á»"­zââ:âéÝÝ‰ÎÂŸB‚™[˜Ý[Ûˆ™[™\YZ[”YÙJYÙHHÝ\œ™[YZ[”YÙJHÂˆÝ\œ™[YZ[”YÙHHYÙNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜ[
+	Ë˜YZ[‹[˜]‰ÊK™›Ü‘XXÚ
+
+]ÛŠHOˆ]Û‹˜Û\ÜÓ\ÝÙÙÛJ	ØXÝ]™IË]Û‹™]\Ù]˜YZ[”YÙHOOHYÙJJNÂˆÛÛœÝÛ˜]ÛÝ[HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛ˜]”ÛÛÝ[	ÊNÂˆYˆ
+Û˜]ÛÝ[
+HÛ˜]ÛÝ[^ÛÛ[HÝš[™ÊXÝ]™R\ÜÝYRYË›[™Ý
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛ˜]”[™[™ÐÛÝ[	ÊK^ÛÛ[HÝš[™ÊY]ÜšX[Ý]Kœ[™[™Ë›[™Ý
+NÂˆÛÛœÝ™\Ü˜]ˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÖÙ]KXYZ[‹\YÙOHœ™\ÜÈ—H›˜]‹X[\	ÊNÂˆYˆ
+™\Ü˜]ŠH™\Ü˜]‹^ÛÛ[HÝš[™ÊYZ[“Ü\˜][ÛœËœ™\ÜË™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	úëî:¬ ;a¨	ÊK›[™Ý
+NÂˆÛÛœÝ[œ]Z\žS˜]ˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÖÙ]KXYZ[‹\YÙOHš[œ]Z\šY\È—H‰ÊNÂˆYˆ
+[œ]Z\žS˜]ŠH[œ]Z\žS˜]‹^ÛÛ[HÝš[™ÊYZ[“Ü\˜][ÛœËš[œ]Z\šY\Ë™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	û&a:èã	ÊK›[™Ý
+NÂˆÛÛœÝ\™\“˜]ˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÖÙ]KXYZ[‹\YÙOHœ\™\œÚ\È—H‰ÊNÂˆYˆ
+\™\“˜]ŠH\™\“˜]‹^ÛÛ[HÝš[™ÊYZ[“Ü\˜][ÛœËœ\™\œÚ\Ë™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	û&a:èã	ÊK›[™Ý
+NÂˆÛÛœÝÜXÓ˜]ˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛ˜]•ÜXÔÝYÙÙ\Ý[ÛÛÝ[	ÊNÂˆYˆ
+ÜXÓ˜]ŠHÜXÓ˜]‹^ÛÛ[HÝš[™ÊYZ[“Ü\˜][ÛœËÜXÔÝYÙÙ\Ý[ÛœË™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	ú¬ ;a¨:ã :®,	ÊK›[™Ý
+NÂˆÛÛœÝ[Ó˜]ˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛ˜]“Ü[•[ÐÛÝ[	ÊNÂˆYˆ
+[Ó˜]ŠH[Ó˜]‹^ÛÛ[HÝš[™ÊYZ[“Ü\˜][ÛœË›Ü[•[ÔÜÝË™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	ú¬íz¬'	ÊK›[™Ý
+NÂˆÛÛœÝÛÛ[HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[”YÙPÛÛ[	ÊNÂˆYˆ
+YÙHOOH	Ü™]šY]ÜÉÊHÈ™[™\”™]šY]Ô]Y]YJ
+NÈ™]\›ŽÈBˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[”™]šY]ÕÛÜšÙ›ÝÉÊK˜Û\ÜÓ\Ý˜Y
+	ÚY[‰ÊNÂˆÛÛ[˜Û\ÜÓ\Ýœ™[[Ý™J	ÚY[‰ÊNÂˆYˆ
+YÙHOOH	ÝÚ]˜]Ø[ÉÊHÈ™[™\•Ú]˜]Ø[ÊÛÛ[
+NÈ™]\›ŽÈBˆÛÛœÝ]\Ý]Y]HË‹‹™Y]ÜšX[Ý]Kš\ÝÜžK›X\
+
+[žJHOˆ
+ÈXÝ[ÛŽˆ;%b:¬m	Ù[žKœÝ]\ßX\™Ù]ˆ[žK]K]ˆ[žK˜]JJK‹‹˜YZ[“Ü\˜][ÛœË˜]Y]KœÛÜ
+
+KŠHOˆ™]È]J‹˜]
+HH™]È]JK˜]
+JKœÛXÙJJNÂˆÛÛœÝ]Y]›ÝÜÈH
+[šY\ÊHOˆ[šY\Ë›[™ÝÈ[šY\Ë›X\
+
+[žJHOˆ]ˆÛ\ÜÏH˜XÝ]š]K\›ÝÈÜ[ˆÛ\ÜÏH˜XÝ]š]KYÝÜÜ[]Ý›Û™Ï‰Ù\ØØ\PYZ[’[
+[žK˜XÝ[ÛŠ_H0­È	Ù\ØØ\PYZ[’[
+[žK\™Ù]
+_OÜÝ›Û™ÏÛX[‰Ù\ØØ\PYZ[’[
+[žK›Ü\˜]Üˆ	û&­;& H;c®;)äIÊ_H0­È	Û™]È]J[žK˜]
+KÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_IÙ[žKœ™X\ÛÛˆÈ0­È	Ù\ØØ\PYZ[’[
+[žKœ™X\ÛÛŠ_Xˆ	ÉßOÜÛX[Ù]Ù]˜
+Kš›Ú[Š	ÉÊHˆ	ÏÛ\ÜÏHX›KY[\H»%a;)àH;&­;& H:®,:èg{'m;%á»"­zââ:âéÜ‰ÎÂˆÛÛœÝXY\ˆH
+^YXœ›ÝË]K\ØÜš\[Û‹XÝ[ÛˆH	ÉÊHOˆ]ˆÛ\ÜÏH˜YZ[‹\YÙKZXY[™È]Ü[ˆÛ\ÜÏHœÙXÝ[Û‹ZÚXÚÙ\ˆ‰Ù^YXœ›ÝßOÜÜ[O‰Ý]_OÚO‰Ù\ØÜš\[ÛŸOÜÙ]‰ØXÝ[ÛŸOÙ]˜ÂˆYˆ
+YÙHOOH	ØÛÛ[X]]ÛX][Û‰ÊHÂˆÛÛœÝ\ÜÝYRYH\ÝÜžKœÝ]OËœ›Û[Ò\ÜÝYRYÂˆÛÛœÝ\ÜÝYHH\ÜÝYRY	‰ˆÙ]\ÜÝYQ]J\ÜÝYRY
+NÂˆYˆ
+Z\ÜÝYJHÈ™[™\YZ[”YÙJ	ÜÛÉÊNÈ™]\›ŽÈBˆÛÛ[š[›™\’SH]ÛˆÛ\ÜÏHX›KXXÝ[Ûˆˆ\OH˜]Ûˆˆ]KXYZ[‹\YÙOHœÛÈ¸¡¤;b+;dg:­ :é«Ø]Û‚ˆ	ÚXY\Š	Ô“ÓSÕSÓ‰Ë\ØØ\PYZ[’[
+\ÜÝYK]JK	û'm;%b:¬m;'f;,a:á$:ìá;-";%b;&";%oz¬ï:ì';e¢H:¬¬:¬ï:éo;fe{'n;ejzââ:âé‰Ë]ˆÛ\ÜÏHœÛ\›Û[ËXXÝ[ÛœÈ]ÛˆÛ\ÜÏHœš[X\žKX]Ûˆˆ\OH˜]Ûˆˆ]K\Û\›Û[ÏH‰Ù\ØØ\PYZ[’[
+\ÜÝYRY
+_H» â;fczìí;-";%b:éã:äé:®,Ø]Ûˆ]ÛˆÛ\ÜÏHœš[X\žKX]Ûˆˆ\OH˜]Ûˆˆ]K\Û[˜]™\‹Y˜YH‰Ù\ØØ\PYZ[’[
+\ÜÝYRY
+_Hºá);'m:ì¡:î%:èg:­î;-";%b:éã:äé:®,Ø]ÛÙ]˜
+_BˆÙXÝ[ÛˆÛ\ÜÏH˜YZ[‹XØ\™]ˆYH˜ÛÛ[]]ÛX][Û”›ÛÝˆ]KZ\ÜÝYKZYH‰Ù\ØØ\PYZ[’[
+\ÜÝYRY
+_H»fczìí:®,:èg{'a:í¢:çë;&):â¥;)${'¡zââ:âéÜÙ]ÜÙXÝ[Û˜ÂˆÚ[™ÝË”ÒTÑSÓ—ÐÓÓ•S•ÐUUÓPUSÓË›ØYÛÛ[Ê
+NÂˆ™]\›ŽÂˆH[ÙHYˆ
+YÙHOOH	Ø\K\Ù][™ÜÉÊHÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÐTH	ˆÒS“‘SÑUS‘ÔÉË	ÐTH;!);(%IË	û «;'m;b®:®,:â©z¬ï:éâ;/ ;c!H;,a:á$;%ì:¬¬;'a:í¡:é«;em:­ :é«;ejzââ:âéˆ;`©;&`;a¨;`l;'`;!':ì¡;%ä;%e;f.;fe;em:ìí:­ ;ejzââ:âé‰Ê_OÙXÝ[ÛˆÛ\ÜÏH˜YZ[‹XØ\™]ˆYH˜\TÙ][™ÜÔ›ÛÝ»%ì:¬¬; à{`ç:éo;fe{'n;ef:¬è;'¢;"­zââ:âéÜÙ]ÜÙXÝ[Û˜ÂˆÚ[™ÝË”ÒTÑSÓ—ÐÓÓ•S•ÐUUÓPUSÓËœ™[™\\TÙ][™ÜÊ
+NÂˆ™]\›ŽÂˆH[ÙHYˆ
+YÙHOOH	ÛÝ™\šY]ÉÊHÂˆÛÛœÝÜ[”™\ÜÈHYZ[“Ü\˜][ÛœËœ™\ÜË™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	úëî:¬ ;a¨	ÊK›[™ÝÂˆÛÛœÝ[˜[œÝÙ\™YHYZ[“Ü\˜][ÛœËš[œ]Z\šY\Ë™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	úëî:âízìà	ÊK›[™ÝÂˆÛÛœÝÜ[”\™\œÈHYZ[“Ü\˜][ÛœËœ\™\œÚ\Ë™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	û&a:èã	ÊK›[™ÝÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÓÔTUSÓ”ÈÕ‘T•’QUÉË	û&­;& H:ã ;"ç:ìí:äç	Ë	û&):â¦;'f;.é:ë©:ââ;bì;f!;fjz¬ï;&¬;!(;,¦:é«;eh;%ázë-:éo;fe{'n;ef;!.;&¥‰Ë	ÏÜ[ˆÛ\ÜÏHÙ^KY]H”Ý\X˜\ÙH;&­;& H:ãl;'m;a,ÜÜ[‰Ê_O]ˆÛ\ÜÏH›Ý™\šY]Ë[Y]šXÜÈ]ÛˆÛ\ÜÏH›Ý™\šY]Ë[Y]šXÈˆ]KXYZ[‹\YÙOH›Y[X™\œÈÜ[»-'H;f£;&ä;"&ÜÜ[Ý›Û™Ï‰ÛY[X™\•Ý[ÛÝ[ÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_OÛX[ºê¡OÜÛX[ÜÝ›Û™Ï[O»'n;)§H;f£;&ä;e!:èg;ea;)äz¬áÙ[OO»f£;&ä:­ :é«8¡¤ÚOØ]Û]ÛˆÛ\ÜÏH›Ý™\šY]Ë[Y]šXÈˆ]KXYZ[‹\YÙOHœÛÈÜ[»)á;e¢H;)${'n;b+;dgÜÜ[Ý›Û™Ï‰ØXÝ]™R\ÜÝYRYË›[™ÝOÛX[º¬mÜÛX[ÜÝ›Û™Ï[OŒÌ;'o;&­;& H0­È;"®{'n;"çÌ:¬';'(;)àÙ[OO»b+;dg:­ :é«8¡¤ÚOØ]Û]ÛˆÛ\ÜÏH›Ý™\šY]Ë[Y]šXÈ][[Ûˆˆ]KXYZ[‹\YÙOHœ™]šY]ÜÈÜ[º¬ ;a¨;ehRH;%b:¬mÜÜ[Ý›Û™Ï‰ÙY]ÜšX[Ý]Kœ[™[™Ë›[™ÝOÛX[º¬mÜÛX[ÜÝ›Û™Ï[Oº­ :é«;'¤;"®{'n;(!;%ä:â¥:¬íz¬':ä&;)à;%b»'cÙ[OO»%b:¬m:¬ ;a¨8¡¤ÚOØ]Û]ÛˆÛ\ÜÏH›Ý™\šY]Ë[Y]šXÈˆ]KXYZ[‹\YÙOHš[œ]Z\šY\ÈÜ[»f£;&ä:ë.;'f;(${"&ÜÜ[Ý›Û™Ï‰ØYZ[“Ü\˜][ÛœËš[œ]Z\šY\Ë›[™ÝOÛX[º¬mÜÛX[ÜÝ›Û™Ï[Oºëî:âízìà	Ý[˜[œÝÙ\™Yz¬mÙ[OOºë.;'f;fe{'n8¡¤ÚOØ]Û]ÛˆÛ\ÜÏH›Ý™\šY]Ë[Y]šXÈˆ]KXYZ[‹\YÙOHœ\™\œÚ\ÈÜ[»(';g-:ë.;'f;(${"&ÜÜ[Ý›Û™Ï‰ØYZ[“Ü\˜][ÛœËœ\™\œÚ\Ë›[™ÝOÛX[º¬mÜÛX[ÜÝ›Û™Ï[Oºëî;&a:èã	ÛÜ[”\™\œßz¬mÙ[OO»(';g-:¬ ;a¨8¡¤ÚOØ]Û]ÛˆÛ\ÜÏH›Ý™\šY]Ë[Y]šXÈ][[Ûˆˆ]KXYZ[‹\YÙOHœ™\ÜÈÜ[ºëî:¬ ;a¨;"è:¬èÜÜ[Ý›Û™Ï‰ÛÜ[”™\ÜßOÛX[º¬mÜÛX[ÜÝ›Û™Ï[Oºêª;&¥p­ûf$;&);dg;f!;"è:¬è;cë;ejÙ[OO»"è:¬è;,¦:é«8¡¤ÚOØ]ÛÙ]ÙXÝ[ÛˆÛ\ÜÏH˜YZ[‹XØ\™ˆ]K]Ù^K]˜Y™šXÈÝ[OH›X\™Ú[‹]ÜŒM]ˆÛ\ÜÏH˜YZ[‹XØ\™ZXY[™È»&):â¦:ì*zë.;'¤ÚÝ›Û™È]K]š\Ú]]Ý[¸ %ÜÝ›Û™ÏÙ]Û\ÜÏH˜YZ[‹Y›ÛÝ›ÝH»eg:­kH;"ç:¬!:®,;) 0­È:î#:ço;&¬;( :ìá;ef:èê;,ªÈ;'(;'¡OÜÏ»'(;'¡H:¬¯zègÚÏ]ˆÛ\ÜÏH˜XÝ]š]K[\Ýˆ]K]š\Ú]\]È\šXK[]™OHœÛ]Hºì*zë.;a­z¬á:éo:í¢:çë;&):â¥;)${'¡zââ:âéÙ]ÜÙXÝ[Û]ˆÛ\ÜÏH›Ý™\šY]ËXÛÛ[[œÈÙXÝ[ÛˆÛ\ÜÏH˜YZ[‹XØ\™]ˆÛ\ÜÏH˜YZ[‹XØ\™ZXY[™È]Ü[ˆÛ\ÜÏHœÙXÝ[Û‹ZÚXÚÙ\ˆ“‘QQÈUS•SÓÜÜ[ºê/;( ;fe{'n;eh;%ázë-ÚÙ]Ù]]ÛˆÛ\ÜÏHœš[Üš]K[[šÈˆ]KXYZ[‹\YÙOHœ™]šY]ÜÈÜ[ˆÛ\ÜÏHœš[Üš]K[X\šÈ¸§)ÜÜ[Ü[Ý›Û™ÏRH;-¥;,§;%b:¬m:¬ ;a¨ÜÝ›Û™ÏÛX[‰ÙY]ÜšX[Ý]Kœ[™[™Ë›[™Ýz¬m0­È;-§;,¦;&`;%¤{.(H:­ ;($;'a;fe{'n;ef:¬è;"®{'nÜÛX[ÜÜ[¸¡¤ØØ]Û]ÛˆÛ\ÜÏHœš[Üš]K[[šÈˆ]KXYZ[‹\YÙOHœ™\ÜÈÜ[ˆÛ\ÜÏHœš[Üš]K[X\šÈ[™Ù\ˆ¸¦¤OÜÜ[Ü[Ý›Û™Ï»f£;&ä;"è:¬è:¬ ;a¨ÜÝ›Û™ÏÛX[‰ÛÜ[”™\Üßz¬m0­È:êª;&¥p­ûf$;&)0­úãá:ì,;"è:¬è:ã :®,ÜÛX[ÜÜ[¸¡¤ØØ]Û]ÛˆÛ\ÜÏHœš[Üš]K[[šÈˆ]KXYZ[‹\YÙOHš[œ]Z\šY\ÈÜ[ˆÛ\ÜÏHœš[Üš]K[X\šÈ¸§"OÜÜ[Ü[Ý›Û™Ïºëî:âízìà:ë.;'fÜÝ›Û™ÏÛX[‰Ý[˜[œÝÙ\™Yz¬m0­È;(${"&;"';'/:èg;fe{'nÜÛX[ÜÜ[¸¡¤ØØ]Û]ÛˆÛ\ÜÏHœš[Üš]K[[šÈˆ]KXYZ[‹\YÙOHœ\™\œÚ\ÈÜ[ˆÛ\ÜÏHœš[Üš]K[X\šÈ¸¥áÏÜÜ[Ü[Ý›Û™Ï»(';g-:ë.;'f;fe{'nÜÝ›Û™ÏÛX[‰ÛÜ[”\™\œßz¬m0­È;f$zè)H;(';%b:¬ ;a¨ÜÛX[ÜÜ[¸¡¤ØØ]ÛÜÙXÝ[ÛÙXÝ[ÛˆÛ\ÜÏH˜YZ[‹XØ\™]ˆÛ\ÜÏH˜YZ[‹XØ\™ZXY[™È]Ü[ˆÛ\ÜÏHœÙXÝ[Û‹ZÚXÚÙ\ˆ”‘PÑS•PÕU’UOÜÜ[»-g:­ï;&­;& H:®,:ègOÚÙ]]Ûˆ]KXYZ[‹\YÙOH˜]Y]»(!;,­:ìí:®,8¡¤Ø]ÛÙ]]ˆÛ\ÜÏH˜XÝ]š]K[\Ý‰Ø]Y]›ÝÜÊ]\Ý]Y]
+_OÙ]ÜÙXÝ[ÛÙ]˜Âˆ›ÚY™[™\•Ù^U˜Y™šXÊÛÛ[œ]Y\žTÙ[XÝÜŠ	ÖÙ]K]Ù^K]˜Y™šX×IÊJNÂˆH[ÙHYˆ
+YÙHOOH	Ü™]šY]ÜÉÊHÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[”YÙPÛÛ[	ÊK˜Û\ÜÓ\Ý˜Y
+	ÚY[‰ÊNÂˆ™[™\”™]šY]Ô]Y]YJ
+NÂˆ™]\›ŽÂˆH[ÙHYˆ
+YÙHOOH	ÜÛÉÊHÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÔÓPSQÑSQS•	Ë	ûb+;dg:­ :é«	Ë;)á;e¢H;)${'n;%b:¬m	ØXÝ]™R\ÜÝYRYË›[™Ýz¬m0­È;%b:¬m:ìá:èg:ìí:­ :æ$:â¥; «{(':éo;!(;`ç{eh;"&;'¢;"­zââ:âé˜
+_O]ˆÛ\ÜÏHX›K]ÛÛ˜\ˆÜ[»)á;e¢H;)$H‰ØXÝ]™R\ÜÝYRYË›[™ÝOØº¬mÜÜ[[œ]YHœÛÙX\˜ÚˆXÙZÛ\H»b+;dg;(':êªH:¬ ; âHˆ\šXK[X™[H»b+;dg:¬ ; âHˆÏÙ]]ˆÛ\ÜÏH˜YZ[‹]X›K]Ü˜\X›HÛ\ÜÏH˜YZ[‹]X›HXY»(ï;('Ýºí¡;%oÝ» à{`çÝ»-§;,¦Ýº­ :é«ÝÝÝXY›ÙO‰ØXÝ]™R\ÜÝYRYË›X\
+
+Y
+HOˆÈÛÛœÝ][HH\ÜÝY\ÖÚYNÈ™]\›ˆÝ›Û™Ï‰Ù\ØØ\PYZ[’[
+][K]J_OÜÝ›Û™ÏÛX[‰Ù›Ü›X]ÛXY[™J][J_H:éâ:¬$0­È;)á;e¢H;)$OÜÛX[Ý‰Ù\ØØ\PYZ[’[
+][K˜Ø]YÛÜžJ_OÝÜ[ˆÛ\ÜÏH˜YZ[‹\Ý]\ÈÝ]\ËYÛÛÙ»)á;e¢H;)$OÜÜ[Ý‰Ù\ØØ\PYZ[’[
+][KœÛÝ\˜ÙJ_OÝ]ˆÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ]Ûˆ]K\Û\›Û[Ë[X[˜YÙOH‰Ù\ØØ\PYZ[’[
+Y
+_HˆÛ\ÜÏHX›KXXÝ[Ûˆ»fczìí:­ :é«Ø]Û]Ûˆ]K\Û[X[˜YÙ[Y[H˜\˜Ú]™Hˆ]KZYH‰Ù\ØØ\PYZ[’[
+Y
+_HˆÛ\ÜÏHX›KXXÝ[Ûˆ»)à:à§;b+;dg:èg;'m:ãæOØ]Û]Ûˆ]K\Û[X[˜YÙ[Y[H™[]Hˆ]KZYH‰Ù\ØØ\PYZ[’[
+Y
+_HˆÛ\ÜÏHX›KXXÝ[Ûˆ[™Ù\‹XXÝ[ÛˆˆÝ[OH˜ÛÛÜŽˆØMÍØNØ›Ü™\‹XÛÛÜŽˆÙXYXØH» «{('Ø]ÛÙ]]Ûˆ\OH˜]ÛˆˆÛ\ÜÏHX›KXXÝ[Ûˆˆ]KX™]K][OH‰Ù\ØØ\PYZ[’[
+Y
+_H»f£;&ä0­ÐRH;)äz¬á:ìí:®,Ø]Û]ˆÛ\ÜÏHœÛ\›Û[Ë\Ý]\Èˆ›ÛOHœÝ]\Èˆ]KX™]K][K\™\Ý[Ù]]ˆÛ\ÜÏHœÛ\›Û[Ë\Ý]\Èˆ]K\›Û[Ë\Ý]\ÏH‰Ù\ØØ\PYZ[’[
+Y
+_H»fczìí; à{`ç;fe{'n;)$OÙ]ÝÝ˜ÈJKš›Ú[Š	ÉÊ_OÝ›ÙOÝX›OÙ]Û\ÜÏH˜YZ[‹Y›ÛÝ›ÝH¸ &;)à:à§;b+;dg:èg;'m:ãæx &{'`:¬íz¬';b+;dg:êªzèg{%ä;!':à­:é«:¬è:ìí:­ ;ej;%ä:àª:®`zââ:âéˆ8 &; «{('8 &zâ¥; «;&ª{'¤;fe:êm:¬ï:¬ ; â{&ªH;c¦;'m;)à;%ä;!':à­:é¯zââ:âéˆ;"®{'n:ä'Ý\X˜\ÙH;%b:¬m;'`;!':ì¡;%ä;( ;'©zä&:êl;!':ì¡;'¤{%áH;"ç;&­;& H:®,:ègzãá:àª;"­zââ:âéÜ˜ÂˆÚ[™ÝË”ÒTÑSÓ—ÐÓÓ•S•ÐUUÓPUSÓË›ØYÛÛ[Ê
+NÂˆH[ÙHYˆ
+YÙHOOH	Ø\˜Ú]™IÊHÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÔTÕÓÓ•‘T”ÐUSÓ”ÉË	û)à:à§;b+;dg:ìí:­ ;ej	Ë	û(¡zèã:ä';b+;dg;'f:¬¬:¬ï;&`;a¨:èh;'a;fe{'n;ejzââ:âéˆ:ìí:­ :®,:¬!;'m;)à:à§;b+;dg:â¥;'oz®,;(!;&ª{'/:èg;dg;"ç:ä*zââ:âé‰Ê_O]ˆÛ\ÜÏH˜\˜Ú]™K[\ÝYZ[‹X\˜Ú]™K[\ÝˆYH˜YZ[\˜Ú]™S\ÝÙ]˜ÂˆÛÛœÝYZ[“\ÝHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[\˜Ú]™S\Ý	ÊNÂˆÛÛœÝ\˜Ú]™T›ÝÜÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØ\˜Ú]™TYÙS\Ý	ÊNÂˆYˆ
+YZ[“\Ý	‰ˆ\˜Ú]™T›ÝÜÊHYZ[“\Ýœ™\XÙPÚ[™[Š‹‹–Ë‹‹˜\˜Ú]™T›ÝÜË˜Ú[™[—K›X\
+
+›ÝÊHOˆ›ÝË˜ÛÛ™S›ÙJYJJJNÂˆYˆ
+YZ[“\Ý	‰ˆXYZ[“\Ý˜Ú[™[‹›[™Ý
+HYZ[“\Ýš[›™\’SH	Ï]ˆÛ\ÜÏH˜ÛÛ[][š]KY[\Hºìí:­ :ä';b+;dg:¬ ;%á»"­zââ:âéÙ]‰ÎÂˆH[ÙHYˆ
+YÙHOOH	ÛY[X™\œÉÊHÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÐÓÓSUS’UHQSP‘T”ÉË	ûf£;&ä:­ :é«	Ë	ûf£;&ä:ìá;"è:¬è;'m:è)z¬ï;(';'«; à{`ç:éo; ­;c­:ìí:¬è;ea;&¥;eg;(l;.f:éo:®,:èg{ejzââ:âé‰Ê_O]ˆÛ\ÜÏH›Y[X™\‹\Ý[[X\žHÜ[»f£;&ä‰ÛY[X™\•Ý[ÛÝ[ÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_zê¡OØÜÜ[Ü[»(%{ àH‰ØYZ[“Ü\˜][ÛœË›Y[X™\œË™š[\Š
+JHOˆKœÝ]\ÈOOH	û(%{ àIÊK›[™Ýzê¡OØÜÜ[Ü[»(ï;'f0­û(%{)à‰ØYZ[“Ü\˜][ÛœË›Y[X™\œË™š[\Š
+JHOˆKœÝ]\ÈOOH	û(%{ àIÊK›[™Ýzê¡OØÜÜ[Ù]]ˆÛ\ÜÏHX›K]ÛÛ˜\ˆ[œ]YH›Y[X™\”ÙX\˜ÚˆXÙZÛ\Hºââzá);'¡:æ$:â¥;f£;&ä:ì¢;f.:¬ ; âHˆ\šXK[X™[H»f£;&ä:¬ ; âHˆÏÙ[XÝYH›Y[X™\”Ý]\Ñš[\ˆÜ[Û»(!;,­ÛÜ[ÛÜ[Û»(%{ àOÛÜ[ÛÜ[Ûº¬ ;a¨;)$OÛÜ[ÛÜ[Û»(ï;'fÛÜ[ÛÜ[Ûû'o;(%{)àÛÜ[ÛÜÙ[XÝÙ]]ˆÛ\ÜÏH˜YZ[‹]X›K]Ü˜\X›HÛ\ÜÏH˜YZ[‹]X›HXY»f£;&äÝº¬ ;'¡{'oÝ» à{`çÝ»"è:¬èÝº­£;egÝ»(l;.fÝÝÝXY›ÙHYH›Y[X™\•X›P›ÙHÝ›ÙOÝX›OÙ]Û\ÜÏH˜YZ[‹Y›ÛÝ›ÝH»(';'«;(l;.f;%ä:â¥:­k;,­;( {'n;&­;& H; «;'(:éo:àª:®,:¬è;f£;&ä;%ä:¬£;%b:à­;eh;'m;'f;(':®,;(";,*:éo;(':¬í{ef;!.;&¥Ü˜Âˆ™[™\“Y[X™\œÕX›J
+NÂˆH[ÙHYˆ
+YÙHOOH	Ü™\ÜÉÊHÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÔÐQ‘UH	ˆSÑTUSÓ‰Ë	û"è:¬è0­ú¬£;"ç:® :­ :é«	Ë	û"è:¬è:éézço{'a;fe{'n;ef:¬è:¬£;"ç:® :¬ï;f£;&ä;%ä:¬ z¬ H:îa:è`;eg;(l;.f:éo;( {&ª{ef;!.;&¥‰Ê_O]ˆÛ\ÜÏH›[Ù\˜][Û‹YÝZY[˜ÙHÝ›Û™Ïº¬ ;a¨:®,;) ÜÝ›Û™ÏÜ[ºîa;c$;'f:¬«:¬ï;'n:¬ªH:êª:ãá{'a:­k:í¡;ef:¬è;dg;f!;'f:éézçop­úì&:ìí{!,p­ûe/;em;(%zãá:éo; ­;e`:ä©; «;'(:éo:®,:èg{ejzââ:âéÜÜ[Ù]]ˆÛ\ÜÏHœ™\Ü[\Ý‰ØYZ[“Ü\˜][ÛœËœ™\ÜË›X\
+
+™\Ü
+HOˆ\XÛHÛ\ÜÏHœ™\ÜXØ\™]ˆÛ\ÜÏHœ™\ÜXØ\™]ÜÜ[ˆÛ\ÜÏHœ™\Ü\™X\ÛÛˆ‰Ù\ØØ\PYZ[’[
+™\Üœ™X\ÛÛŠ_OÜÜ[Ü[ˆÛ\ÜÏH˜YZ[‹\Ý]\È	Ü™\ÜœÝ]\ÈOOH	úëî:¬ ;a¨	ÈÈ	ÜÝ]\Ë]Ø\›‰Èˆ	ÜÝ]\ËYÛÛÙ	ßH‰Ù\ØØ\PYZ[’[
+™\ÜœÝ]\Ê_OÜÜ[Ù]‰Ü™\ÜœÜÝ]HÈÛ\ÜÏHœ™\ÜY[Øš™XÝ»"è:¬è:ã ; àH:® ˆ	Ù\ØØ\PYZ[’[
+™\ÜœÜÝ]J_OÜ˜ˆ	ÉßO‰Ù\ØØ\PYZ[’[
+™\ÜœÝ[[X\žJ_OÚ‰Ù\ØØ\PYZ[’[
+™\Ü˜\™XJ_H0­È;'¤{!,{'¤	Ù\ØØ\PYZ[’[
+™\Ü›šXÚÛ˜[YJ_H0­È;"è:¬è	Ü™\Ü˜ÛÝ[z¬m0­È:¬£;"ç:® 	Ù\ØØ\PYZ[’[
+™\ÜœÜÝÝ]\Ê_OÜ]Z[ÈÛ\ÜÏHœ™\ÜY]Z[Ý[[X\žO»"è:¬è:éézçoz¬ï:¬ ;a¨;%b:à­ÜÝ[[X\žO»"è:¬è:ä';&ä:ë.;'`;"ç;%ì;fe:êm;%ä;!';'o:í :¬ :è);(.;'¢;"­zââ:âéˆ;%gºä©:ã ;fe:ì&:ìíH;%ë:í :ã ; à{'m:ä';f£;&ä;'f;!):ê¡z¬ï:®,;(m;&­;& H:®,:èg{'a;ej:®æ;fe{'n;eg:ä©;(l;.f;ef;!.;&¥ˆ;'m;&";"ç:ãl;'m;a,;%ä:â¥;"é;(';f£;&ä:¬£;"ç:ë/;'m;cë;ej:ä&;%­;'¢;)à;%b»"­zââ:âéÜÙ]Z[Ï]ˆÛ\ÜÏHœ™\ÜXXÝ[ÛœÈ]Ûˆ]KXYZ[‹XXÝ[ÛH™\ÛZ\ÜË\™\Üˆ]KZYH‰Ü™\ÜšYH»'!:ì&;%a:âæØ]Û‰Ü™\ÜœÜÝÝ]\ÈOOH	ú¬íz¬'	ÈÈ]Ûˆ]KXYZ[‹XXÝ[ÛHœ™\ÝÜ™K\ÜÝˆ]KZYH‰Ü™\ÜšYHº¬£;"ç:® :ìíz­kØ]Û˜ˆ]Ûˆ]KXYZ[‹XXÝ[ÛHšYK\ÜÝˆ]KZYH‰Ü™\ÜšYHº¬£;"ç:® ;"*:®`Ø]Û]Ûˆ]KXYZ[‹XXÝ[ÛH™[]K\ÜÝˆ]KZYH‰Ü™\ÜšYH» «{(';,¦:é«Ø]Û˜O]ÛˆÛ\ÜÏH™[™Ù\‹XXÝ[Ûˆˆ]KXYZ[‹XXÝ[ÛHœÝ\Ü[™[Y[X™\ˆˆ]KZYH‰Ù\ØØ\PYZ[’[
+™\Ü›Y[X™\’Y
+_H»f£;&ä;(';'«:¬ ;a¨Ø]ÛÙ]Ø\XÛO˜
+Kš›Ú[Š	ÉÊ_OÙ]˜ÂˆH[ÙHYˆ
+YÙHOOH	Ú[œ]Z\šY\ÉÈYÙHOOH	Ü\™\œÚ\ÉÊHÂˆÛÛœÝ\Ò[œ]Z\žHHYÙHOOH	Ú[œ]Z\šY\ÉÎÈÛÛœÝ][\ÈH\Ò[œ]Z\žHÈYZ[“Ü\˜][ÛœËš[œ]Z\šY\ÈˆYZ[“Ü\˜][ÛœËœ\™\œÚ\ÎÂˆÛÛ[š[›™\’SH	ÚXY\Š\Ò[œ]Z\žHÈ	ÔÕTÔ•S“Ö	Èˆ	ÔT•‘T”ÒTÉË\Ò[œ]Z\žHÈ	ûf£;&ä:ë.;'f	Èˆ	û(';g-:ë.;'f	Ë\Ò[œ]Z\žHÈ	û(${"&:à­;&ª{'a;fe{'n;ef:¬è:âízìà;)á;e¢H; à{`ç:éo:­ :é«;ef;!.;&¥‰Èˆ	ûf$zè)H:êª{( z¬ï:®,:ã ;fª:¬ï:éo;fe{'n;ef:¬è:à­:í :¬ ;a¨; à{`ç:éo:®,:èg{ef;!.;&¥‰Ê_O]ˆÛ\ÜÏHX›K]ÛÛ˜\ˆÜ[»(!;,­‰Ú][\Ë›[™ÝOØº¬m;(${"&ÜÜ[Ù[XÝYHš[˜›ÞÝ]\Ñš[\ˆÜ[Û»(!;,­ÛÜ[ÛÜ[Ûºëî:âízìàÛÜ[ÛÜ[Ûºâízìà;)$OÛÜ[ÛÜ[Ûºëî;fe{'nÛÜ[ÛÜ[Ûº¬ ;a¨;)$OÛÜ[ÛÜ[Û»&a:èãÛÜ[ÛÜÙ[XÝÙ]]ˆÛ\ÜÏH˜YZ[‹]X›K]Ü˜\X›HÛ\ÜÏH˜YZ[‹]X›HXY»(${"&:à­;&ªOÝºí¡:éfÝºìí:à®; «:ç£Ý»(${"&;"ç:¬ OÝ» à{`ç0­û,¦:é«ÝÝÝXY›ÙO‰Ú][\Ë›X\
+
+][JHOˆÝ›Û™Ï‰Ù\ØØ\PYZ[’[
+][K]J_OÜÝ›Û™ÏÛX[»(${"&:ì¢;f.	Ù\ØØ\PYZ[’[
+][KšY
+_OÜÛX[]Z[ÈÛ\ÜÏHš[˜›Þ[Y\ÜØYÙHÝ[[X\žO»(${"&:à­;&ªIÚ][Kœ™\HÈ	È0­È:âízìàúêe:êª;fe{'n	Èˆ	È:ìí:®,	ßOÜÝ[[X\žO‰Ù\ØØ\PYZ[’[
+][K›Y\ÜØYÙH	ú®,;(m;"ç;%ì:ë.;'f;'f; à{!.:ìî:ë.;'¡zââ:âé‰Ê_OÜ‰Ú][Kœ™\HÈÛ\ÜÏHœØ]™Y\™\H»&­;& H:âízìà0­úêe:êªØ‰Ù\ØØ\PYZ[’[
+][Kœ™\J_OÜ˜ˆ	ÉßOÙ]Z[ÏÝ‰Ù\ØØ\PYZ[’[
+][K\J_OÝ‰Ù\ØØ\PYZ[’[
+][KœÙ[™\Š_OÝ‰Ù\ØØ\PYZ[’[
+][Kœ™XÙZ]™Y
+_OÝÜ[ˆÛ\ÜÏH˜YZ[‹\Ý]\ÈÝ]\Ë]Ø\›ˆ‰Ù\ØØ\PYZ[’[
+][KœÝ]\Ê_OÜÜ[]ˆÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ]Ûˆ]KXYZ[‹XXÝ[ÛHœ›ÙÜ™\ÜËIÜYÙ_Hˆ]KZYH‰Ú][KšYHº¬ ;a¨;"ç;'¤OØ]Û]Ûˆ]KXYZ[‹XXÝ[ÛH‰Ú\Ò[œ]Z\žHÈ	Ü™\KZ[œ]Z\šY\ÉÈˆ	Û›ÝK\\™\œÚ\ÉßHˆ]KZYH‰Ú][KšYH‰Ú\Ò[œ]Z\žHÈ	úâízìà;ef:®,	Èˆ	úà­:í :êe:êª	ßOØ]Û]Ûˆ]KXYZ[‹XXÝ[ÛH˜ÛÛ\]KIÜYÙ_Hˆ]KZYH‰Ú][KšYH»&a:èã;,¦:é«Ø]ÛÙ]ÝÝ˜
+Kš›Ú[Š	ÉÊ_OÝ›ÙOÝX›OÙ]˜ÂˆH[ÙHYˆ
+YÙHOOH	Ø[››Ý[˜Ù[Y[ÉÊHÂˆÛÛœÝY]HYZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[Ë™š[™
+
+][JHOˆ][KšYOOHY][™Ð[››Ý[˜Ù[Y[Y
+NÂˆÛÛœÝØ]YÛÜšY\ÈHË‹‹›™]ÈÙ]
+Éû&­;& H;&ä;.fIË	û'm;&ªH;%b:à­	Ë	û"è:¬è;&`;(';'«	Ë	ûb+;dg;%b:à­	Ë	û%b;(!:¬ï:¬';'n;(%zìí	Ë	û!':îa;"©;!£;"çIË	û!':îa;"©:¬í{)à	ËY]Ë˜Ø]YÛÜžWK™š[\Š›ÛÛX[ŠJWNÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÔP“PÈS‘“Ô“PUSÓ‰Ë	ú¬í{)à; «;ekH:­ :é«	Ë	ú¬£;"ç;eh:¬í{)à:éo;'¤{!,{ef:¬è; «;&ª{'¤;fe:êm:án;-§:¬ï; àzâê:¬è;(%{'a:­ :é«;ejzââ:âé‰Ê_O]ˆÛ\ÜÏH˜YZ[‹X[››Ý[˜Ù[Y[[^[Ý]›Ü›HÛ\ÜÏH˜[››Ý[˜Ù[Y[YY]ÜˆˆYH˜[››Ý[˜Ù[Y[Y]Üˆ‰ÙY]È	ú¬í{)à;"&;(%IÈˆ	û â:¬í{)à;'¤{!,IßOÚX™[›ÜH˜[››Ý[˜Ù[Y[]H»(':êªOÛX™[[œ]YH˜[››Ý[˜Ù[Y[]Hˆ˜[YOH]HˆX^[™ÝHŒLˆ™\]Z\™Y˜[YOH‰Ù\ØØ\PYZ[’[
+Y]Ë]H	ÉÊ_HˆXÙZÛ\Hº¬í{)à;(':êªH‹ÏX™[›ÜH˜[››Ý[˜Ù[Y[Ø]YÛÜžHºí¡:éfÛX™[Ù[XÝYH˜[››Ý[˜Ù[Y[Ø]YÛÜžHˆ˜[YOH˜Ø]YÛÜžH‰ØØ]YÛÜšY\Ë›X\
+Ø]YÛÜžHOˆÜ[Ûˆ	ÙY]Ë˜Ø]YÛÜžHOOHØ]YÛÜžHÈ	ÜÙ[XÝY	Èˆ	ÉßO‰Ù\ØØ\PYZ[’[
+Ø]YÛÜžJ_OÛÜ[Û˜
+Kš›Ú[Š	ÉÊ_OÜÙ[XÝX™[›ÜH˜[››Ý[˜Ù[Y[Ý[[X\žHºêªzègH;&¥;%oOÛX™[[œ]YH˜[››Ý[˜Ù[Y[Ý[[X\žHˆ˜[YOHœÝ[[X\žHˆX^[™ÝHŒNˆ™\]Z\™Y˜[YOH‰Ù\ØØ\PYZ[’[
+Y]ËœÝ[[X\žH	ÉÊ_HˆXÙZÛ\Hºêªzègz¬ï; àzâê:¬í{)à;%ä:ìí;'o;eg;)!;&¥;%oH‹ÏX™[›ÜH˜[››Ý[˜Ù[Y[›ÙHºìî:ë.ÛX™[^\™XHYH˜[››Ý[˜Ù[Y[›ÙHˆ˜[YOH˜›ÙHˆ™\]Z\™YXÙZÛ\Hº¬í{)à:à­;&ª{'a;'¡zè){ef;!.;&¥‰Ù\ØØ\PYZ[’[
+Y]Ë˜›ÙH	ÉÊ_OÝ^\™XOX™[Û\ÜÏH˜[››Ý[˜Ù[Y[XÚXÚÈ[œ]\OH˜ÚXÚØ›Þˆ˜[YOHœ[›™Yˆ	ÙY]Ëœ[›™YÈ	ØÚXÚÙY	Èˆ	ÉßKÏˆ; àzâê:¬í{)à:èg:¬è;(%OÛX™[]ˆÛ\ÜÏH˜[››Ý[˜Ù[Y[YY]Ü‹XXÝ[ÛœÈ]ÛˆÛ\ÜÏHœš[X\žKX]Ûˆˆ\OHœÝX›Z]‰ÙY]È	û"&;(%H;( ;'©IÈˆ	û( ;'©{ef:¬è:¬£;"ç	ßOØ]Û‰ÙY]È	Ï]Ûˆ\OH˜]Ûˆˆ]KX[››Ý[˜Ù[Y[XXÝ[ÛH˜Ø[˜Ù[YY]»-ê;!£Ø]Û‰Èˆ	ÉßOÙ]Û\ÜÏH˜YZ[‹Y›ÛÝ›ÝHº¬£;"ç:ä':¬í{)à:â¥; «;&ª{'¤;fe:êm; àzâê;eg;)!:¬í{)à;&`:¬í{)à:êªzèg{%ä:ì%:èg:ì&;& zä*zââ:âéÜÙ›Ü›OÙXÝ[ÛˆÛ\ÜÏH˜[››Ý[˜Ù[Y[XYZ[‹[\ÝºäìzègH:¬í{)à	ØYZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[Ë›[™Ýz¬mÚ‰ÖË‹‹˜YZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[×KœÛÜ
+
+KŠHOˆ™]È]J‹˜Ü™X]Y]
+K[™]È]JK˜Ü™X]Y]
+JK›X\
+
+][JHOˆ\XÛHÛ\ÜÏH˜[››Ý[˜Ù[Y[XYZ[‹Z][HÝ›Û™Ï‰Ù\ØØ\PYZ[’[
+][K]J_OÜÝ›Û™ÏÛX[‰Ù\ØØ\PYZ[’[
+][K˜Ø]YÛÜžJ_H0­È	Ú][KœX›\ÚYÈ	ú¬£;"ç;)$IÈˆ	úà­:é¯	ßIÚ][Kœ[›™YÈ	È0­È; àzâê:¬è;(%IÈˆ	ÉßOÜÛX[]ˆÛ\ÜÏH˜[››Ý[˜Ù[Y[\›ÝËXXÝ[ÛœÈ]Ûˆ]KX[››Ý[˜Ù[Y[XXÝ[ÛH™Y]ˆ]KZYH‰Ù\ØØ\PYZ[’[
+][KšY
+_H»"&;(%OØ]Û]Ûˆ]KX[››Ý[˜Ù[Y[XXÝ[ÛHÙÙÛK\X›\Úˆ]KZYH‰Ù\ØØ\PYZ[’[
+][KšY
+_H‰Ú][KœX›\ÚYÈ	ú¬£;"ç:à­:é«:®,	Èˆ	ú¬£;"ç;ef:®,	ßOØ]Û]Ûˆ]KX[››Ý[˜Ù[Y[XXÝ[ÛHÙÙÛK\[ˆˆ]KZYH‰Ù\ØØ\PYZ[’[
+][KšY
+_H‰Ú][Kœ[›™YÈ	ú¬è;(%H;em;('	Èˆ	û àzâê:¬è;(%IßOØ]Û]Ûˆ\OH˜]ÛˆˆÛ\ÜÏH™[™Ù\‹XXÝ[Ûˆˆ]KX[››Ý[˜Ù[Y[XXÝ[ÛH™[]Hˆ]KZYH‰Ù\ØØ\PYZ[’[
+][KšY
+_H» «{('Ø]ÛÙ]Ø\XÛO˜
+Kš›Ú[Š	ÉÊ_OÜÙXÝ[ÛÙ]˜ÂˆH[ÙHYˆ
+YÙHOOH	ÝÜXË\ÝYÙÙ\Ý[ÛœÉÊHÂˆÛÛœÝ[™[™ÈHYZ[“Ü\˜][ÛœËÜXÔÝYÙÙ\Ý[ÛœË™š[\Š
+][JHOˆ][KœÝ]\ÈOOH	ú¬ ;a¨:ã :®,	ÊNÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÐÓÓSUS’UHQUÔ’PS	Ë	û'm;&ª{'¤;(ï;(';(';%b	Ë:¬ ;a¨:ã :®,	Ü[™[™Ë›[™Ýz¬m0­ÈM{'o:éâ:¬$0­È;"é;(';f£;&äL:ê¡H:êª{dg
+_O]ˆÛ\ÜÏH›[Ù\˜][Û‹YÝZY[˜ÙHÝ›Û™Ïº¬ ;a¨:®,;) ÜÝ›Û™ÏÜ[ºéâ:¬$;"ç:êª{dg:éo:âë;!,{eg;(';%b;'`;%b:¬m;fá:ìí:èg;'¤:ãæH:äìzègzä*zââ:âéˆ:éâ:¬$;fá{'o;%b;%ä;,a;`çH;%ë:í :éo;%b:à­;ef;!.;&¥ÜÜ[Ù]]ˆÛ\ÜÏHÜXËXYZ[‹[\Ý‰ØYZ[“Ü\˜][ÛœËÜXÔÝYÙÙ\Ý[ÛœË›X\
+
+][JHOˆ\XÛHÛ\ÜÏHÜXËXYZ[‹XØ\™]ˆÛ\ÜÏHÜXËXYZ[‹]ÜÜ[ˆÛ\ÜÏH˜[››Ý[˜Ù[Y[XØ]YÛÜžH‰Ù\ØØ\PYZ[’[
+][K˜Ø]YÛÜžJ_OÜÜ[Ü[ˆÛ\ÜÏH˜YZ[‹\Ý]\È	Ú][KœÝ]\ÈOOH	ú¬ ;a¨:ã :®,	ÈÈ	ÜÝ]\Ë]Ø\›‰Èˆ][KœÝ]\ÈOOH	ûc®;)äH:¬ ;a¨;)$IÈÈ	ÜÝ]\ËYÛÛÙ	Èˆ	ÉßH‰Ù\ØØ\PYZ[’[
+][KœÝ]\Ê_OÜÜ[Ù]‰Ù\ØØ\PYZ[’[
+][K]J_OÚ‰Ù\ØØ\PYZ[’[
+][Kœ˜][Û˜[J_OÜ]ˆÛ\ÜÏHœÝYÙÙ\Ý[Û‹X˜[[˜ÙH»,+;!,H:­ ;($Ø‰Ù\ØØ\PYZ[’[
+][K™›Ü•^
+_OÜºì&:ã :­ ;($Ø‰Ù\ØØ\PYZ[’[
+][K˜YØZ[œÝ^
+_OÜÙ]ÛX[»(';%b	Ù\ØØ\PYZ[’[
+][KœÙ[™\ˆ	û'mzê¡IÊ_H0­È:­ ;"ë	Ú][Kš[\™\ÝÛÝ[zê¡HÈ:êª{dgL:ê¡IÚ][Kœ]X[YšYY]È	È0­È;%b:à­:®,;eg	È
+È™]È]J]Kœ\œÙJ][Kœ]X[YšYY]
+H
+ÈH
+ˆ
+KÓØØ[Q]TÝš[™Ê	ÚÛËRÔ‰ÊHˆ	ÉßH0­È	Û™]È]J][K˜Ü™X]Y]
+KÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_IÜØY™RÕ\›
+][KœÛÝ\˜ÙU\›
+HÈ0­ÈH™YH‰Ù\ØØ\PYZ[’[
+ØY™RÕ\›
+][KœÛÝ\˜ÙU\›
+J_Hˆ\™Ù]H—Ø›[šÈˆ™[H››ÛÜ[™\ˆ›Ü™Y™\œ™\ˆ»-§;,¦;fe{'n8¡¥ÏØO˜ˆ	È0­È;,.:¬è;-§;,¦;%á»'c	ßOÜÛX[‰Ú][Kœ™]šY]Ó›ÝHÈº¬ ;a¨:êe:êªˆ	Ù\ØØ\PYZ[’[
+][Kœ™]šY]Ó›ÝJ_OÜ˜ˆ	ÉßIÚ][KœÝ]\ÈOOH	ú¬ ;a¨:ã :®,	ÈÈ]ˆÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ]Ûˆ]KXYZ[‹Z[\Hœ™]šY]ÜÈ»%b:¬m;fá:ìí:¬ ;a¨Ø]ÛÙ]˜ˆ	ÉßOØ\XÛO˜
+Kš›Ú[Š	ÉÊH	Ï]ˆÛ\ÜÏH˜ÛÛ[][š]KY[\Hºäìzègzä';(';%b;'m;%á»"­zââ:âéÙ]‰ßOÙ]˜ÂˆH[ÙHYˆ
+YÙHOOH	Ù\ØÝ\ÜÚ[Û‹[X[˜YÙ[Y[	ÊHÂˆÛÛœÝÝX›Z]YÜÝÈHYZ[‘\ØÝ\ÜÚ[Û”ÜÝË›X\
+][OOŠË‹‹š][K\ÜÝYU]Nš\ÜÝY\ÖÚ][Kš\ÜÝYRYOË]_	û'm;"¢;a¨:èh	ßJJNÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÑTÐÕTÔÒSÓˆ‘U’QUÉË	û'm;"¢;a¨:èh:® 	Ë	û'm;&ª{'¤:¬ ;'¤{!,{eg;,+:ì&:® 0­û)â:ë.0­û'¤:èã0­û(%{(%H;&¥;,«{'a;fe{'n;ef:¬è:¬£;"ç; à{`ç:éo:­ :é«;ejzââ:âé‰Ê_O]ˆÛ\ÜÏH›[Ù\˜][Û‹YÝZY[˜ÙHÝ›Û™Ïº¬ ;a¨:®,;) ÜÝ›Û™ÏÜ[»(ï;'©H:îa;c$;'`;eâ;&ª{ef:¬è;'n:¬ªH:¬íz¬ªp­ûf$;&)0­ú¬';'n;(%zìí:án;-§;'`;(';eg;ejzââ:âéˆ;"è:¬è;%ë:í ;&`:ìá:¬':èg;(l;.f; «;'(:éo:®,:èg{ef:¬è;"*:®-:® ;'`:¬ ;a¨;fá:ìíz­k;eh;"&;'¢;"­zââ:âéÜÜ[Ù]]ˆÛ\ÜÏHÜXËXYZ[‹[\Ý‰ÜÝX›Z]YÜÝË›X\
+
+][JHOˆÈÛÛœÝY[ˆHYZ[“Ü\˜][ÛœËšY[‘\ØÝ\ÜÚ[Û”ÜÝËš[˜ÛY\Ê][KšY
+HYZ[“Ü\˜][ÛœËœ™\ÜËœÛÛYJ
+™\Ü
+HOˆ™\Üš\ÜÝYRYOOH][Kš\ÜÝYRY	‰ˆ™\ÜœÜÝYOOH][KšY	‰ˆ™\ÜœÜÝÝ]\ÈOOH	ú¬íz¬'	ÊNÈÛÛœÝÚ[™H
+ÈÜ[š[ÛŽˆ	û'¡{'©H:® 	Ë]Y\Ý[ÛŽˆ	û)â:ë.	ËÛÝ\˜ÙNˆ	û'¤:èã	ËÛÜœ™XÝ[ÛŽˆ	û(%{(%H;&¥;,«IÈJVÚ][KšÚ[™	ÛÜ[š[Û‰×NÈ™]\›ˆ\XÛHÛ\ÜÏHÜXËXYZ[‹XØ\™]ˆÛ\ÜÏHÜXËXYZ[‹]ÜÜ[ˆÛ\ÜÏH˜[››Ý[˜Ù[Y[XØ]YÛÜžH‰Ù\ØØ\PYZ[’[
+Ú[™
+_OÜÜ[Ü[ˆÛ\ÜÏH˜YZ[‹\Ý]\È	ÚY[ˆÈ	ÜÝ]\Ë]Ø\›‰Èˆ	ÜÝ]\ËYÛÛÙ	ßH‰ÚY[ˆÈ	û"*:®`	Èˆ	ú¬íz¬'	ßOÜÜ[Ù]ÛX[‰Ù\ØØ\PYZ[’[
+][Kš\ÜÝYU]J_H0­È	Ù\ØØ\PYZ[’[
+][KœÝ[˜ÙJ_H0­È	Ù\ØØ\PYZ[’[
+][K˜]]Üˆ	û,.;%ë;'¤	Ê_H0­È	Û™]È]J][K˜Ü™X]Y]]K››ÝÊ
+JKÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_OÜÛX[‰Ù\ØØ\PYZ[’[
+][K]J_OÚ‰Ù\ØØ\PYZ[’[
+][K˜ÛÛ[
+_OÜ]ˆÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ]Ûˆ]KY\ØÝ\ÜÚ[Û‹XXÝ[ÛH‰ÚY[ˆÈ	Ü™\ÝÜ™IÈˆ	ÚYIßHˆ]KZ\ÜÝYKZYH‰Ù\ØØ\PYZ[’[
+][Kš\ÜÝYRY
+_Hˆ]KZYH‰Ù\ØØ\PYZ[’[
+][KšY
+_H‰ÚY[ˆÈ	ú¬£;"ç:® :ìíz­k	Èˆ	ú¬£;"ç:® ;"*:®`	ßOØ]ÛÙ]Ø\XÛO˜ÈJKš›Ú[Š	ÉÊH	Ï]ˆÛ\ÜÏH˜ÛÛ[][š]KY[\H»%a;)àH;'m;&ª{'¤:¬ ;'¤{!,{eg;'m;"¢;a¨:èh:® ;'m;%á»"­zââ:âéÙ]‰ßOÙ]˜ÂˆH[ÙHYˆ
+YÙHOOH	ÛÜ[‹][ÉÊHÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÐÓÓSUS’UHSÑTUSÓ‰Ë	û'¤;'(:¬£;"ç;c$:­ :é«	Ë	ú¬íz¬'; à{`ç;&`;"è:¬è:à­;%ë{'a; ­;c­:ìí:¬è:¬£;"ç:® ;(l;.f:éo:­ :é«;ejzââ:âé‰Ê_O]ˆÛ\ÜÏH›[Ù\˜][Û‹YÝZY[˜ÙHÝ›Û™Ï»&­;& H:®,;) ÜÝ›Û™ÏÜ[»'m;&ª{'¤;b+;dg:èg;(';'«;ef;)à;%b»"­zââ:âéˆ;"è:¬è:éézço{'a;fe{'n;ef:¬è:¬&{'`:®,;) ;'/:èg:¬£;"ç:ë/;"*:®`0­úìíz­k;%ë:í :éo:¬¬;(%{ejzââ:âéÜÜ[Ù]]ˆÛ\ÜÏHÜXËXYZ[‹[\Ý‰ÖË‹‹˜YZ[“Ü\˜][ÛœË›Ü[•[ÔÜÝ×KœÛÜ
+
+KŠHOˆ™]È]J‹˜Ü™X]Y]
+K[™]È]JK˜Ü™X]Y]
+JK›X\
+
+][JHOˆ\XÛHÛ\ÜÏHÜXËXYZ[‹XØ\™]ˆÛ\ÜÏHÜXËXYZ[‹]ÜÜ[ˆÛ\ÜÏH˜[››Ý[˜Ù[Y[XØ]YÛÜžH‰Ù\ØØ\PYZ[’[
+][K˜Ø]YÛÜžJ_OÜÜ[Ü[ˆÛ\ÜÏH˜YZ[‹\Ý]\È	Ú][KœÝ]\ÈOOH	ú¬íz¬'	ÈÈ	ÜÝ]\ËYÛÛÙ	Èˆ	ÜÝ]\Ë]Ø\›‰ßH‰Ù\ØØ\PYZ[’[
+][KœÝ]\Ê_OÜÜ[Ù]‰Ù\ØØ\PYZ[’[
+][K]J_OÚ‰Ù\ØØ\PYZ[’[
+][K˜›ÙJ_OÜÛX[‰Ù\ØØ\PYZ[’[
+][K˜]]ÜŠ_H0­È	Û™]È]J][K˜Ü™X]Y]
+KÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_H0­È:ã$ú® 	Ê][K˜ÛÛ[Y[È×JK›[™Ýz¬'0­È;"è:¬è	ØYZ[“Ü\˜][ÛœËœ™\ÜË™š[\Š
+™\Ü
+HOˆ™\Üš\ÜÝYRYOOH	ÛÜ[‹][ÉÈ	‰ˆ™\ÜœÜÝYOOH][KšY
+K›[™Ýz¬mÜÛX[]Z[ÈÛ\ÜÏHœ™\ÜY]Z[Ý[[X\žOºã$ú® ;fe{'nÜÝ[[X\žO‰Ê][K˜ÛÛ[Y[È×JK›X\
+
+ÛÛ[Y[
+HOˆ‰Ù\ØØ\PYZ[’[
+ÛÛ[Y[˜]]ÜŠ_OØˆ	Ù\ØØ\PYZ[’[
+ÛÛ[Y[^
+_OÜ˜
+Kš›Ú[Š	ÉÊH	Ïºäìzègzä':ã$ú® ;'m;%á»"­zââ:âéÜ‰ßOÙ]Z[Ï]ˆÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ]Ûˆ]K[Ü[‹][ËXXÝ[ÛH‰Ú][KœÝ]\ÈOOH	ú¬íz¬'	ÈÈ	ÚYIÈˆ	Ü™\ÝÜ™IßHˆ]KZYH‰Ù\ØØ\PYZ[’[
+][KšY
+_H‰Ú][KœÝ]\ÈOOH	ú¬íz¬'	ÈÈ	ú¬£;"ç:® ;"*:®`	Èˆ	ú¬£;"ç:® :ìíz­k	ßOØ]Û]Ûˆ]KXYZ[‹\YÙOHœ™\ÜÈ»"è:¬è;ej:ìí:®,Ø]ÛÙ]Ø\XÛO˜
+Kš›Ú[Š	ÉÊH	Ï]ˆÛ\ÜÏH˜ÛÛ[][š]KY[\H»%a;)àH;'¤;'(;a¨:èh:® ;'m;%á»"­zââ:âéÙ]‰ßOÙ]˜ÂˆH[ÙHÂˆÛÛœÝ]Y][šY\ÈHË‹‹™Y]ÜšX[Ý]Kš\ÝÜžK›X\
+
+[žJHOˆ
+ÈXÝ[ÛŽˆ;%b:¬m	Ù[žKœÝ]\ßX\™Ù]ˆ[žK]K™X\ÛÛŽˆ[žKœ™\XÙY]HÈ:­d;,­:ä&;%­:ìí:­ ˆ	Ù[žKœ™\XÙY]_Xˆ	ÉËÜ\˜]ÜŽˆ	û&­;& H:­ :é«;'¤	Ë]ˆ[žK˜]JJK‹‹˜YZ[“Ü\˜][ÛœË˜]Y]NÂˆÛÛ[š[›™\’SH	ÚXY\Š	ÐUQUÑÉË	û&­;& H:®,:ègIË	ûf£;&ä;(';'«:¬£;"ç:® ;(l;.f;%b:¬m;"®{'n:¬ï:¬è:¬'H:ë.;'f; à{`ç:ìà:¬¯H:®,:èg{'¡zââ:âé‰Ê_O]ˆÛ\ÜÏH˜]Y]Yš[\œÈÜ[»-g:­ï;,¦:é«:à­;%ëH	Ø]Y][šY\Ë›[™Ýz¬mÜÜ[]ÛˆYH™^Ü]Y]]Ûˆº®,:ègH:à­:è):ì&ú®,Ø]ÛÙ]]ˆÛ\ÜÏH˜]Y][\Ý‰Ø]Y]›ÝÜÊ]Y][šY\Ë›[™ÝÈ]Y][šY\Èˆ]\Ý]Y]
+_OÙ]˜ÂˆBŸB‚˜ÛÛœÝYZ[XÝ[Û‘X[ÙÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÉÊNÂ˜ÛÛœÝYZ[XÝ[Û‘X[ÙÑ›Ü›HHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÑ›Ü›IÊNÂ˜ÛÛœÝYZ[XÝ[Û‘X[ÙÕ^HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÕ^	ÊNÂ›]š[š\ÚYZ[XÝ[Û‘X[ÙÈH[Â‚™[˜Ý[Ûˆ™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]KY\ÜØYÙK[š]X[˜[YOIÉËÛÛ™š\›SX™[Iû( ;'©IËÛÛ™š\›SÛ›OY˜[Ù_JHÂˆYˆ
+XYZ[XÝ[Û‘X[ÙÈXYZ[XÝ[Û‘X[ÙÑ›Ü›HXYZ[XÝ[Û‘X[ÙÕ^
+H™]\›ˆ›ÛZ\ÙKœ™\ÛÛ™J[
+NÂˆYˆ
+š[š\ÚYZ[XÝ[Û‘X[ÙÊHÈš[š\ÚYZ[XÝ[Û‘X[ÙÊ[
+NÈš[š\ÚYZ[XÝ[Û‘X[ÙÈH[ÈBˆ™]\›ˆ™]È›ÛZ\ÙJ
+™\ÛÛ™JHOˆÂˆš[š\ÚYZ[XÝ[Û‘X[ÙÈH™\ÛÛ™NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÕ]IÊK^ÛÛ[H]NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÓY\ÜØYÙIÊK^ÛÛ[HY\ÜØYÙNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÓX™[	ÊKšY[ˆHÛÛ™š\›SÛ›NÂˆYZ[XÝ[Û‘X[ÙÕ^šY[ˆHÛÛ™š\›SÛ›NÂˆYZ[XÝ[Û‘X[ÙÕ^œ™\]Z\™YHXÛÛ™š\›SÛ›NÂˆYZ[XÝ[Û‘X[ÙÕ^˜[YHH[š]X[˜[YNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÐÛÛ™š\›IÊK^ÛÛ[HÛÛ™š\›SX™[ÂˆYZ[XÝ[Û‘X[ÙË™]\Ù]˜ÛÛ™š\›SÛ›HHÝš[™ÊÛÛ™š\›SÛ›JNÂˆYˆ
+XYZ[XÝ[Û‘X[ÙË›Ü[ŠHYZ[XÝ[Û‘X[ÙËœÚÝÓ[Ù[
+
+NÂˆYˆ
+XÛÛ™š\›SÛ›JHYZ[XÝ[Û‘X[ÙÕ^™›ØÝ\Ê
+NÂˆJNÂŸB‚˜YZ[XÝ[Û‘X[ÙÑ›Ü›OË˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë
+]™[
+HOˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆYˆ
+YZ[XÝ[Û‘X[ÙË™]\Ù]˜ÛÛ™š\›SÛ›HOOH	ÝYIÈ	‰ˆXYZ[XÝ[Û‘X[ÙÕ^˜[YKš[J
+JHÂˆYZ[XÝ[Û‘X[ÙÕ^™›ØÝ\Ê
+NÂˆ™]\›ŽÂˆBˆÛÛœÝ™\Ý[HYZ[XÝ[Û‘X[ÙË™]\Ù]˜ÛÛ™š\›SÛ›HOOH	ÝYIÈÈYHˆYZ[XÝ[Û‘X[ÙÕ^˜[YNÂˆÛÛœÝ™\ÛÛ™HHš[š\ÚYZ[XÝ[Û‘X[ÙÎÂˆš[š\ÚYZ[XÝ[Û‘X[ÙÈH[ÂˆYZ[XÝ[Û‘X[ÙË˜ÛÜÙJ	ØÛÛ™š\›IÊNÂˆ™\ÛÛ™OËŠ™\Ý[
+NÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[XÝ[Û‘X[ÙÐØ[˜Ù[	ÊOË˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÂˆÛÛœÝ™\ÛÛ™HHš[š\ÚYZ[XÝ[Û‘X[ÙÎÂˆš[š\ÚYZ[XÝ[Û‘X[ÙÈH[ÂˆYZ[XÝ[Û‘X[ÙË˜ÛÜÙJ	ØØ[˜Ù[	ÊNÂˆ™\ÛÛ™OËŠ[
+NÂŸJNÂ˜YZ[XÝ[Û‘X[ÙÏË˜Y]™[\Ý[™\Š	ØØ[˜Ù[	Ë
+
+HOˆÂˆÛÛœÝ™\ÛÛ™HHš[š\ÚYZ[XÝ[Û‘X[ÙÎÂˆš[š\ÚYZ[XÝ[Û‘X[ÙÈH[Âˆ]Y]YSZXÜ›Ý\ÚÊ
+
+HOˆ™\ÛÛ™OËŠ[
+JNÂŸJNÂ‚™[˜Ý[ÛˆØ]™PÝ\œ™[˜Y
+
+HÂˆYˆ
+YY]ÜšX[Ý]Kœ[™[™Ë›[™Ý
+H™]\›ˆ[ÂˆÛÛœÝ˜YHÝ\œ™[˜Yœ›ÛQ›Ü›J
+NÂˆÛÛœÝÙ[XÝY[™^HY]ÜšX[Ý]Kœ[™[™Ë™š[™[™^
+
+][JHOˆ][KšYOOHXÝ]™Q˜YY
+NÂˆY]ÜšX[Ý]Kœ[™[™ÖÜÙ[XÝY[™^ÈˆÙ[XÝY[™^HH˜YÂˆØ]™QY]ÜšX[Ý]J
+NÂˆ\]PYZ[”™]šY]Ê
+NÂˆ™]\›ˆ˜YÂŸB‚˜\Þ[˜È[˜Ý[Ûˆ[™PYZ[XÝ[ÛŠXÝ[Û‹Y
+HÂˆYˆ
+XÝ[ÛˆOOH	ÝØ\›‹[Y[X™\‰ÈXÝ[ÛˆOOH	ÜÝ\Ü[™[Y[X™\‰ÊHÂˆÛÛœÝY[X™\ˆHYZ[“Ü\˜][ÛœË›Y[X™\œË™š[™
+
+][JHOˆ][KšYOOHY
+NÂˆYˆ
+[Y[X™\ŠH™]\›ŽÂˆÛÛœÝ™X\ÛÛˆH]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]N˜XÝ[ÛˆOOH	ÝØ\›‹[Y[X™\‰ÈÈ	ûf£;&ä:¬¯z¬è	Èˆ	ûf£;&ä;'m;&ªH;(%{)à	ËY\ÜØYÙN˜	ÛY[X™\‹›šXÚÛ˜[Y_H;f£;&ä	ØXÝ[ÛˆOOH	ÝØ\›‹[Y[X™\‰ÈÈ	ú¬¯z¬è	Èˆ	Íû'o;'m;&ªH;(%{)à	ßH; «;'(:éo:®,:èg{em;(ï;!.;&¥˜ÛÛ™š\›SX™[‰û «;'(;( ;'©IßJNÂˆYˆ
+\™X\ÛÛËš[J
+JH™]\›ŽÂˆÛÛœÝÙ\œ›ÜŸHH]ØZ]Y[X™\]]™œ›ÛJ	ÛY[X™\—Ü›Ùš[\ÉÊK\]JÜÝ]\Î˜XÝ[ÛOOIÝØ\›‹[Y[X™\‰ÏÉÝØ\›™Y	Î‰ÜÝ\Ü[™Y	ßJK™\J	Ý\Ù\—ÚY	ËY[X™\‹šY
+NÂˆYˆ
+\œ›ÜŠHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+;f£;&ä;(l;.f:éo;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÈ™]\›ŽÈBˆY[X™\‹œÝ]\ÈHXÝ[ÛˆOOH	ÝØ\›‹[Y[X™\‰ÈÈ	û(ï;'f	Èˆ	Íû'o;(%{)à	ÎÂˆÙÐYZ[XÝ[ÛŠXÝ[ÛˆOOH	ÝØ\›‹[Y[X™\‰ÈÈ	ûf£;&ä:¬¯z¬è	Èˆ	ûf£;&äû'o;(%{)à	ËY[X™\‹›šXÚÛ˜[YK™X\ÛÛ‹š[J
+JNÂˆH[ÙHYˆ
+XÝ[ÛˆOOH	Ü™\ÝÜ™K[Y[X™\‰ÊHÂˆÛÛœÝY[X™\ˆHYZ[“Ü\˜][ÛœË›Y[X™\œË™š[™
+
+][JHOˆ][KšYOOHY
+NÂˆYˆ
+[Y[X™\ˆX]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]N‰ûf£;&ä;'m;&ªH;(%{)à;em;('	ËY\ÜØYÙN˜	ÛY[X™\‹›šXÚÛ˜[Y_H;f£;&ä;'f;'m;&ªH;(%{)à:éo;em;(';eh:®c;&¥ØÛÛ™š\›SÛ›NYKÛÛ™š\›SX™[‰û(%{)à;em;('	ßJJH™]\›ŽÂˆÛÛœÝÙ\œ›ÜŸHH]ØZ]Y[X™\]]™œ›ÛJ	ÛY[X™\—Ü›Ùš[\ÉÊK\]JÜÝ]\Î‰ØXÝ]™IßJK™\J	Ý\Ù\—ÚY	ËY[X™\‹šY
+NÂˆYˆ
+\œ›ÜŠHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+;f£;&ä;(l;.f:éo;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÈ™]\›ŽÈBˆY[X™\‹œÝ]\ÈH	û(%{ àIÎÂˆÙÐYZ[XÝ[ÛŠ	ûf£;&ä;(%{)à;em;('	ËY[X™\‹›šXÚÛ˜[YK	û&­;& {'¤;fe{'n	ÊNÂˆH[ÙHYˆ
+ÉÚYK\ÜÝ	Ë	Ù[]K\ÜÝ	Ë	Ü™\ÝÜ™K\ÜÝ	Ë	Ù\ÛZ\ÜË\™\Ü	×Kš[˜ÛY\ÊXÝ[ÛŠJHÂˆÛÛœÝ™\ÜHYZ[“Ü\˜][ÛœËœ™\ÜË™š[™
+
+][JHOˆ][KšYOOHY
+NÂˆYˆ
+\™\Ü
+H™]\›ŽÂˆÛÛœÝXÝ[Û“X™[HXÝ[ÛˆOOH	ÚYK\ÜÝ	ÈÈ	ú¬£;"ç:® ;"*:®`	ÈˆXÝ[ÛˆOOH	Ù[]K\ÜÝ	ÈÈ	ú¬£;"ç:® ; «{('
+:ìíz­k:¬ :â©JIÈˆXÝ[ÛˆOOH	Ü™\ÝÜ™K\ÜÝ	ÈÈ	ú¬£;"ç:® :ìíz­k	Èˆ	û'!:ì&;%a:âæ;,¦:é«	ÎÂˆÛÛœÝ™X\ÛÛˆH]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]N˜XÝ[Û“X™[Y\ÜØYÙN‰û,¦:é«; «;'(:éo;&­;& H:®,:èg{%ä:àª:¬ª;(ï;!.;&¥‰ËÛÛ™š\›SX™[‰û,¦:é«;ef:®,	ßJNÂˆYˆ
+\™X\ÛÛËš[J
+JH™]\›ŽÂˆYˆ
+XÝ[ÛˆOOH	Ù\ÛZ\ÜË\™\Ü	ÊHÂˆÛÛœÝX›HH™\Üš\ÜÝYRYOOH	ÛÜ[‹][ÉÈÈ	ÛÜ[—Ý[×ÜÜÝÉÈˆ	Ú\ÜÝYWÜÜÝÉÎÂˆÛÛœÝÝ]\ÈHXÝ[ÛˆOOH	ÚYK\ÜÝ	ÈÈ	ÚY[‰ÈˆXÝ[ÛˆOOH	Ù[]K\ÜÝ	ÈÈ	Ü™[[Ý™Y	Èˆ	ÜX›\ÚY	ÎÂˆÛÛœÝÈ\œ›ÜˆHH]ØZ]Y[X™\]]™œ›ÛJX›JK\]JÈÝ]\ÈJK™\J	ÚY	Ë™\ÜœÜÝY
+KœÙ[XÝ
+	ÚY	ÊKœÚ[™ÛJ
+NÂˆYˆ
+\œ›ÜŠHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	ú¬£;"ç:® ; à{`ç:éo;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ;"è:¬è:â¥;%a;)àH;,¦:é«:ä&;)à;%b»%f;"­zââ:âé‰ÊNÈ™]\›ŽÈBˆBˆÛÛœÝ”Ý]\ÈHXÝ[ÛˆOOH	Ù\ÛZ\ÜË\™\Ü	ÈÈ	Ù\ÛZ\ÜÙY	Èˆ	Ü™\ÛÛ™Y	ÎÂˆÛÛœÝÈ\œ›ÜŽˆ™\Ü\œ›ÜˆHH]ØZ]Y[X™\]]™œ›ÛJ	Ý\Ù\—Ü™\ÜÉÊBˆ\]JÈÝ]\Îˆ”Ý]\Ë™]šY]ÙYØ]ˆ™]È]J
+KÒTÓÔÝš[™Ê
+K™]šY]ÙYØžNˆY[X™\”Ù\ÜÚ[Û‹\Ù\‹šYJBˆ™\J	ÚY	Ë™\ÜšY
+KœÙ[XÝ
+	ÚY	ÊKœÚ[™ÛJ
+NÂˆYˆ
+™\Ü\œ›ÜŠHÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+XÝ[ÛˆOOH	Ù\ÛZ\ÜË\™\Ü	ÈÈ	û"è:¬è;,¦:é«; à{`ç:éo;( ;'©{ef;)à:ê®ûe¢;"­zââ:âé‰Èˆ	ú¬£;"ç:® ;%ä:â¥;(l;.f:¬ ;( {&ªzä$;)à:éã;"è:¬è; à{`ç;( ;'©{%ä;"é;c*;e¢;"­zââ:âéˆ:¬&{'`;(l;.f:éo:âé;"ç;"ç:ãá;em;(ï;!.;&¥‰ÊNÂˆ™]\›ŽÂˆBˆYˆ
+XÝ[ÛˆOOH	ÚYK\ÜÝ	ÊHÈ™\ÜœÜÝÝ]\ÈH	û"*:®`	ÎÈ™\ÜœÝ]\ÈH	û(l;.f;&a:èã	ÎÈBˆYˆ
+XÝ[ÛˆOOH	Ù[]K\ÜÝ	ÊHÈ™\ÜœÜÝÝ]\ÈH	û «{(':ä*	ÎÈ™\ÜœÝ]\ÈH	û(l;.f;&a:èã	ÎÈBˆYˆ
+XÝ[ÛˆOOH	Ü™\ÝÜ™K\ÜÝ	ÊHÈ™\ÜœÜÝÝ]\ÈH	ú¬íz¬'	ÎÈ™\ÜœÝ]\ÈH	û'«:¬ ;a¨;&a:èã	ÎÈBˆYˆ
+™\Üš\ÜÝYRYOOH	ÛÜ[‹][ÉÊHÂˆÛÛœÝÜ[•[ÔÜÝHYZ[“Ü\˜][ÛœË›Ü[•[ÔÜÝË™š[™
+
+][JHOˆ][KšYOOH™\ÜœÜÝY
+NÂˆYˆ
+Ü[•[ÔÜÝ	‰ˆXÝ[ÛˆOOH	ÚYK\ÜÝ	ÊHÜ[•[ÔÜÝœÝ]\ÈH	û"*:®`	ÎÂˆYˆ
+Ü[•[ÔÜÝ	‰ˆXÝ[ÛˆOOH	Ù[]K\ÜÝ	ÊHÜ[•[ÔÜÝœÝ]\ÈH	û «{(':ä*	ÎÂˆYˆ
+Ü[•[ÔÜÝ	‰ˆXÝ[ÛˆOOH	Ü™\ÝÜ™K\ÜÝ	ÊHÂˆÜ[•[ÔÜÝœÝ]\ÈH	ú¬íz¬'	ÎÂˆYZ[“Ü\˜][ÛœËœ™\ÜË™š[\Š
+][JHOˆ][Kš\ÜÝYRYOOH	ÛÜ[‹][ÉÈ	‰ˆ][KœÜÝYOOHÜ[•[ÔÜÝšY
+K™›Ü‘XXÚ
+
+][JHOˆÈ][KœÜÝÝ]\ÈH	ú¬íz¬'	ÎÈ][KœÝ]\ÈH	û'«:¬ ;a¨;&a:èã	ÎÈJNÂˆBˆH[ÙHYˆ
+™\ÜœÜÝY
+HÂˆYZ[“Ü\˜][ÛœËšY[‘\ØÝ\ÜÚ[Û”ÜÝÈHYZ[“Ü\˜][ÛœËšY[‘\ØÝ\ÜÚ[Û”ÜÝË™š[\Š
+ÜÝY
+HOˆÜÝYOOH™\ÜœÜÝY
+NÂˆYˆ
+XÝ[ÛˆOOH	ÚYK\ÜÝ	ÈXÝ[ÛˆOOH	Ù[]K\ÜÝ	ÊHYZ[“Ü\˜][ÛœËšY[‘\ØÝ\ÜÚ[Û”ÜÝËœ\Ú
+™\ÜœÜÝY
+NÂˆBˆYˆ
+XÝ[ÛˆOOH	Ù\ÛZ\ÜË\™\Ü	ÊH™\ÜœÝ]\ÈH	û'!:ì&;%a:âæ	ÎÂˆÙÐYZ[XÝ[ÛŠXÝ[Û“X™[	Ü™\Ü›šXÚÛ˜[Y_H0­È	Ü™\Ü˜\™X_X™X\ÛÛ‹š[J
+JNÂˆH[ÙHYˆ
+XÝ[Û‹œÝ\ÕÚ]
+	Ü›ÙÜ™\ÜËIÊHXÝ[Û‹œÝ\ÕÚ]
+	ØÛÛ\]KIÊHXÝ[Û‹œÝ\ÕÚ]
+	Ü™\KIÊHXÝ[Û‹œÝ\ÕÚ]
+	Û›ÝKIÊJHÂˆÛÛœÝÛÛXÝ[ÛˆHXÝ[Û‹™[™ÕÚ]
+	Ú[œ]Z\šY\ÉÊHÈYZ[“Ü\˜][ÛœËš[œ]Z\šY\ÈˆYZ[“Ü\˜][ÛœËœ\™\œÚ\ÎÂˆÛÛœÝ][HHÛÛXÝ[Û‹™š[™
+
+[žJHOˆ[žKšYOOHY
+NÂˆYˆ
+Z][JH™]\›ŽÂˆYˆ
+XÝ[ÛˆOOH	Ü™\KZ[œ]Z\šY\ÉÊHÂˆYˆ
+Z][K›Y[X™\’Y
+HÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	ú¬á;(%z¬ï;%ì:¬¬:ä&;)à;%b»'`;&";(!:ë.;'f:â¥:éâ;'m;c¦;'m;)à:èg:âízìà;'a;(!:âë;eh;"&;%á»"­zââ:âé‰ÊNÈ™]\›ŽÈBˆÜ[’[œ]Z\žT™\J][JNÂˆ™]\›ŽÂˆBˆYˆ
+XÝ[Û‹œÝ\ÕÚ]
+	Û›ÝKIÊJHÂˆÛÛœÝ™\HH]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]N˜XÝ[Û‹œÝ\ÕÚ]
+	Ü™\KIÊOÉúâízìà;-";%b;'¤{!,IÎ‰úà­:í :¬ ;a¨:êe:êª	ËY\ÜØYÙN˜XÝ[Û‹œÝ\ÕÚ]
+	Ü™\KIÊOÉûf£;&ä;%ä:¬£;(!:âë;eh:âízìà;-";%b;'a;'¤{!,{em;(ï;!.;&¥‰Î‰ú¬ ;a¨:à­;&ª{'a;&­;& H:®,:èg{%ä:àª:¬ª;(ï;!.;&¥‰Ë[š]X[˜[YNš][Kœ™\_	ÉËÛÛ™š\›SX™[‰û( ;'©IßJNÂˆYˆ
+\™\OËš[J
+JH™]\›ŽÂˆ][Kœ™\HH™\Kš[J
+NÂˆ][KœÝ]\ÈHXÝ[Û‹œÝ\ÕÚ]
+	Ü™\KIÊHÈ	úâízìà;)$IÈˆ	ú¬ ;a¨;)$IÎÂˆÛÛœÝX›OXXÝ[Û‹™[™ÕÚ]
+	Ú[œ]Z\šY\ÉÊOÉÝ\Ù\—Ú[œ]Z\šY\ÉÎ‰Ü\™\œÚ\Ú[œ]Z\šY\ÉÎÂˆ]ØZ]Y[X™\]]™œ›ÛJX›JK\]JÜÝ]\Î˜XÝ[Û‹œÝ\ÕÚ]
+	Ü™\KIÊOÉØ[œÝÙ\™Y	Î‰Ü™]šY]Ú[™ÉËYZ[—Û›ÝNš][Kœ™\_JK™\J	ÚY	Ë][KšY
+NÂˆÙÐYZ[XÝ[ÛŠXÝ[Û‹œÝ\ÕÚ]
+	Ü™\KIÊHÈ	úë.;'f:âízìà;-";%b;( ;'©IÈˆ	û(';g-:¬ ;a¨:êe:êª;( ;'©IË][K]K	Ú][KœÙ[™\ŸH0­È	Ú][KšYX
+NÂˆH[ÙHÂˆ][KœÝ]\ÈHXÝ[Û‹œÝ\ÕÚ]
+	ØÛÛ\]KIÊHÈ	û&a:èã	Èˆ
+XÝ[Û‹™[™ÕÚ]
+	Ú[œ]Z\šY\ÉÊHÈ	úâízìà;)$IÈˆ	ú¬ ;a¨;)$IÊNÂˆÛÛœÝX›OXXÝ[Û‹™[™ÕÚ]
+	Ú[œ]Z\šY\ÉÊOÉÝ\Ù\—Ú[œ]Z\šY\ÉÎ‰Ü\™\œÚ\Ú[œ]Z\šY\ÉÎÂˆÛÛœÝÝ]\ÏXXÝ[Û‹œÝ\ÕÚ]
+	ØÛÛ\]KIÊOÉØÛÜÙY	Î˜XÝ[Û‹™[™ÕÚ]
+	Ú[œ]Z\šY\ÉÊOÊ][K˜[œÝÙ\™Y]ÉØ[œÝÙ\™Y	Î‰Ü[™[™ÉÊN‰Ü™]šY]Ú[™ÉÎÂˆ]ØZ]Y[X™\]]™œ›ÛJX›JK\]JÜÝ]\ßJK™\J	ÚY	Ë][KšY
+NÂˆÙÐYZ[XÝ[ÛŠXÝ[Û‹œÝ\ÕÚ]
+	ØÛÛ\]KIÊHÈ	úë.;'f;&a:èã;,¦:é«	Èˆ	úë.;'f:¬ ;a¨;"ç;'¤IË][K]K	Ú][KœÙ[™\ŸH0­È	Ú][KšYX
+NÂˆBˆBˆØ]™PYZ[“Ü\˜][ÛœÊ
+NÂˆ™[™\YZ[”YÙJÝ\œ™[YZ[”YÙJNÂŸB‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	Ë˜YZ[‹\ÚYX˜\‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+]™[
+HOˆÂˆÛÛœÝ]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KXYZ[‹\YÙWIÊNÂˆYˆ
+]ÛŠHÈ\Ú\›Ý]J	ØYZ[‰ËÈYZ[”YÙNˆ]Û‹™]\Ù]˜YZ[”YÙHJNÈ™[™\YZ[”YÙJ]Û‹™]\Ù]˜YZ[”YÙJNÈBŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[”YÙPÛÛ[	ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+]™[
+HOˆÂˆÛÛœÝ[P]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KX™]K][WIÊNÂˆYˆ
+[P]ÛŠHÂˆÛÛœÝ\™Ù]H[P]Û‹›™^[[Y[ÚX›[™ÎÂˆÛÛœÝÜXÒYHÙ]\œÚ\ÝYÜXÕ]ZY
+[P]Û‹™]\Ù]˜™]U[JNÂˆYˆ
+]ÜXÒY
+HÈ\™Ù]^ÛÛ[H	û!':ì¡;%ä;( ;'©zä';b+;dg:¬ ;%á»"­zââ:âé‰ÎÈ™]\›ŽÈBˆ[P]Û‹™\ØX›YHYNÂˆ\™Ù]^ÛÛ[H	û)äz¬á:éo:í¢:çë;&):â¥;)${'¡zââ:âé‰ÎÂˆžHÂˆÛÛœÝÙ]K\œ›ÜŸHH]ØZ]Y[X™\]]œœÊ	ØYZ[—Ø™]WÜÛØœ™XZÙÝÛ‰ËÈÝÜX×ÚYˆÜXÒYJNÂˆYˆ
+\œ›ÜŠH›ÝÈ\œ›ÜŽÂˆ\™Ù]^ÛÛ[H]OË›[™ÝˆÈ]K›X\
+›ÝÈOˆ›ÝË˜ÚÚXÙH
+È	È0­È;f£;&ä	È
+È›ÝË›Y[X™\—Ý›Ý\È
+È	ûdgRH	È
+È›ÝË˜ZWÝ›Ý\È
+È	ûdg	ÊKš›Ú[Š	ÈÈ	ÊBˆˆ	û)äz¬á:ä';dg:¬ ;%á»"­zââ:âé‰ÎÂˆHØ]ÚÂˆ\™Ù]^ÛÛ[H	û)äz¬á:éo:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ:âé;"ç;"ç:ãá;em;(ï;!.;&¥‰ÎÂˆHš[˜[HÂˆ[P]Û‹™\ØX›YH˜[ÙNÂˆBˆ™]\›ŽÂˆB‚ˆÛÛœÝÛX[˜YÙ[Y[]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K\Û[X[˜YÙ[Y[IÊNÂˆYˆ
+ÛX[˜YÙ[Y[]ÛŠHÂˆX[˜YÙTÛœ›ÛPYZ[ŠÛX[˜YÙ[Y[]Û‹™]\Ù]šYÛX[˜YÙ[Y[]Û‹™]\Ù]œÛX[˜YÙ[Y[ÛX[˜YÙ[Y[]ÛŠNÂˆ™]\›ŽÂˆBˆÛÛœÝ›Û[ÓX[˜YÙHH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K\Û\›Û[Ë[X[˜YÙWIÊNÂˆYˆ
+›Û[ÓX[˜YÙJHÂˆ\Ú\›Ý]J	ØYZ[‰ËÈYZ[”YÙN‰ØÛÛ[X]]ÛX][Û‰Ë›Û[Ò\ÜÝYRYœ›Û[ÓX[˜YÙK™]\Ù]œÛ›Û[ÓX[˜YÙHJNÂˆ™[™\YZ[”YÙJ	ØÛÛ[X]]ÛX][Û‰ÊNÂˆ™]\›ŽÂˆBˆÛÛœÝÛ›Û[Ð]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K\Û\›Û[×KÙ]K\Û[˜]™\‹Y˜YIÊNÂˆYˆ
+Û›Û[Ð]ÛŠHÂˆÛÛœÝ˜]™\“Û›HHÛ›Û[Ð]Û‹š\Ð]šX]J	Ù]K\Û[˜]™\‹Y˜Y	ÊNÂˆÛÛœÝ\ÜÝYRYH˜]™\“Û›HÈÛ›Û[Ð]Û‹™]\Ù]œÛ˜]™\‘˜YˆÛ›Û[Ð]Û‹™]\Ù]œÛ›Û[ÎÂˆÛÛœÝ\ÜÝYHH\ÜÝY\ÖÚ\ÜÝYRYNÂˆYˆ
+Z\ÜÝYJH™]\›ŽÂˆÛÛœÝ]]ÛX][ÛˆHÚ[™ÝË”ÒTÑSÓ—ÐÓÓ•S•ÐUUÓPUSÓŽÂˆYˆ
+X]]ÛX][ÛŠHÈÚ[™ÝË˜[\
+	û/f;ad;.(;'¤:ãæ{fe:®,:â©{'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ;c¦;'m;)à:éo; â:èg:¬è;.j;em;(ï;!.;&¥‰ÊNÈ™]\›ŽÈBˆÛ›Û[Ð]Û‹™\ØX›YHYNÂˆ
+˜]™\“Û›HÈ›ÛZ\ÙKœ™\ÛÛ™J×JHˆ]]ÛX][Û‹™Ù][YÜ˜][ÛœÊ
+JK[Š
+›ÝÜÊHOˆÂˆÛÛœÝÝ]\Ù\ÈH™]ÈX\
+›ÝÜË›X\
+
+›ÝÊHOˆÜ›ÝËœ›ÝšY\‹›Ý×JJNÂˆÛÛœÝ›ÝšY\œÈHÂˆÉÚ[œÝYÜ˜[IË	û'n;"©;`à:­î:çª	×KÉÙ˜XÙX›ÛÚÉË	Ñ˜XÙX›ÛÚÉ×BˆNÂˆÛÛœÝÜ[ÛœÈH›ÝšY\œË›X\
+
+ÚÙ^KX™[JHOˆÂˆÛÛœÝ›ÝÈHÝ]\Ù\Ë™Ù]
+Ù^JNÈÛÛœÝXÝ]™HH›ÝÏËœÝ]\ÈOOH	ØÛÛ›™XÝY	ÎÂˆ™]\›ˆX™[Û\ÜÏHœ›Û[Ë\]›Ü›KXÚÚXÙH	ØXÝ]™HÈ	ÉÈˆ	Ú[˜XÝ]™IßH[œ]\OH˜ÚXÚØ›Þˆ˜[YOHœ]›Ü›Hˆ˜[YOH‰ÚÙ^_Hˆ	ØXÝ]™HÈ	ØÚXÚÙY	Èˆ	Ù\ØX›Y	ßOÜ[ˆÛ\ÜÏH˜ÛÛ›™XÝ[Û‹[YÚ	ØXÝ]™HÈ	Ú\Ë[Û‰Èˆ	Ú\Ë[Ù™‰ßHÜÜ[‰ÛX™[OÛX[‰ØXÝ]™HÈ\ØØ\PYZ[’[
+›ÝË˜XØÛÝ[X™[	û%ì:¬¬:ä*	ÊHˆ	ÐTH;!);(%{%ä;!';%ì:¬¬;ea;&¥	ßOÜÛX[ÛX™[˜ÂˆJKš›Ú[Š	ÉÊNÂˆÛÛœÝX[ÙÈHØÝ[Y[˜Ü™X]Q[[Y[
+	ÙX[ÙÉÊNÈX[ÙË˜Û\ÜÓ˜[YHH	Ü›Û[ËXÛÛ\ÜÙKYX[ÙÉÎÂˆX[ÙËš[›™\’SH›Ü›HY]ÙH™X[ÙÈˆÛ\ÜÏHœ›Û[ËYX[ÙËXÛÜÙH]Ûˆ\šXK[X™[Hºâêú®,°åÏØ]ÛÙ›Ü›O‰Û˜]™\“Û›HÈ	úá);'m:ì¡:î%:èg:­î;-";%b:éã:äé:®,	Èˆ	ûb+;dg;fczìí;/f;ad;.(:éã:äé:®,	ßOÚ‰Ù\ØØ\PYZ[’[
+\ÜÝYK]J_OÜ›Ü›HYHœÛ›Û[Ñ›Ü›H‰Û˜]™\“Û›HÈ	ÏÛ\ÜÏH˜YZ[‹Y›ÛÝ›ÝHº® :¬ï; «;)á;!.;'©{'a; ç{!,{ejzââ:âéˆ:á);'m:ì¡:î%:èg:­î;c®;)äz®,;%ä:ìî:ë.;'a:í¦{%ë:á(ú¬è; «;)á;'a;dg;"ç:ä';'!;.f;%ä;-¥:¬ ;em;)à{($H:ì';e¢{ef;!.;&¥Ü‰ÈˆÜ[ˆÛ\ÜÏHœÙXÝ[Û‹ZÚXÚÙ\ˆº¬£;"ç;eh;,a:á$ÜÜ[]ˆÛ\ÜÏHœ›Û[Ë\]›Ü›K[\Ý‰ÛÜ[ÛœßOÙ]Û\ÜÏH˜YZ[‹Y›ÛÝ›ÝH»!(;`ç{eg;,a:á$:ìá;-";%b;'a; ç{!,{em:¬ ;a¨:ã :®,; à{`ç:èg;( ;'©{ejzââ:âéÜ˜O]ˆÛ\ÜÏHœ›Û[ËYX[ÙËXXÝ[ÛœÈ]Ûˆ\OH˜]ÛˆˆÛ\ÜÏHX›KXXÝ[Ûˆˆ]K\›Û[ËXØ[˜Ù[»-ê;!£Ø]Û]ÛˆÛ\ÜÏHœš[X\žKX]Ûˆˆ\OHœÝX›Z]»-";%b; ç{!,H:ì#È:¬ ;a¨Ø]ÛÙ]Ù›Ü›O˜ÂˆØÝ[Y[˜›ÙK˜\[™
+X[ÙÊNÈX[ÙËœÚÝÓ[Ù[
+
+NÂˆX[ÙË˜Y]™[\Ý[™\Š	ØÛÜÙIË
+
+HOˆX[ÙËœ™[[Ý™J
+JNÂˆX[ÙËœ]Y\žTÙ[XÝÜŠ	ÖÙ]K\›Û[ËXØ[˜Ù[IÊOË˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆX[ÙË˜ÛÜÙJ
+JNÂˆX[ÙËœ]Y\žTÙ[XÝÜŠ	ÈÜÛ›Û[Ñ›Ü›IÊOË˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È
+ÝX›Z]]™[
+HOˆÂˆÝX›Z]]™[œ™]™[Y˜][
+
+NÂˆÛÛœÝÙ[XÝYH˜]™\“Û›HÈÉÛ˜]™\—Ø›ÙÉ×Hˆ™]È›Ü›Q]JÝX›Z]]™[˜Ý\œ™[\™Ù]
+K™Ù][
+	Ü]›Ü›IÊNÂˆYˆ
+\Ù[XÝY›[™Ý
+HÈÚ[™ÝË˜[\
+	ú¬£;"ç;eh;,a:á$;'a;ef:à¦;'m; àH;!(;`ç{em;(ï;!.;&¥‰ÊNÈ™]\›ŽÈBˆÛÛœÝÝX›Z]HÝX›Z]]™[œÝX›Z]\ŽÈÝX›Z]™\ØX›YHYNÈÝX›Z]^ÛÛ[H	û-";%b;'a:éã:äé:¬è;'¢;"­zââ:âé8 )‰ÎÂˆÛÛœÝ˜XÝÈH
+\ÜÝYK™˜XÝÈ×JK›X\
+
+˜XÝ
+HOˆ8 (ˆ	Ù˜XÝX
+Kš›Ú[Š	×‰ÊNÂˆÛÛœÝ›Ü•šY]ÈH
+\ÜÝYK™›Ü\™Ý[Y[È×JK›X\
+
+ÚXY[™Ë›ÙWJHOˆ	ÚXY[™ßNˆ	Ø›Ù_X
+Kš›Ú[Š	×‰ÊNÂˆÛÛœÝYØZ[œÝšY]ÈH
+\ÜÝYK˜YØZ[œÝ\™Ý[Y[È×JK›X\
+
+ÚXY[™Ë›ÙWJHOˆ	ÚXY[™ßNˆ	Ø›Ù_X
+Kš›Ú[Š	×‰ÊNÂˆžHÂˆÛÛœÝ™\Ý[H]ØZ]]]ÛX][Û‹™Ù[™\˜]Q›Ü”Û
+È\ÜÝYRY]Nˆ\ÜÝYK]KÝ[[X\žNˆ	Ú\ÜÝYKš[›ßW—»fe{'n:ä'; «;"é‰Ù˜XÝßX›Ü•šY]ËYØZ[œÝšY]ËÛÝ\˜Ù\Îˆ\ÜÝYKœÛÝ\˜ÙU\›ÈÚ\ÜÝYKœÛÝ\˜ÙU\›Hˆ×HKÙ[XÝY
+
+HOˆÈÝX›Z]^ÛÛ[H	ûfczìí;'m:ëî;)à:éo:éã:äé:¬è;'¢;"­zââ:âé8 )‰ÎÈJNÂˆYˆ
+™\Ý[š[XYÙQ\œ›ÜœÏË›[™Ý
+HÚ[™ÝË˜[\
+	ú® ;-";%b;'`;( ;'©{e¢;"­zââ:âéˆ;'m:ëî;)à:â¥;fczìí:­ :é«;%ä;!':âé;"ç; ç{!,{eh;"&;'¢;"­zââ:âé—‰È
+È™\Ý[š[XYÙQ\œ›ÜœËš›Ú[Š	×‰ÊJNÂˆX[ÙË˜ÛÜÙJ
+NÂˆYˆ
+\ÝÜžKœÝ]OËœ›Û[Ò\ÜÝYRYOOH\ÜÝYRY
+H\Ú\›Ý]J	ØYZ[‰ËØYZ[”YÙN‰ØÛÛ[X]]ÛX][Û‰Ë›Û[Ò\ÜÝYRYš\ÜÝYRYJNÂˆ™[™\YZ[”YÙJ	ØÛÛ[X]]ÛX][Û‰ÊNÂˆHØ]Ú
+\œ›ÜŠHÈÚ[™ÝË˜[\
+\œ›Ü‹›Y\ÜØYÙH	û/f;ad;.(;-";%b;'a:éã:äé;)à:ê®ûe¢;"­zââ:âé‰ÊNÈÝX›Z]™\ØX›YH˜[ÙNÈÝX›Z]^ÛÛ[H	û-";%b; ç{!,H:ì#È:¬ ;a¨	ÎÈBˆJNÂˆJK˜Ø]Ú
+
+\œ›ÜŠHOˆÚ[™ÝË˜[\
+;%ì:¬¬; à{`ç:éo;fe{'n;ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+JK™š[˜[J
+
+HOˆÈÛ›Û[Ð]Û‹™\ØX›YH˜[ÙNÈJNÂˆ™]\›ŽÂˆBˆÛÛœÝ\ØÝ\ÜÚ[ÛXÝ[ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KY\ØÝ\ÜÚ[Û‹XXÝ[Û—IÊNÂˆYˆ
+\ØÝ\ÜÚ[ÛXÝ[ÛŠHÂˆÛÛœÝY[ˆH\ØÝ\ÜÚ[ÛXÝ[Û‹™]\Ù]™\ØÝ\ÜÚ[ÛXÝ[ÛˆOOH	ÚYIÎÂˆÛÛœÝ™X\ÛÛˆH]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]NšY[Éûa¨:èh:® ;"*:®`	Î‰ûa¨:èh:® :ìíz­k	ËY\ÜØYÙN‰û,¦:é«; «;'(:éo;&­;& H:®,:èg{%ä:àª:¬ª;(ï;!.;&¥‰ËÛÛ™š\›SX™[šY[Éû"*:®`;,¦:é«	Î‰úìíz­k;,¦:é«	ßJNÂˆYˆ
+\™X\ÛÛËš[J
+JH™]\›ŽÂˆÛÛœÝÜÝYH\ØÝ\ÜÚ[ÛXÝ[Û‹™]\Ù]šYÂˆÛÛœÝÜÝHYZ[‘\ØÝ\ÜÚ[Û”ÜÝË™š[™
+
+][JHOˆ][KšYOOHÜÝY
+NÂˆYˆ
+\ÜÝ
+H™]\›ŽÂˆYZ[“Ü\˜][ÛœËšY[‘\ØÝ\ÜÚ[Û”ÜÝÈHYZ[“Ü\˜][ÛœËšY[‘\ØÝ\ÜÚ[Û”ÜÝË™š[\Š
+Y
+HOˆYOOHÜÝY
+NÂˆYˆ
+Y[ŠHYZ[“Ü\˜][ÛœËšY[‘\ØÝ\ÜÚ[Û”ÜÝËœ\Ú
+ÜÝY
+NÂˆYˆ
+ZY[ŠHYZ[“Ü\˜][ÛœËœ™\ÜË™š[\Š
+™\Ü
+HOˆ™\Üš\ÜÝYRYOOH\ØÝ\ÜÚ[ÛXÝ[Û‹™]\Ù]š\ÜÝYRY	‰ˆ™\ÜœÜÝYOOHÜÝY	‰ˆ™\ÜœÜÝÝ]\ÈOOH	ú¬íz¬'	ÊK™›Ü‘XXÚ
+
+™\Ü
+HOˆÈ™\ÜœÜÝÝ]\ÈH	ú¬íz¬'	ÎÈ™\ÜœÝ]\ÈH	û'«:¬ ;a¨;&a:èã	ÎÈJNÂˆÛÛœÝ\]OX]ØZ]Y[X™\]]™œ›ÛJ	Ú\ÜÝYWÜÜÝÉÊK\]JÜÝ]\ÎšY[ÉÚY[‰Î‰ÜX›\ÚY	ßJK™\J	ÚY	ËÜÝY
+NÂˆYŠ\]K™\œ›ÜŠ^ÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+:¬£;"ç:ë/; à{`ç:éo;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ý\]K™\œ›Ü‹›Y\ÜØYÙ_X
+NÜ™]\›ŽßBˆÜÝœÝ]\ÏZY[Éû"*:®`	Î‰ú¬íz¬'	ÎÂˆÙÐYZ[XÝ[ÛŠY[ˆÈ	û'm;"¢;a¨:èh:® ;"*:®`	Èˆ	û'm;"¢;a¨:èh:® :ìíz­k	ËÜÝ]K™X\ÛÛ‹š[J
+JNÂˆØ]™PYZ[“Ü\˜][ÛœÊ
+NÈ™[™\YZ[”YÙJ	Ù\ØÝ\ÜÚ[Û‹[X[˜YÙ[Y[	ÊNÈ™]\›ŽÂˆBˆÛÛœÝÜXÐXÝ[ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K]ÜXËXXÝ[Û—IÊNÂˆYˆ
+ÜXÐXÝ[ÛŠHÂˆÛÛœÝÝYÙÙ\Ý[ÛˆHYZ[“Ü\˜][ÛœËÜXÔÝYÙÙ\Ý[ÛœË™š[™
+
+][JHOˆ][KšYOOHÜXÐXÝ[Û‹™]\Ù]šY
+NÂˆYˆ
+\ÝYÙÙ\Ý[ÛˆÝYÙÙ\Ý[Û‹œÝ]\ÈOOH	ú¬ ;a¨:ã :®,	ÊH™]\›ŽÂˆYˆ
+ÜXÐXÝ[Û‹™]\Ù]ÜXÐXÝ[ÛˆOOH	ÜÙ[™]ËYY]ÜšX[	ÊHÂˆÛÛœÝ˜YHÈYˆÛÛ[][š]KIÜÝYÙÙ\Ý[Û‹šYXØ]YÛÜžNˆÝYÙÙ\Ý[Û‹˜Ø]YÛÜžK]NˆÝYÙÙ\Ý[Û‹]K[›ÎˆÝYÙÙ\Ý[Û‹œ˜][Û˜[K˜XÝÎˆÉû'm;&ª{'¤;(';%b:à­;&ª{'¡zââ:âéˆ:¬íz¬';(!:¬í{"çH;'¤:èã;&`;-g;"è;f!;fj{'a;fe{'n;em;(ï;!.;&¥‰Ë	û,+:ì&:­ ;($:¬ï;-§;,¦;'f;"è:è¬;!,{'a;c®;)ä{'¤:¬ :ìá:ãá:èg:¬ ;a¨;em;%o;ejzââ:âé‰×KÛÝ\˜ÙNˆÝYÙÙ\Ý[Û‹œÛÝ\˜ÙU\›È	û(';%b;'¤:¬ ;(';-§;eg;-§;,¦0­È;c®;)ä{'¤;fe{'n;ea;&¥	Èˆ	û-§;,¦;-¥:¬ ;ea;&¥	ËÛÝ\˜ÙU\›ˆÝYÙÙ\Ý[Û‹œÛÝ\˜ÙU\›	ÉË›Ü•^ˆÝYÙÙ\Ý[Û‹™›Ü•^YØZ[œÝ^ˆÝYÙÙ\Ý[Û‹˜YØZ[œÝ^NÂˆYˆ
+YY]ÜšX[Ý]Kœ[™[™ËœÛÛYJ
+][JHOˆ][KšYOOH˜YšY
+JHY]ÜšX[Ý]Kœ[™[™Ë[œÚY
+˜Y
+NÂˆÝYÙÙ\Ý[Û‹œÝ]\ÈH	ûc®;)äH:¬ ;a¨;)$IÎÈXÝ]™Q˜YYH˜YšYÈØ]™QY]ÜšX[Ý]J
+NÂˆ]ØZ]Y[X™\]]™œ›ÛJ	ÝÜX×ÜÝYÙÙ\Ý[ÛœÉÊK\]JÜÝ]\Î‰Ø\›Ý™Y	ßJK™\J	ÚY	ËÝYÙÙ\Ý[Û‹šY
+NÂˆÙÐYZ[XÝ[ÛŠ	û'm;&ª{'¤;(';%b;'a;c®;)äH:¬ ;a¨:èg;(!:âë	ËÝYÙÙ\Ý[Û‹]K:­ ;"ë	ÜÝYÙÙ\Ý[Û‹š[\™\ÝÛÝ[zê¡H0­È;"&:ãæH; «;"é;fe{'n;ea;&¥
+NÂˆØ]™PYZ[“Ü\˜][ÛœÊ
+NÈ™[™\’ÛYPÛÛ[][š]P›Ø\™
+
+NÈ™[™\YZ[”YÙJ	Ü™]šY]ÜÉÊNÈ™]\›ŽÂˆBˆÛÛœÝ™X\ÛÛˆH]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]N‰û(';%b:ì&:è)	ËY\ÜØYÙN‰úì&:è); «;'(:éo;&­;& H:®,:èg{%ä:àª:¬ª;(ï;!.;&¥‰ËÛÛ™š\›SX™[‰úì&:è);,¦:é«	ßJNÂˆYˆ
+\™X\ÛÛËš[J
+JH™]\›ŽÂˆÝYÙÙ\Ý[Û‹œÝ]\ÈH	úì&:è)	ÎÈÝYÙÙ\Ý[Û‹œ™]šY]Ó›ÝHH™X\ÛÛ‹š[J
+NÂˆ]ØZ]Y[X™\]]™œ›ÛJ	ÝÜX×ÜÝYÙÙ\Ý[ÛœÉÊK\]JÜÝ]\Î‰Ü™Z™XÝY	ßJK™\J	ÚY	ËÝYÙÙ\Ý[Û‹šY
+NÂˆÙÐYZ[XÝ[ÛŠ	û'm;&ª{'¤;(ï;(';(';%b:ì&:è)	ËÝYÙÙ\Ý[Û‹]K™X\ÛÛ‹š[J
+JNÈØ]™PYZ[“Ü\˜][ÛœÊ
+NÈ™[™\’ÛYPÛÛ[][š]P›Ø\™
+
+NÈ™[™\YZ[”YÙJ	ÝÜXË\ÝYÙÙ\Ý[ÛœÉÊNÈ™]\›ŽÂˆBˆÛÛœÝ[ÐXÝ[ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K[Ü[‹][ËXXÝ[Û—IÊNÂˆYˆ
+[ÐXÝ[ÛŠHÂˆÛÛœÝÜÝHYZ[“Ü\˜][ÛœË›Ü[•[ÔÜÝË™š[™
+
+][JHOˆ][KšYOOH[ÐXÝ[Û‹™]\Ù]šY
+NÂˆYˆ
+\ÜÝ
+H™]\›ŽÂˆÛÛœÝY[ˆH[ÐXÝ[Û‹™]\Ù]›Ü[•[ÐXÝ[ÛˆOOH	ÚYIÎÂˆÛÛœÝ™X\ÛÛˆH]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]NšY[Éû'¤;'(:¬£;"ç;c$:¬£;"ç:® ;"*:®`	Î‰û'¤;'(:¬£;"ç;c$:¬£;"ç:® :ìíz­k	ËY\ÜØYÙN‰û,¦:é«; «;'(:éo;&­;& H:®,:èg{%ä:àª:¬ª;(ï;!.;&¥‰ËÛÛ™š\›SX™[šY[Éû"*:®`;,¦:é«	Î‰úìíz­k;,¦:é«	ßJNÂˆYˆ
+\™X\ÛÛËš[J
+JH™]\›ŽÂˆÜÝœÝ]\ÈHY[ˆÈ	û"*:®`	Èˆ	ú¬íz¬'	ÎÂˆÛÛœÝÙ\œ›ÜŸOX]ØZ]Y[X™\]]™œ›ÛJ	ÛÜ[—Ý[×ÜÜÝÉÊK\]JÜÝ]\ÎšY[ÉÚY[‰Î‰ÜX›\ÚY	ßJK™\J	ÚY	ËÜÝšY
+NÂˆYŠ\œ›ÜŠ^ÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+:¬£;"ç:® ; à{`ç:éo;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÜ™]\›ŽßBˆYˆ
+ZY[ŠHYZ[“Ü\˜][ÛœËœ™\ÜË™š[\Š
+™\Ü
+HOˆ™\Üš\ÜÝYRYOOH	ÛÜ[‹][ÉÈ	‰ˆ™\ÜœÜÝYOOHÜÝšY	‰ˆ™\ÜœÜÝÝ]\ÈOOH	ú¬íz¬'	ÊK™›Ü‘XXÚ
+
+™\Ü
+HOˆÈ™\ÜœÜÝÝ]\ÈH	ú¬íz¬'	ÎÈ™\ÜœÝ]\ÈH	û'«:¬ ;a¨;&a:èã	ÎÈJNÂˆÙÐYZ[XÝ[ÛŠY[ˆÈ	û'¤;'(:¬£;"ç;c$:¬£;"ç:® ;"*:®`	Èˆ	û'¤;'(:¬£;"ç;c$:¬£;"ç:® :ìíz­k	ËÜÝ]K™X\ÛÛ‹š[J
+JNÂˆØ]™PYZ[“Ü\˜][ÛœÊ
+NÈ™[™\YZ[”YÙJ	ÛÜ[‹][ÉÊNÈ™[™\“Ü[•[Ó\Ý
+
+NÈ™[™\’ÛYPÛÛ[][š]P›Ø\™
+
+NÈ™]\›ŽÂˆBˆÛÛœÝ[››Ý[˜Ù[Y[XÝ[ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KX[››Ý[˜Ù[Y[XXÝ[Û—IÊNÂˆYˆ
+[››Ý[˜Ù[Y[XÝ[ÛŠHÂˆYˆ
+Z\Õ™\šYšYYYZ[ˆ[Y[X™\]]
+H™]\›ŽÂˆÛÛœÝ][HHYZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[Ë™š[™
+[žHOˆ[žKšYOOH[››Ý[˜Ù[Y[XÝ[Û‹™]\Ù]šY
+NÂˆÛÛœÝXÝ[ÛˆH[››Ý[˜Ù[Y[XÝ[Û‹™]\Ù]˜[››Ý[˜Ù[Y[XÝ[ÛŽÂˆYˆ
+XÝ[ÛˆOOH	ØØ[˜Ù[YY]	È
+][H	‰ˆXÝ[ÛˆOOH	ÙY]	ÊJHÂˆY][™Ð[››Ý[˜Ù[Y[YHXÝ[ÛˆOOH	ÙY]	ÈÈ][KšYˆ[Âˆ™[™\YZ[”YÙJ	Ø[››Ý[˜Ù[Y[ÉÊNÂˆYˆ
+Y][™Ð[››Ý[˜Ù[Y[Y
+HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØ[››Ý[˜Ù[Y[]IÊOË™›ØÝ\Ê
+NÂˆ™]\›ŽÂˆBˆYˆ
+Z][JH™]\›ŽÂˆYˆ
+XÝ[ÛˆOOH	Ù[]IÈ	‰ˆX]ØZ]™\]Y\ÝYZ[XÝ[Û’[œ]
+Ý]N‰ú¬í{)à; «{('	ËY\ÜØYÙN‰û «{(';eg:¬í{)à:â¥:ìíz­k;eh;"&;%á»"­zââ:âéˆ; «{(';eh:®c;&¥ÉËÛÛ™š\›SÛ›NYKÛÛ™š\›SX™[‰ú¬í{)à; «{('	ßJJH™]\›ŽÂˆÛÛœÝšY[ÈHXÝ[ÛˆOOH	ÝÙÙÛK\X›\Ú	ÈÈÜX›\ÚYˆZ][KœX›\ÚYHˆÜ[›™YˆZ][Kœ[›™YNÂˆ[››Ý[˜Ù[Y[XÝ[Û‹™\ØX›YHYNÂˆžHÂˆÛÛœÝ]Y\žHHY[X™\]]™œ›ÛJ	Ø[››Ý[˜Ù[Y[ÉÊNÂˆÛÛœÝÚ[™ÙHHXÝ[ÛˆOOH	Ù[]IÈÈ]Y\žK™[]J
+Hˆ]Y\žK\]JšY[ÊNÂˆÛÛœÝÙ\œ›ÜŸHH]ØZ]Ú[™ÙK™\J	ÚY	Ë][KšY
+KœÙ[XÝ
+	ÚY	ÊKœÚ[™ÛJ
+NÂˆYˆ
+\œ›ÜŠH›ÝÈ\œ›ÜŽÂˆYˆ
+XÝ[ÛˆOOH	Ù[]IÊHÂˆYZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[ÈHYZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[Ë™š[\Š[žHOˆ[žKšYOOH][KšY
+NÂˆYˆ
+Y][™Ð[››Ý[˜Ù[Y[YOOH][KšY
+HY][™Ð[››Ý[˜Ù[Y[YH[ÂˆÙÐYZ[XÝ[ÛŠ	ú¬í{)à; «{('	Ë][K]JNÂˆH[ÙHÂˆØš™XÝ˜\ÜÚYÛŠ][KšY[ÊNÂˆÙÐYZ[XÝ[ÛŠXÝ[ÛˆOOH	ÝÙÙÛK\X›\Ú	ÈÈ
+][KœX›\ÚYÈ	ú¬í{)à:¬£;"ç	Èˆ	ú¬í{)à:¬£;"ç:à­:é¯	ÊHˆ
+][Kœ[›™YÈ	ú¬í{)à; àzâê:¬è;(%IÈˆ	ú¬í{)à:¬è;(%H;em;('	ÊK][K]JNÂˆBˆ™[™\[››Ý[˜Ù[Y[XÚÙ\Š
+NÂˆ™[™\[››Ý[˜Ù[Y[\Ý
+
+NÂˆYˆ
+Ý\œ™[YZ[”YÙHOOH	Ø[››Ý[˜Ù[Y[ÉÊH™[™\YZ[”YÙJ	Ø[››Ý[˜Ù[Y[ÉÊNÂˆYˆ
+XÝ[ÛˆOOH	Ù[]IÊHÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	ú¬í{)à:éo; «{(';e¢;"­zââ:âé‰ÊNÂˆHØ]Ú
+\œ›ÜŠHÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	ú¬í{)à:éo:ìà:¬¯{ef;)à:ê®ûe¢;"­zââ:âéˆ	È
+È\œ›Ü‹›Y\ÜØYÙJNÂˆHš[˜[HÂˆ[››Ý[˜Ù[Y[XÝ[Û‹™\ØX›YH˜[ÙNÂˆBˆ™]\›ŽÂˆBˆÛÛœÝYÙP]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KXYZ[‹\YÙWIÊNÂˆYˆ
+YÙP]ÛŠHÈ\Ú\›Ý]J	ØYZ[‰ËÈYZ[”YÙNˆYÙP]Û‹™]\Ù]˜YZ[”YÙHJNÈ™[™\YZ[”YÙJYÙP]Û‹™]\Ù]˜YZ[”YÙJNÈ™]\›ŽÈBˆÛÛœÝ˜Y]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K\™]šY]ËY˜YIÊNÂˆYˆ
+˜Y]ÛŠHÈXÝ]™Q˜YYH˜Y]Û‹™]\Ù]œ™]šY]Ñ˜YÈ™[™\YZ[”YÙJ	Ü™]šY]ÜÉÊNÈ™]\›ŽÈBˆÛÛœÝXÝ[Û]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KXYZ[‹XXÝ[Û—IÊNÂˆYˆ
+XÝ[Û]ÛŠHÈ[™PYZ[XÝ[ÛŠXÝ[Û]Û‹™]\Ù]˜YZ[XÝ[Û‹XÝ[Û]Û‹™]\Ù]šY
+NÈ™]\›ŽÈBˆÛÛœÝ\ÜÝYP]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K[Ü[‹Z\ÜÝYWIÊNÂˆYˆ
+\ÜÝYP]ÛŠHÈÜ[’\ÜÝYJ\ÜÝYP]Û‹™]\Ù]›Ü[’\ÜÝYJNÈ™]\›ŽÈBˆYˆ
+]™[\™Ù]˜ÛÜÙ\Ý
+	ÈÙ^Ü]Y]]Û‰ÊJHÂˆÛÛœÝ›ÝÜÈHË‹‹™Y]ÜšX[Ý]Kš\ÝÜžK›X\
+
+[žJHOˆ
+ÈXÝ[ÛŽˆ;%b:¬m	Ù[žKœÝ]\ßX\™Ù]ˆ[žK]KÜ\˜]ÜŽˆ	û&­;& H:­ :é«;'¤	Ë™X\ÛÛŽˆ[žKœ™\XÙY]H	ÉË]ˆ[žK˜]JJK‹‹˜YZ[“Ü\˜][ÛœË˜]Y]NÂˆÛÛœÝÜÝˆHÉû,¦:é«:ã ; àK;&­;& {'¤; «;'(;"ç:¬ IË‹‹œ›ÝÜË›X\
+
+›ÝÊHOˆÜ›ÝË˜XÝ[Û‹›ÝË\™Ù]›ÝË›Ü\˜]Ü‹›ÝËœ™X\ÛÛ‹›ÝË˜]K›X\
+
+Ù[
+HOˆ‰ÔÝš[™ÊÙ[	ÉÊKœ™\XÙJÈ‹ÙË	Èˆ‰Ê_H˜
+Kš›Ú[Š	Ë	ÊJWKš›Ú[Š	×‰ÊNÂˆÛÛœÝ[šÈHØÝ[Y[˜Ü™X]Q[[Y[
+	ØIÊNÈ[šËš™YˆHT“˜Ü™X]SØš™XÝT“
+™]È›ØŠÉ×Y™Y™‰ËÜÝ—KÈ\Nˆ	Ý^ØÜÝŽØÚ\œÙ]]]‹N	ÈJJNÈ[šË™ÝÛ›ØYH	ÜÚ\Ù[Û‹XYZ[‹X]Y]˜ÜÝ‰ÎÈ[šË˜ÛXÚÊ
+NÈT“œ™]›ÚÙSØš™XÝT“
+[šËš™YŠNÂˆBŸJNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[”YÙPÛÛ[	ÊK˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È
+]™[
+HOˆÂˆYˆ
+]™[\™Ù]šYOOH	Ø[››Ý[˜Ù[Y[Y]Ü‰ÊH™]\›ŽÂˆ]™[œ™]™[Y˜][
+
+NÂˆYˆ
+Z\Õ™\šYšYYYZ[ˆ[Y[X™\]]
+H™]\›ŽÂˆÛÛœÝY]ÜˆH]™[\™Ù]ÂˆÛÛœÝÝX›Z]HY]Ü‹œ]Y\žTÙ[XÝÜŠ	ÖÝ\OHœÝX›Z]—IÊNÂˆYˆ
+ÝX›Z]™\ØX›Y
+H™]\›ŽÂˆÛÛœÝ˜[Y\ÈHØš™XÝ™œ›ÛQ[šY\Ê™]È›Ü›Q]J]™[\™Ù]
+K™[šY\Ê
+JNÂˆÛÛœÝ^\Ý[™ÈHYZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[Ë™š[™
+
+][JHOˆ][KšYOOHY][™Ð[››Ý[˜Ù[Y[Y
+NÂˆÛÛœÝ^[ØY^ØØ]YÛÜžN˜[Y\Ë˜Ø]YÛÜžK]N˜[Y\Ë]Kš[J
+KÝ[[X\žN˜[Y\ËœÝ[[X\žKš[J
+K›ÙN˜[Y\Ë˜›ÙKš[J
+KX›\ÚY™^\Ý[™ÏËœX›\ÚYÏÝYK[›™Y˜[Y\Ëœ[›™YOOIÛÛ‰ßNÂˆYˆ
+\^[ØY]H\^[ØYœÝ[[X\žH\^[ØY˜›ÙJHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û(':êªK;&¥;%oK:ìî:ë.;'a;'¡zè){em;(ï;!.;&¥‰ÊNÈ™]\›ŽÈBˆÝX›Z]™\ØX›YHYNÂˆ]™\Ý[ÂˆžHÂˆÛÛœÝX›HHY[X™\]]™œ›ÛJ	Ø[››Ý[˜Ù[Y[ÉÊNÂˆÛÛœÝØ]™HH^\Ý[™ÈÈX›K\]J^[ØY
+K™\J	ÚY	Ë^\Ý[™ËšY
+HˆX›Kš[œÙ\
+Ë‹‹œ^[ØYÜ™X]YØžN›Y[X™\”Ù\ÜÚ[Û‹\Ù\‹šYJNÂˆ™\Ý[H]ØZ]Ø]™KœÙ[XÝ
+	ÚYÜ™X]YØ]	ÊKœÚ[™ÛJ
+NÂˆYˆ
+™\Ý[™\œ›ÜŠH›ÝÈ™\Ý[™\œ›ÜŽÂˆHØ]Ú
+\œ›ÜŠHÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	ú¬í{)à:éo;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	È
+È\œ›Ü‹›Y\ÜØYÙJNÂˆ™]\›ŽÂˆHš[˜[HÂˆÝX›Z]™\ØX›YH˜[ÙNÂˆBˆÛÛœÝ][O^ÚYœ™\Ý[™]KšY‹‹œ^[ØYÜ™X]Y]œ™\Ý[™]K˜Ü™X]YØ]NÂˆYˆ
+^\Ý[™ÊHØš™XÝ˜\ÜÚYÛŠ^\Ý[™Ë][JNÈ[ÙHYZ[“Ü\˜][ÛœË˜[››Ý[˜Ù[Y[Ë[œÚY
+][JNÂˆÙÐYZ[XÝ[ÛŠ^\Ý[™ÈÈ	ú¬í{)à;"&;(%IÈˆ	ú¬í{)à;'¤{!,p­ú¬£;"ç	Ë][K]JNÂˆY][™Ð[››Ý[˜Ù[Y[YH[È™[™\[››Ý[˜Ù[Y[XÚÙ\Š
+NÈ™[™\[››Ý[˜Ù[Y[\Ý
+
+NÂˆYˆ
+Ý\œ™[YZ[”YÙHOOH	Ø[››Ý[˜Ù[Y[ÉÊH™[™\YZ[”YÙJ	Ø[››Ý[˜Ù[Y[ÉÊNÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜ™]šY]Ô]Y]YS\Ý	ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+]™[
+HOˆÂˆÛÛœÝ˜Y]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K\™]šY]ËY˜YIÊNÂˆYˆ
+Y˜Y]ÛŠH™]\›ŽÂˆXÝ]™Q˜YYH˜Y]Û‹™]\Ù]œ™]šY]Ñ˜YÂˆ™[™\YZ[”YÙJ	Ü™]šY]ÜÉÊNÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜ™]šY]ÐØ]YÛÜžQš[\‰ÊK˜Y]™[\Ý[™\Š	ØÚ[™ÙIË
+]™[
+HOˆÂˆXÝ]™T™]šY]ÐØ]YÛÜžHH]™[\™Ù]˜[YH	û(!;,­:í¡;%o	ÎÂˆÛÛœÝX]Ú[™Ñ˜YHY]ÜšX[Ý]Kœ[™[™Ë™š[™
+
+˜Y
+HOˆXÝ]™T™]šY]ÐØ]YÛÜžHOOH	û(!;,­:í¡;%o	È˜Y˜Ø]YÛÜžHOOHXÝ]™T™]šY]ÐØ]YÛÜžJNÂˆXÝ]™Q˜YYHX]Ú[™Ñ˜YËšY[Âˆ™[™\YZ[”YÙJ	Ü™]šY]ÜÉÊNÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[”YÙPÛÛ[	ÊK˜Y]™[\Ý[™\Š	Ú[œ]	Ë
+]™[
+HOˆÂˆYˆ
+]™[\™Ù]šYOOH	ÛY[X™\”ÙX\˜Ú	ÊH™[™\“Y[X™\œÕX›J
+NÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[”YÙPÛÛ[	ÊK˜Y]™[\Ý[™\Š	ØÚ[™ÙIË\Þ[˜È
+]™[
+HOˆÂˆYˆ
+]™[\™Ù]šYOOH	ÛY[X™\”Ý]\Ñš[\‰ÊH™[™\“Y[X™\œÕX›J
+NÂˆYˆ
+]™[\™Ù]›X]Ú\Ê	ÖÙ]K[Y[X™\‹\›ÛWIÊJHÂˆÛÛœÝY[X™\ˆHYZ[“Ü\˜][ÛœË›Y[X™\œË™š[™
+
+][JHOˆ][KšYOOH]™[\™Ù]™]\Ù]›Y[X™\”›ÛJNÂˆYˆ
+[Y[X™\ŠH™]\›ŽÂˆÛÛœÝ™]š[Ý\Ô›ÛHHY[X™\‹œ›ÛH	û'o:ì&;f£;&ä	ÎÂˆY[X™\‹œ›ÛHH]™[\™Ù]˜[YNÂˆÛÛœÝÙ\œ›ÜŸOX]ØZ]Y[X™\]]™œ›ÛJ	ÛY[X™\—Ü›Ùš[\ÉÊK\]JÝ\ÝÛ]™[›Y[X™\‹œ›ÛOOOIû"è:è¬;f£;&ä	ÏÉÝ\ÝY	Î‰ÛY[X™\‰ßJK™\J	Ý\Ù\—ÚY	ËY[X™\‹šY
+NÂˆYŠ\œ›ÜŠ^ÛY[X™\‹œ›ÛO\™]š[Ý\Ô›ÛNÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+;f£;&ä:­£;eg;'a;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÜ™[™\YZ[”YÙJ	ÛY[X™\œÉÊNÜ™]\›ŽßBˆÙÐYZ[XÝ[ÛŠ	ûf£;&ä:­£;eg:ìà:¬¯IËY[X™\‹›šXÚÛ˜[YK	Ü™]š[Ý\Ô›Û_H8¡¤ˆ	ÛY[X™\‹œ›Û_X
+NÂˆ™[™\YZ[”YÙJ	ÛY[X™\œÉÊNÂˆBˆYˆ
+]™[\™Ù]šYOOH	Ú[˜›ÞÝ]\Ñš[\‰ÊHÂˆÛÛœÝ›ÝÜÈHË‹‹™ØÝ[Y[œ]Y\žTÙ[XÝÜ[
+	Ë˜YZ[‹]X›H›ÙH‰ÊWNÂˆ›ÝÜË™›Ü‘XXÚ
+
+›ÝÊHOˆÈÛÛœÝ˜YÙHH›ÝËœ]Y\žTÙ[XÝÜŠ	Ë˜YZ[‹\Ý]\ÉÊNÈ›ÝËšY[ˆH]™[\™Ù]˜[YHOOH	û(!;,­	È	‰ˆ˜YÙOË^ÛÛ[OOH]™[\™Ù]˜[YNÈJNÂˆBŸJNÂ‚˜YZ[‘[žP]Û‹˜Y]™[\Ý[™\Š	ØÛXÚÉËÚÝÐYZ[•šY]ÊNÂ™ØÝ[Y[˜Y]™[\Ý[™\Š	ØÛXÚÉË
+]™[
+HOˆÂˆYˆ
+]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K[Ü[‹XYZ[‹[ÙÚ[—IÊJHÂˆ]™[œ™]™[Y˜][
+
+NÂˆÛÜÙTÚ]SX\
+
+NÂˆÛÛœÝX[ÙÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[“ÙÚ[‘X[ÙÉÊNÂˆYˆ
+X[ÙÈ	‰ˆYX[ÙË›Ü[ŠHX[ÙËœÚÝÓ[Ù[
+
+NÂˆBˆYˆ
+]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KXÛÜÙKXYZ[‹[ÙÚ[—IÊJHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[“ÙÚ[‘X[ÙÉÊOË˜ÛÜÙJ
+NÂŸJNÂÚ[™ÝË˜Y]™[\Ý[™\Š	ÜÚ\Ù[Û‹XYZ[‹X]][XØ]Y	Ë
+
+HOˆÂˆÛÛœÝØ\Õ™\šYšYYH\Õ™\šYšYYYZ[ŽÂˆ\Õ™\šYšYYYZ[ˆHYNÂˆYZ[‘[žP]Û‹˜Û\ÜÓ\Ýœ™[[Ý™J	ÚY[‰ÊNÂˆÛÛœÝX[ÙÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[“ÙÚ[‘X[ÙÉÊNÂˆÛÛœÝ\ÓÙÙÚ[™Ò[ˆH›ÛÛX[ŠX[ÙÏË›Ü[ŠNÂˆYˆ
+\ÓÙÙÚ[™Ò[ŠHX[ÙË˜ÛÜÙJ
+NÂˆYˆ
+]Ø\Õ™\šYšYY\ÓÙÙÚ[™Ò[ŠHÚÝÐYZ[•šY]Ê
+NÂŸJNÂÚ[™ÝË˜Y]™[\Ý[™\Š	ÜÚ\Ù[Û‹XYZ[‹\ÚYÛ™Y[Ý]	Ë
+
+HOˆÂˆ\Õ™\šYšYYYZ[ˆH˜[ÙNÂˆYZ[‘[žP]Û‹˜Û\ÜÓ\Ý˜Y
+	ÚY[‰ÊNÂˆYZ[•šY]Ë˜Û\ÜÓ\Ý˜Y
+	ÚY[‰ÊNÂˆ™\ÝÜ™RÛYUšY]Ê
+NÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØYZ[˜XÚÐ]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÂˆÛÐ˜XÚÕÚ][\
+
+NÂŸJNÂ™Y]ÜšX[›Ü›K˜Y]™[\Ý[™\Š	Ú[œ]	Ë\]PYZ[”™]šY]ÊNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜ™]Üš]Q˜Y]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+]™[
+HOˆÂˆÛÛœÝ]ÛˆH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝÝ]\ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊNÂˆÛÛœÝ\HHÚ[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRSŽÂˆYˆ
+XXÝ]™Q˜YYX\OËœ™]Üš]JHÂˆÝ]\Ë^ÛÛ[H	ú¬ ;a¨:ã :®,;%b:¬m:¬ï:­ :é«;'¤;%ì:¬¬;'a;fe{'n;em;(ï;!.;&¥‰ÎÂˆ™]\›ŽÂˆBˆÛÛœÝ˜YHÝ\œ™[˜Yœ›ÛQ›Ü›J
+NÂˆÛÛœÝÛ˜\ÚÝH”ÓÓ‹œÝš[™ÚYžJ˜Y
+NÂˆ]Û‹™\ØX›YHYNÂˆÝ]\Ë^ÛÛ[H	ÓÜ[”›Ý]\ºèg:¬&{'`;%b:¬m;'f:à­;&ª{'a:âé;"ç;$ì:â¥;)${'¡zââ:âé‰ÎÂˆžHÂˆÛÛœÝÈ™]š\Ú[ÛˆHH]ØZ]\Kœ™]Üš]J˜Y
+NÂˆYˆ
+XÝ]™Q˜YYOOH˜YšY”ÓÓ‹œÝš[™ÚYžJÝ\œ™[˜Yœ›ÛQ›Ü›J
+JHOOHÛ˜\ÚÝ
+HÂˆÝ]\Ë^ÛÛ[H	û&¥;,«H;)$H;%b:¬m;'m:à¦;'¡zè)H:à­;&ª{'m:ì%:à#;%­; â:ë.;%b;'a;( {&ª{ef;)à;%b»%f;"­zââ:âé‰ÎÂˆ™]\›ŽÂˆBˆ›Üˆ
+ÛÛœÝÛ˜[YK˜[YWHÙˆØš™XÝ™[šY\Ê™]š\Ú[ÛŠJHY]ÜšX[›Ü›K™[[Y[Ë›˜[YY][J˜[YJK˜[YHH˜[YNÂˆ\]PYZ[”™]šY]Ê
+NÂˆÝ]\Ë^ÛÛ[H	ÓÜ[”›Ý]\ˆ; â:ë.;%b;'a:í¢:çë;&e;"­zââ:âéˆ;fe{'n;fá;"&;(%H;( ;'©{'a:â#:çë;(ï;!.;&¥‰ÎÂˆHØ]Ú
+\œ›ÜŠHÂˆÝ]\Ë^ÛÛ[HRH; â:èg:¬è;.j;"é;c*ˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÂˆHš[˜[HÂˆ]Û‹™\ØX›YH˜[ÙNÂˆBŸJNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜØ]™Q˜Y]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+
+HOˆÂˆÛÛœÝ˜YHØ]™PÝ\œ™[˜Y
+
+NÂˆYˆ
+Y˜Y
+H™]\›ŽÂˆYˆ
+]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRSŠHÈØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	ÔÝ\X˜\ÙH;%b:¬m:¬ ;a¨;%ì:¬¬;'a;fe{'n;em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆÛÛœÝØ]™P]ÛˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜØ]™Q˜Y]Û‰ÊNÂˆØ]™P]Û‹™\ØX›YHYNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	û"&;(%H:à­;&ª{'aÝ\X˜\Ù{%ä;( ;'©{ef:¬è;'¢;"­zââ:âé8 )‰ÎÂˆžHÂˆ]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹œØ]™J˜Y
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	û"&;(%H:à­;&ª{'mÝ\X˜\Ù{%ä;( ;'©zä$;"­zââ:âé‰ÎÂˆHØ]Ú
+\œ›ÜŠHÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H;( ;'©H;"é;c*ˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÂˆÚ[™ÝË˜[\
+;%b:¬m;"&;(%H:à­;&ª{'a;( ;'©{ef;)à:ê®ûe¢;"­zââ:âé——‰Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÂˆHš[˜[HÈØ]™P]Û‹™\ØX›YH˜[ÙNÈBŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜ™Z™XÝ˜Y]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+
+HOˆÂˆÛÛœÝ˜YHØ]™PÝ\œ™[˜Y
+
+NÂˆYˆ
+Y˜Y
+H™]\›ŽÂˆYˆ
+]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRSŠHÈØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	ÔÝ\X˜\ÙH;%b:¬m:¬ ;a¨;%ì:¬¬;'a;fe{'n;em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆžHÂˆ]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹œØ]™J˜Y
+NÂˆ]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹œ™]šY]Ê˜YšY	Ü™Z™XÝ	Ë	û&­;& {'¤:ì&:è)	ÊNÂˆHØ]Ú
+\œ›ÜŠHÈØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H:ì&:è);,¦:é«;"é;c*ˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÈ™]\›ŽÈBˆY]ÜšX[Ý]Kœ[™[™ÈHY]ÜšX[Ý]Kœ[™[™Ë™š[\Š
+][JHOˆ][KšYOOH˜YšY
+NÂˆY]ÜšX[Ý]Kš\ÝÜžKœ\Ú
+ÈÝ]\Îˆ	úì&:è)	Ë˜YYˆ˜YšY]Nˆ˜Y]KØ]YÛÜžNˆ˜Y˜Ø]YÛÜžK]ˆ™]È]J
+KÒTÓÔÝš[™Ê
+HJNÂˆXÝ]™Q˜YYHY]ÜšX[Ý]Kœ[™[™ÖÌOËšY[ÂˆØ]™QY]ÜšX[Ý]J
+NÂˆ™[™\YZ[‘\Ú›Ø\™
+
+NÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØ\›Ý™Q˜Y]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+]™[
+HOˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	û"®{'n;eh:à­;&ª{'a;fe{'n;ef:¬è;'¢;"­zââ:âé8 )‰ÎÂˆÛÛœÝ˜YHÝ\œ™[˜Yœ›ÛQ›Ü›J
+NÂˆÛÛœÝ™\]Z\™YšY[ÈHÂˆÉû.m;ac:¬è:é«	Ë˜Y˜Ø]YÛÜžWKÉûb+;dg;(':êªIË˜Y]WKÉû(ï;(';!):ê¡IË˜Yš[›×KˆÉû,+;!,H:­ ;($	Ë˜Y™›Ü•^KÉúì&:ã :­ ;($	Ë˜Y˜YØZ[œÝ^BˆNÂˆÛÛœÝZ\ÜÚ[™ÈH™\]Z\™YšY[Ë™š[™
+
+Ë˜[YWJHOˆTÝš[™Ê˜[YH	ÉÊKš[J
+JNÂˆÛÛœÝ˜XÝÕ˜[YH˜Y™˜XÝË›[™ÝHˆ	‰ˆ˜Y™˜XÝË›[™ÝHÎÂˆYˆ
+Z\ÜÚ[™ÈY˜XÝÕ˜[Y
+HÂˆÛÛœÝ™X\ÛÛˆHZ\ÜÚ[™ÈÈ	ÛZ\ÜÚ[™ÖÌ_{'a;'¡zè){em;(ï;!.;&¥˜ˆ	úì,:¬¯{'aŸŒú¬';'¡zè){em;(ï;!.;&¥‰ÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H;"®{'n;(!;fe{'nˆ	Ü™X\ÛÛŸXÂˆÚ[™ÝË˜[\
+;%b:¬m;'a;"®{'n;ef:®,;(!;%ä;fe{'n;em;(ï;!.;&¥——‰Ü™X\ÛÛŸX
+NÂˆÛÛœÝ›ØÝ\Ó˜[YHHZ\ÜÚ[™ÈÈ
+È	û.m;ac:¬è:é«	Îˆ	ØØ]YÛÜžIË	ûb+;dg;(':êªIÎˆ	Ý]IË	û(ï;(';!):ê¡IÎˆ	Ú[›ÉË	û,+;!,H:­ ;($	Îˆ	Ù›Ü•^	Ë	úì&:ã :­ ;($	Îˆ	ØYØZ[œÝ^	ÈJVÛZ\ÜÚ[™ÖÌWHˆ	Ù˜XÝÉÎÂˆY]ÜšX[›Ü›K™[[Y[Ë›˜[YY][J›ØÝ\Ó˜[YJOË™›ØÝ\Ê
+NÂˆ™]\›ŽÂˆBˆÛÛœÝ˜]Ú[\›˜]]™\ÈH˜Y˜˜]ÚYÈY]ÜšX[Ý]Kœ[™[™Ë™š[\Š
+][JHOˆ][K˜˜]ÚYOOH˜Y˜˜]ÚY	‰ˆ][KšYOOH˜YšY
+Hˆ×NÂˆYˆ
+]Ú[™ÝË˜ÛÛ™š\›J;'m;%b:¬m;'a;"®{'n;emÝ\X˜\ÙH;%b:¬m:®,:èg{%ä:äìzèg{eh:®c;&¥È:¬&{'`; ç{!,H:ë-»'c;%ä;!';!(;`çzä&;)à;%b»'`;fá:ìí:â¥:ìá:ãá;'m:è)H;%á»'m; «{(':ä*zââ:âé˜
+JHÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	û"®{'n;'m;-ê;!£:ä$;"­zââ:âé‰ÎÂˆ™]\›ŽÂˆBˆYˆ
+]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRSŠHÈØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	ÔÝ\X˜\ÙH;%b:¬m:¬ ;a¨;%ì:¬¬;'a;fe{'n;em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆÛÛœÝ\›Ý™P]ÛˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØ\›Ý™Q˜Y]Û‰ÊNÂˆ\›Ý™P]Û‹™\ØX›YHYNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	ÔÝ\X˜\Ù{%ä;( ;'©{ef:¬è;"®{'n;ef:â¥;)${'¡zââ:âé8 )‰ÎÂˆ]ØÚY[Y›ÜˆH[ÂˆžHÂˆ]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹œØ]™J˜Y
+NÂˆÛÛœÝ™]šY]Ô™\Ý[H]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹œ™]šY]Ê˜YšY	Ø\›Ý™IË	û&­;& {'¤;"®{'n	ÊNÂˆØÚY[Y›ÜˆH™]šY]Ô™\Ý[œØÚY[Y›ÜŽÂˆHØ]Ú
+\œ›ÜŠHÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H;"®{'n;"é;c*ˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÂˆÚ[™ÝË˜[\
+;%b:¬m;"®{'n;'m;&a:èã:ä&;)à;%b»%f;"­zââ:âé——‰Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÂˆ\›Ý™P]Û‹™\ØX›YH˜[ÙNÂˆ™]\›ŽÂˆBˆY]ÜšX[Ý]Kš\ÝÜžKœ\Ú
+ÈÝ]\Îˆ	û"®{'n0­È:¬íz¬';&";%oIË˜YYˆ˜YšY]Nˆ˜Y]KØ]YÛÜžNˆ˜Y˜Ø]YÛÜžK]ˆ™]È]J
+KÒTÓÔÝš[™Ê
+KØÚY[Y›ÜˆJNÂˆY]ÜšX[Ý]Kœ[™[™ÈHY]ÜšX[Ý]Kœ[™[™Ë™š[\Š
+][JHOˆ][KšYOOH˜YšY	‰ˆ
+Y˜Y˜˜]ÚY][K˜˜]ÚYOOH˜Y˜˜]ÚY
+JNÂ‚ˆXÝ]™Q˜YYHY]ÜšX[Ý]Kœ[™[™ÖÌOËšY[ÂˆØ]™QY]ÜšX[Ý]J
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[HØÚY[Y›Ü‚ˆÈ;"®{'n;&a:èã0­È	Û™]È]JØÚY[Y›ÜŠKÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_{%ä:¬íz¬':ä*zââ:âé˜ˆˆ	û"®{'n;&a:èã0­È:¬íz¬';&";%oH;"ç:¬ {'a;dg;"ç;ef;)à:ê®ûe¢;"­zââ:âéˆÝ\X˜\ÙH;&";%oH; à{`ç:éo;fe{'n;em;(ï;!.;&¥‰ÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK˜Û\ÜÓ\Ýœ™[[Ý™J	ÚY[‰ÊNÂˆYˆ
+ØÚY[Y›ÜŠHÚ[™ÝË˜[\
+;%b:¬m;"®{'n:¬ï:¬íz¬';&";%o{'m;&a:èã:ä$;"­zââ:âé——º¬íz¬';&";(%Nˆ	Û™]È]JØÚY[Y›ÜŠKÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_X
+NÂˆ™[™\‘Y]ÜšX[\˜Ú]™\Ê
+NÂˆ™[™\YZ[‘\Ú›Ø\™
+
+NÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜX›\Ú˜Y›ÝÐ]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+
+HOˆÂˆÛÛœÝ˜YHÝ\œ™[˜Yœ›ÛQ›Ü›J
+NÂˆÛÛœÝ™\]Z\™YšY[ÈHÂˆÉû.m;ac:¬è:é«	Ë˜Y˜Ø]YÛÜžWKÉûb+;dg;(':êªIË˜Y]WKÉû(ï;(';!):ê¡IË˜Yš[›×KˆÉû,+;!,H:­ ;($	Ë˜Y™›Ü•^KÉúì&:ã :­ ;($	Ë˜Y˜YØZ[œÝ^BˆNÂˆÛÛœÝZ\ÜÚ[™ÈH™\]Z\™YšY[Ë™š[™
+
+Ë˜[YWJHOˆTÝš[™Ê˜[YH	ÉÊKš[J
+JNÂˆÛÛœÝ˜XÝÕ˜[YH˜Y™˜XÝË›[™ÝHˆ	‰ˆ˜Y™˜XÝË›[™ÝHÎÂˆYˆ
+Z\ÜÚ[™ÈY˜XÝÕ˜[Y
+HÂˆÛÛœÝ™X\ÛÛˆHZ\ÜÚ[™ÈÈ	ÛZ\ÜÚ[™ÖÌ_{'a;'¡zè){em;(ï;!.;&¥˜ˆ	úì,:¬¯{'aŸŒú¬';'¡zè){em;(ï;!.;&¥‰ÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H;)¢{"ç:äìzègH;(!;fe{'nˆ	Ü™X\ÛÛŸXÂˆÚ[™ÝË˜[\
+;%b:¬m;'a;)¢{"ç:äìzèg{ef:®,;(!;%ä;fe{'n;em;(ï;!.;&¥——‰Ü™X\ÛÛŸX
+NÂˆÛÛœÝ›ØÝ\Ó˜[YHHZ\ÜÚ[™ÈÈ
+È	û.m;ac:¬è:é«	Îˆ	ØØ]YÛÜžIË	ûb+;dg;(':êªIÎˆ	Ý]IË	û(ï;(';!):ê¡IÎˆ	Ú[›ÉË	û,+;!,H:­ ;($	Îˆ	Ù›Ü•^	Ë	úì&:ã :­ ;($	Îˆ	ØYØZ[œÝ^	ÈJVÛZ\ÜÚ[™ÖÌWHˆ	Ù˜XÝÉÎÂˆY]ÜšX[›Ü›K™[[Y[Ë›˜[YY][J›ØÝ\Ó˜[YJOË™›ØÝ\Ê
+NÂˆ™]\›ŽÂˆBˆYˆ
+]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRSËœX›\Ú›ÝÊHÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	û)¢{"ç:äìzègH:®,:â©{'a; «;&ª{ef:è):êmÚ]X»&`ÛÛ[XYZ[ˆ;ej;"&:éo;-g;"è:ì¡;(!;'/:èg:ì,;cë;em;(ï;!.;&¥‰ÎÂˆ™]\›ŽÂˆBˆYˆ
+]Ú[™ÝË˜ÛÛ™š\›J8 '	Ù˜Y]_x 'H;%b:¬m;'a;)à:®":¬íz¬';eh:®c;&¥×—»'m;fá:ìí:éã;)¢{"ç:äìzègzä&:êl:¬&{'`; ç{!,H:ë-»'c;'f:âé:én;fá:ìí:â¥; «{(';ef:¬l:à¦:ëî;!(;`çH;,¦:é«;ef;)à;%bº¬è:¬ ;a¨:ã :®,; à{`ç:èg:àª;"­zââ:âéˆ;)¢{"ç:¬íz¬';fáÌ;'o;'m;)à:à¦:êm:ìí:­ ;ej;'/:èg;'m:ãæ{ejzââ:âé˜
+JHÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	û)¢{"ç:äìzèg{'m;-ê;!£:ä$;"­zââ:âé‰ÎÂˆ™]\›ŽÂˆBˆÛÛœÝ]ÛˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜX›\Ú˜Y›ÝÐ]Û‰ÊNÂˆ]Û‹™\ØX›YHYNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H	û%b:¬m;'a;)¢{"ç:¬íz¬';ef:â¥;)${'¡zââ:âé8 )‰ÎÂˆžHÂˆ]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹œØ]™J˜Y
+NÂˆ]ØZ]Ú[™ÝË”ÒTÑSÓ—ÕÔP×ÐQRS‹œX›\Ú›ÝÊ˜YšY
+NÂˆY]ÜšX[Ý]Kš\ÝÜžKœ\Ú
+ÈÝ]\Îˆ	û)¢{"ç:äìzègIË˜YYˆ˜YšY]Nˆ˜Y]KØ]YÛÜžNˆ˜Y˜Ø]YÛÜžK]ˆ™]È]J
+KÒTÓÔÝš[™Ê
+HJNÂˆØ]™QY]ÜšX[Ý]J
+NÂˆX›\ÚYÜXÜÔ›ÛZ\ÙHH[ÂˆÛÛœÝÜXÜÈH]ØZ]ØYX›\ÚYÜXÜÊ
+NÂˆÜXÜË™›Ü‘XXÚ
+
+\ÜÝYJHOˆÈ\ÜÝY\ÖÚ\ÜÝYKšYHH\ÜÝYNÈJNÂˆXÝ]™R\ÜÝYRYÈHÜXÜË™š[\Š
+\ÜÝYJHOˆ\ÜÝYKœÝ]\ÈOOH	Ø\›Ý™Y	ÊK›X\
+
+\ÜÝYJHOˆ\ÜÝYKšY
+KœÛXÙJÌ
+NÂˆ™[™\”ÛØ\™Ê
+NÈ™[™\”Û›Ø\™
+
+NÈ™[™\‘Y]ÜšX[\˜Ú]™\Ê
+NÈÞ[˜ÔÛØ\›Ý\Ù[
+
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H;)¢{"ç:äìzègH;&a:èã0­È8 '	Ù˜Y]_x '{'m;)à:®":¬íz¬':ä&;%â;"­zââ:âéˆ:¬&{'`:ë-»'c;'f:âé:én;fá:ìí:â¥:¬ ;a¨:ã :®,;%ä:àª;%a;'¢;"­zââ:âé˜ÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK˜Û\ÜÓ\Ýœ™[[Ý™J	ÚY[‰ÊNÂˆÚ[™ÝË˜[\
+;%b:¬m;'m;)¢{"ç:äìzègzä&;%â;"­zââ:âé——‰Ù˜Y]_W—º¬&{'`:ë-»'c;'f:âé:én;fá:ìí:â¥; «{(':ä&;)à;%b»%f;'/:êl:¬ ;a¨:ã :®,; à{`ç:èg:àª;%a;'¢;"­zââ:âé˜
+NÂˆ™[™\YZ[‘\Ú›Ø\™
+
+NÂˆHØ]Ú
+\œ›ÜŠHÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜YÝ]\ÉÊK^ÛÛ[H;)¢{"ç:äìzègH;"é;c*ˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÂˆÚ[™ÝË˜[\
+;%b:¬m;'a;)¢{"ç:äìzèg{ef;)à:ê®ûe¢;"­zââ:âé——‰Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÂˆHš[˜[HÈ]Û‹™\ØX›YH˜[ÙNÈBŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØ˜XÚÐ]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÂˆÛÐ˜XÚÕÚ][\
+
+NÂŸJNÂ›ÙÚ[]Û‹˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÚÝÓY[X™\”YÙJ
+JNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[P]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÂˆÛÛœÝ[™[HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÚ]SX\[™[	ÊNÂˆÛÛœÝ]ÛˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[P]Û‰ÊNÂˆÛÛœÝÜ[š[™ÈH[™[˜Û\ÜÓ\Ý˜ÛÛZ[œÊ	ÚY[‰ÊNÂˆ[™[˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë[Ü[š[™ÊNÂˆ]Û‹œÙ]]šX]J	Ø\šXKY^[™Y	ËÝš[™ÊÜ[š[™ÊJNÂˆ]Û‹œÙ]]šX]J	Ø\šXK[X™[	ËÜ[š[™ÈÈ	û «;'m;b®:éíH:âêú®,	Èˆ	û «;'m;b®:éíH;%í:®,	ÊNÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÚ]SX\ÛÜÙIÊK˜Y]™[\Ý[™\Š	ØÛXÚÉËÛÜÙTÚ]SX\
+NÂ™ØÝ[Y[˜Y]™[\Ý[™\Š	ØÛXÚÉË
+]™[
+HOˆÂˆYˆ
+Y]™[\™Ù]˜ÛÜÙ\Ý
+	ÈÜÚ]SX\[™[	ÊH	‰ˆY]™[\™Ù]˜ÛÜÙ\Ý
+	ÈÛY[P]Û‰ÊJHÛÜÙTÚ]SX\
+
+NÂŸJNÂ™ØÝ[Y[˜Y]™[\Ý[™\Š	ÚÙ^YÝÛ‰Ë
+]™[
+HOˆÈYˆ
+]™[šÙ^HOOH	Ñ\ØØ\IÊHÛÜÙTÚ]SX\
+
+NÈJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	Ëš\ÜÝYK[˜]ˆšXÛÛ‹X]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉËÜ[“ÙÚ[ŠNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	Ë™X[ÙËXÛÜÙIÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÈ[™[™Õ›ÝHH[È[™[™ÓY[X™\XÝ[ÛˆH[ÈÙÚ[‘X[ÙË˜ÛÜÙJ
+NÈJNÂ›ÙÚ[‘X[ÙË˜Y]™[\Ý[™\Š	ØÛXÚÉË
+]™[
+HOˆÂˆYˆ
+]™[\™Ù]OOHÙÚ[‘X[ÙÊHÈ[™[™Õ›ÝHH[È[™[™ÓY[X™\XÝ[ÛˆH[ÈÙÚ[‘X[ÙË˜ÛÜÙJ
+NÈBŸJNÂ›ÙÚ[‘X[ÙË˜Y]™[\Ý[™\Š	ØØ[˜Ù[	Ë
+
+HOˆÈ[™[™Õ›ÝHH[È[™[™ÓY[X™\XÝ[ÛˆH[ÈJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÚØZØ[ÓÙÚ[]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+]™[
+HOˆÂˆYˆ
+[Y[X™\]]
+HÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØ]]X[ÙÓY\ÜØYÙIÊK^ÛÛ[H	ÔÝ\X˜\ÙH;!);(%{'a;fe{'n;eh;"&;%á»"­zââ:âéˆ;c¦;'m;)à:éo; â:èg:¬è;.j;ef:¬l:à¦:­ :é«;'¤;%ä:¬£:ë.;'f;em;(ï;!.;&¥‰ÎÂˆ™]\›ŽÂˆBˆÛÛœÝ]ÛˆH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝY\ÜØYÙHHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØ]]X[ÙÓY\ÜØYÙIÊNÂˆ]Û‹™\ØX›YHYNÂˆ]Û‹^ÛÛ[H	û.m;.m;&):èg;'m:ãæH;)$x )‰ÎÂˆY\ÜØYÙK^ÛÛ[H	û.m;.m;&);'n;)§H;fe:êm;'/:èg;'m:ãæ{ejzââ:âé‰ÎÂˆYˆ
+[™[™Õ›ÝJHÙ\ÜÚ[Û”ÝÜ˜YÙKœÙ]][J	ÜÚ\Ù[ÛŽœ[™[™ËX]]]›ÝIË[™[™Õ›ÝJNÂˆÙ\ÜÚ[Û”ÝÜ˜YÙKœÙ]][J	ÜÚ\Ù[ÛŽ˜]]\™]\›‹\]	ËÝX›SY[X™\”™]\›•\›
+Ú[™ÝË›ØØ][Û‹š™YŠKš™YŠNÂˆÛÛœÝÈ\œ›ÜˆHH]ØZ]Y[X™\]]˜]]œÚYÛ’[•Ú]Ð]]
+Âˆ›ÝšY\Žˆ	ÚØZØ[ÉËˆÜ[ÛœÎˆÈ™Y\™XÝÎˆY[X™\\›ÛÝ\›BˆJNÂˆYˆ
+\œ›ÜŠHÂˆ]Û‹™\ØX›YH˜[ÙNÂˆ]Û‹^ÛÛ[H	û.m;.m;&):èg:¬á;!£{ef:®,	ÎÂˆY\ÜØYÙK^ÛÛ[H:èg:­î;'n;'a;"ç;'¤{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÂˆÙ\ÜÚ[Û”ÝÜ˜YÙKœ™[[Ý™R][J	ÜÚ\Ù[ÛŽœ[™[™ËX]]]›ÝIÊNÂˆÙ\ÜÚ[Û”ÝÜ˜YÙKœ™[[Ý™R][J	ÜÚ\Ù[ÛŽ˜]]\™]\›‹\]	ÊNÂˆBŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛšXÚÛ˜[YQX[ÙÐÛÜÙIÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆšXÚÛ˜[YQX[ÙË˜ÛÜÙJ
+JNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛšXÚÛ˜[YQ›Ü›IÊK˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È
+]™[
+HOˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆÛÛœÝ[œ]HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\“šXÚÛ˜[YIÊNÂˆÛÛœÝY\ÜØYÙHHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛšXÚÛ˜[YSY\ÜØYÙIÊNÂˆÛÛœÝ]ÛˆH]™[˜Ý\œ™[\™Ù]œ]Y\žTÙ[XÝÜŠ	ÖÝ\OHœÝX›Z]—IÊNÂˆÛÛœÝšXÚÛ˜[YHH[œ]˜[YK››Ü›X[^™J	Ó‘ÉÊKš[J
+NÂˆYˆ
+Ë‹‹›šXÚÛ˜[YWK›[™ÝˆË‹‹›šXÚÛ˜[YWK›[™ÝˆMˆÖ×LWLY—LÙ—KË\Ý
+šXÚÛ˜[YJJHÂˆY\ÜØYÙK^ÛÛ[H	úââzá);'¡;'`:¬ízì,{'a;(';&n;ef:¬èŸŒM»'¤:èg;'¡zè){em;(ï;!.;&¥‰ÎÂˆ™]\›ŽÂˆBˆYˆ
+[Y[X™\]][Y[X™\”Ù\ÜÚ[ÛË\Ù\ŠHÂˆY\ÜØYÙK^ÛÛ[H	úèg:­î;'n; à{`ç:éo;fe{'n;eh;"&;%á»"­zââ:âéˆ;.m;.m;&):èg:­î;'n;'a:âé;"ç;em;(ï;!.;&¥‰ÎÂˆ™]\›ŽÂˆBˆ]Û‹™\ØX›YHYNÂˆY\ÜØYÙK^ÛÛ[H	û( ;'©{ef:¬è;'¢;"­zââ:âé‰ÎÂˆÛÛœÝÈ]K\œ›ÜˆHH]ØZ]Y[X™\]]˜]]\]U\Ù\ŠÈ]NˆÈšXÚÛ˜[YHHJNÂˆ]Û‹™\ØX›YH˜[ÙNÂˆYˆ
+\œ›ÜŠHÂˆY\ÜØYÙK^ÛÛ[H:ââzá);'¡;'a;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_XÂˆ™]\›ŽÂˆBˆÛÛœÝ›Ùš[T™\Ý[X]ØZ]Y[X™\]]™œ›ÛJ	ÛY[X™\—Ü›Ùš[\ÉÊK\Ù\
+Ý\Ù\—ÚY™]K\Ù\‹šYšXÚÛ˜[Y_KÛÛÛÛ™›XÝ‰Ý\Ù\—ÚY	ßJNÂˆYŠ›Ùš[T™\Ý[™\œ›ÜŠ^ÛY\ÜØYÙK^ÛÛ[X:ââzá);'¡;e!:èg;ea;( ;'©H;"é;c*ˆ	Ü›Ùš[T™\Ý[™\œ›Ü‹›Y\ÜØYÙ_XÜ™]\›ŽßBˆY[X™\”Ù\ÜÚ[ÛˆHÈ‹‹›Y[X™\”Ù\ÜÚ[Û‹\Ù\Žˆ]K\Ù\ˆNÂˆÞ[˜ÓY[X™\]]
+Y[X™\”Ù\ÜÚ[ÛŠNÂˆšXÚÛ˜[YQX[ÙË˜ÛÜÙJ
+NÂˆ™Yœ™\ÚY[X™\ÛÛ›ÛÊ
+NÂˆ™[™\ÛÛ[][š]PXØÙ\ÜÊ
+NÂˆYˆ
+XÝ]™R\ÜÝYRY
+H™[™\•›ÝTÝ]J
+NÂˆYˆ
+\ÓY[X™\”ÚYÛ™Y[Š
+H	‰ˆXÝ]™R\ÜÝYRY
+H™\Ý[YT[™[™Ð]]›ÝJ
+NÂˆÛÛœÝ™\Ý[YPXÝ[ÛˆH[™[™ÓY[X™\XÝ[ÛŽÂˆ[™[™ÓY[X™\XÝ[ÛˆH[ÂˆYˆ
+™\Ý[YPXÝ[ÛŠH™\Ý[YPXÝ[ÛŠ
+NÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝX[ÙÐÛÜÙIÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÜÝX[ÙË˜ÛÜÙJ
+JNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝØ[˜Ù[	ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÜÝX[ÙË˜ÛÜÙJ
+JNÂ‚š\ÜÝYUšY]Ë˜Y]™[\Ý[™\Š	ØÛXÚÉË
+]™[
+HOˆÂˆÛÛœÝš[\]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KY\ØÝ\ÜÚ[Û‹Yš[\—IÊNÂˆYˆ
+š[\]ÛŠHÈ\Q\ØÝ\ÜÚ[Û‘š[\Šš[\]Û‹™]\Ù]™\ØÝ\ÜÚ[Û‘š[\ŠNÈ™]\›ŽÈBˆÛÛœÝ™\Ü]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K\™\Ü\ÜÝIÊNÂˆYˆ
+™\Ü]ÛŠHÂˆYˆ
+Z\ÓY[X™\”ÚYÛ™Y[Š
+JH™]\›ˆÜ[“ÙÚ[Š
+NÂˆÛÛœÝ\XÛHH™\Ü]Û‹˜ÛÜÙ\Ý
+	Ë™\ØÝ\ÜÚ[Û‹\ÜÝ	ÊNÂˆ[™[™Ô™\ÜÛÛ^HÈ\ÜÝYRYˆXÝ]™R\ÜÝYRYÜÝYˆ\XÛK™]\Ù]œÜÝYÜÝ]Nˆ\XÛK™]\Ù]œÜÝ]K]]ÜŽˆ\XÛK™]\Ù]œÜÝ]]ÜˆNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜ™\Ü\™Ù]]IÊK^ÛÛ[H8 '	Ü[™[™Ô™\ÜÛÛ^œÜÝ]_x 'H0­È	Ü[™[™Ô™\ÜÛÛ^˜]]ÜŸXÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝ\Ù\”™\Ü›Ü›IÊKœ™\Ù]
+
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝ\Ù\”™\ÜX[ÙÉÊKœÚÝÓ[Ù[
+
+NÂˆ™]\›ŽÂˆBˆÛÛœÝ]UÙÙÛHH]™[\™Ù]˜ÛÜÙ\Ý
+	ËœÜÝ]]K]ÙÙÛIÊNÂˆYˆ
+]UÙÙÛJHÂˆÛÛœÝ^[™YH]UÙÙÛK˜ÛÜÙ\Ý
+	Ë™\ØÝ\ÜÚ[Û‹\ÜÝ	ÊKœ]Y\žTÙ[XÝÜŠ	ËœÜÝY^[™Y	ÊNÂˆÛÛœÝ\Ñ^[™YH]UÙÙÛK™Ù]]šX]J	Ø\šXKY^[™Y	ÊHOOH	ÝYIÎÂˆ]UÙÙÛKœÙ]]šX]J	Ø\šXKY^[™Y	ËÝš[™ÊZ\Ñ^[™Y
+JNÂˆ^[™Y˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë\Ñ^[™Y
+NÂˆ]UÙÙÛKœ]Y\žTÙ[XÝÜŠ	ËœÜÝ]ÙÙÛKZXÛÛ‰ÊK^ÛÛ[H\Ñ^[™YÈ	ø£!	Èˆ	ø£ ÉÎÂˆ™]\›ŽÂˆBˆÛÛœÝ›ÝP]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K]›ÝWIÊNÂˆYˆ
+›ÝP]ÛŠHÂˆÛÛœÝš[Ü•›ÝHHY[X™\•›ÝPÚÚXÙ\Ë™Ù]
+XÝ]™R\ÜÝYRY
+NÂˆYˆ
+XÝ]™R\ÜÝYR\Ð\˜Ú]™Yš[Ü•›ÝHOOH›ÝP]Û‹™]\Ù]›ÝHY[X™\•›ÝPÚ[™Ù\Õ\ÙYš\ÊXÝ]™R\ÜÝYRY
+JH™]\›ŽÂˆ[™[™Õ›ÝHH›ÝP]Û‹™]\Ù]›ÝNÂˆYˆ
+\ÓY[X™\”ÚYÛ™Y[Š
+JHØ\Ý[[Õ›ÝJ[™[™Õ›ÝJNÂˆ[ÙHÜ[“ÙÚ[Š
+NÂˆ™]\›ŽÂˆBˆYˆ
+]™[\™Ù]˜ÛÜÙ\Ý
+	ÈÝÜš]P]Û‰ÊJHÂˆYˆ
+Z\ÓY[X™\”ÚYÛ™Y[Š
+JH™]\›ˆÜ[“ÙÚ[Š
+NÂˆÛÛœÝÚÚXÙHHY[X™\•›ÝPÚÚXÙ\Ë™Ù]
+XÝ]™R\ÜÝYRY
+H
+XÝ]™R\ÜÝYR\Ð\˜Ú]™YÈ	ûc$:âê:ìí:éf	Èˆ[
+NÂˆYˆ
+XÚÚXÙJH™]\›ŽÂˆÛÛœÝÝ[˜ÙHHÝ[˜ÙR[™›ÊÚÚXÙJNÂˆÛÛœÝ™]šY]ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝÝ[˜ÙT™]šY]ÉÊNÂˆ™]šY]Ëœ™\XÙPÚ[™[ŠÜ™X]SÜ[š[Û•YÊÝ[˜ÙJJNÂˆÜÝX[ÙËœÚÝÓ[Ù[
+
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝ]IÊK™›ØÝ\Ê
+NÂˆBŸJNÂ‚š\ÜÝYUšY]Ë˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È
+]™[
+HOˆÂˆÛÛœÝ›Ü›HH]™[\™Ù]˜ÛÜÙ\Ý
+	Ë˜ÛÛ[Y[Y›Ü›IÊNÂˆYˆ
+Y›Ü›JH™]\›ŽÂˆ]™[œ™]™[Y˜][
+
+NÂˆÛÛœÝ^\™XHH›Ü›Kœ]Y\žTÙ[XÝÜŠ	Ý^\™XIÊNÂˆÛÛœÝ^H^\™XK˜[YKš[J
+NÂˆYˆ
+]^XXÝ]™R\ÜÝYRY
+XXÝ]™R\ÜÝYR\Ð\˜Ú]™Y	‰ˆ[Y[X™\•›ÝPÚÚXÙ\Ë™Ù]
+XÝ]™R\ÜÝYRY
+JHXÝ]™R\ÜÝYR\Ô™XYÛ›JH™]\›ŽÂˆÛÛœÝ\XÛHH›Ü›K˜ÛÜÙ\Ý
+	Ë™\ØÝ\ÜÚ[Û‹\ÜÝ	ÊNÂˆÛÛœÝÛÛ[Y[\ÝH\XÛKœ]Y\žTÙ[XÝÜŠ	Ë˜ÛÛ[Y[[\Ý	ÊNÂˆÛÛœÝÛÛ[Y[HÈ]]ÜŽˆÙ]Y[X™\“šXÚÛ˜[YJ
+K^NÂˆÛÛœÝÈ]K\œ›ÜˆHH]ØZ]Y[X™\]]™œ›ÛJ	Ú\ÜÝYWØÛÛ[Y[ÉÊKš[œÙ\
+ÈÜÝÚYˆ\XÛK™]\Ù]œÜÝY]]Ü—ÚYˆY[X™\”Ù\ÜÚ[Û‹\Ù\‹šY]]Ü—ÛšXÚÛ˜[YNˆÙ]Y[X™\“šXÚÛ˜[YJ
+K›ÙNˆ^JKœÙ[XÝ
+	ÚYÜ™X]YØ]	ÊKœÚ[™ÛJ
+NÂˆYˆ
+\œ›ÜŠHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+:ã$ú® ;'a;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÈ™]\›ŽÈBˆÛÛ[Y[šYH]KšYÈÛÛ[Y[˜Ü™X]Y]H]K˜Ü™X]YØ]ÂˆÛÛœÝØXÚYH\ÜÝYPÛÛ[Y[ÐØXÚK™Ù]
+XÝ]™R\ÜÝYRY
+HßNÂˆ
+ØXÚYØ\XÛK™]\Ù]œÜÝYHH×JKœ\Ú
+ÛÛ[Y[
+NÈ\ÜÝYPÛÛ[Y[ÐØXÚKœÙ]
+XÝ]™R\ÜÝYRYØXÚY
+NÂˆ\[™ÛÛ[Y[[[Y[
+ÛÛ[Y[\ÝÛÛ[Y[
+NÂˆÛÛœÝY]HH\XÛKœ]Y\žTÙ[XÝÜŠ	Ë™\ØÝ\ÜÚ[Û‹\ÜÝ[Y]IÊNÂˆÛÛœÝÛÛ[Y[ÛÝ[H[X™\ŠY]K™]\Ù]˜ÛÛ[Y[ÛÝ[	Ì	ÊH
+ÈNÂˆY]K™]\Ù]˜ÛÛ[Y[ÛÝ[HÝš[™ÊÛÛ[Y[ÛÝ[
+NÂˆY]K^ÛÛ[H	ÛY]K^ÛÛ[œÜ]
+	È0­È:ã$ú® 	ÊVÌ_H0­È:ã$ú® 	ØÛÛ[Y[ÛÝ[XÂˆ›Ü›Kœ™\Ù]
+
+NÂŸJNÂ‚™[˜Ý[ÛˆÜ™X]SÜ[š[Û•YÊÝ[˜ÙJHÂˆÛÛœÝYÈHØÝ[Y[˜Ü™X]Q[[Y[
+	ÜÜ[‰ÊNÂˆYË˜Û\ÜÓ˜[YHHYÈ	ÜÝ[˜ÙK˜Û\ÜÓ˜[Y_XÂˆÛÛœÝXÛÛˆHØÝ[Y[˜Ü™X]Q[[Y[
+	ÚIÊNÂˆXÛÛ‹˜Û\ÜÓ˜[YHH	ÛÜ[š[Û‹ZXÛÛ‰ÎÂˆXÛÛ‹^ÛÛ[HÝ[˜ÙKšXÛÛŽÂˆYË˜\[™
+XÛÛ‹ØÝ[Y[˜Ü™X]U^›ÙJÝ[˜ÙK›X™[
+JNÂˆ™]\›ˆYÎÂŸB‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝ›Ü›IÊK˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È
+]™[
+HOˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆÛÛœÝÚÚXÙHHXÝ]™R\ÜÝYRY	‰ˆ
+Y[X™\•›ÝPÚÚXÙ\Ë™Ù]
+XÝ]™R\ÜÝYRY
+H
+XÝ]™R\ÜÝYR\Ð\˜Ú]™YÈ	ûc$:âê:ìí:éf	Èˆ[
+JNÂˆYˆ
+XÚÚXÙJH™]\›ˆÜÝX[ÙË˜ÛÜÙJ
+NÂˆÛÛœÝ]HHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝ]IÊK˜[YKš[J
+NÂˆÛÛœÝÛÛ[HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝÛÛ[	ÊK˜[YKš[J
+NÂˆYˆ
+]]HXÛÛ[
+H™]\›ŽÂˆÛÛœÝÜXÒYHÙ]\œÚ\ÝYÜXÕ]ZY
+XÝ]™R\ÜÝYRY
+NÂˆYˆ
+]ÜXÒY[Y[X™\”Ù\ÜÚ[ÛË\Ù\ŠHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û%b:¬m:ãl;'m;a,;%ì:¬¬;'a;fe{'n;eh;"&;%á»"­zââ:âé‰ÊNÈ™]\›ŽÈBˆÛÛœÝ^[ØYHÈÜX×ÚYˆÜXÒY]]Ü—ÚYˆY[X™\”Ù\ÜÚ[Û‹\Ù\‹šY]]Ü—ÛšXÚÛ˜[YNˆÙ]Y[X™\“šXÚÛ˜[YJ
+KÝ[˜ÙNˆÚÚXÙKÚ[™ˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝÚ[™	ÊK˜[YK]K›ÙNˆÛÛ[NÂˆÛÛœÝÈ]K\œ›ÜˆHH]ØZ]Y[X™\]]™œ›ÛJ	Ú\ÜÝYWÜÜÝÉÊKš[œÙ\
+^[ØY
+KœÙ[XÝ
+	ÚYÜ™X]YØ]	ÊKœÚ[™ÛJ
+NÂˆYˆ
+\œ›ÜŠHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+:¬£;"ç:® ;'a;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÈ™]\›ŽÈBˆÛÛœÝÜÝHÈYˆ]KšYÝ[˜ÙNˆÚÚXÙKÚ[™ˆ^[ØYšÚ[™]KÛÛ[]]ÜŽˆÙ]Y[X™\“šXÚÛ˜[YJ
+KÜ™X]Y]ˆ]K˜Ü™X]YØ]NÂˆ\ÜÝYTÜÝÐØXÚKœÙ]
+XÝ]™R\ÜÝYRYÜÜÝ‹‹Š\ÜÝYTÜÝÐØXÚK™Ù]
+XÝ]™R\ÜÝYRY
+_×JWJNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ\ØÝ\ÜÚ[Û”ÜÝÉÊKœ™\[™
+Ü™X]Q\ØÝ\ÜÚ[Û”ÜÝ
+ÜÝ
+JNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÜÝ›Ü›IÊKœ™\Ù]
+
+NÂˆÜÝX[ÙË˜ÛÜÙJ
+NÂŸJNÂ‚™[˜Ý[ÛˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+Y\ÜØYÙJHÂˆÛÛœÝØ\ÝHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝ\Ù\XÝ[Û•Ø\Ý	ÊNÂˆØ\Ý^ÛÛ[HY\ÜØYÙNÂˆØ\Ý˜Û\ÜÓ\Ý˜Y
+	Ýš\ÚX›IÊNÂˆÚ[™ÝË˜ÛX\•[Y[Ý]
+ÚÝÕ\Ù\XÝ[Û•Ø\Ý[Y\ŠNÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý[Y\ˆHÚ[™ÝËœÙ][Y[Ý]
+
+
+HOˆØ\Ý˜Û\ÜÓ\Ýœ™[[Ý™J	Ýš\ÚX›IÊKÌŒ
+NÂŸB‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝ\Ù\”™\Ü›Ü›IÊK˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È
+]™[
+HOˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆYˆ
+\[™[™Ô™\ÜÛÛ^
+H™]\›ŽÂˆÛÛœÝ›Ü›HH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝ™X\ÛÛˆH›Ü›K™[[Y[Ëœ™X\ÛÛ‹˜[YNÂˆÛÛœÝ]Z[ÈH›Ü›K™[[Y[Ë™]Z[Ë˜[YKš[J
+NÂˆÛÛœÝ\ÜÝYHHÙ]\ÜÝYQ]J[™[™Ô™\ÜÛÛ^š\ÜÝYRY
+NÂˆÛÛœÝ\™Ù]\O\[™[™Ô™\ÜÛÛ^š\ÜÝYRYOOIÛÜ[‹][ÉÏÉÛÜ[—Ý[×ÜÜÝ	Î‰Ú\ÜÝYWÜÜÝ	ÎÂˆÛÛœÝÙ\œ›ÜŸOX]ØZ]Y[X™\]]™œ›ÛJ	Ý\Ù\—Ü™\ÜÉÊKš[œÙ\
+Ü™\Ü\—ÚY›Y[X™\”Ù\ÜÚ[ÛË\Ù\ËšY[\™Ù]Ý\N\™Ù]\K\™Ù]ÚYœ[™[™Ô™\ÜÛÛ^œÜÝY™X\ÛÛ‹]Z[Î™]Z[ß8 '	Ü[™[™Ô™\ÜÛÛ^œÜÝ]_x 'H:¬£;"ç:® ;"è:¬è0­È	Ú\ÜÝYOË]_	û'¤;'(:¬£;"ç;c$	ßXJNÂˆYŠ\œ›ÜŠ^ÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+;"è:¬è:éo;(${"&;ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÜ™]\›ŽßBˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝ\Ù\”™\ÜX[ÙÉÊK˜ÛÜÙJ
+NÂˆ[™[™Ô™\ÜÛÛ^H[ÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û"è:¬è:¬ ;(${"&:ä$;"­zââ:âéˆ;&­;& {'¤:¬ :à­;&ª{'a:¬ ;a¨;ef:¬¨;"­zââ:âé‰ÊNÂŸJNÂ‚›]XÝ]™PÛÛXÝ[ÙHH	Ú[œ]Z\šY\ÉÎÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	Ù›ÛÝ\‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+]™[
+HOˆÂˆÛÛœÝÛÛXÝ]ÛˆH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K]\Ù\‹XÛÛXÝIÊNÂˆYˆ
+XÛÛXÝ]ÛŠH™]\›ŽÂˆ]™[œ™]™[Y˜][
+
+NÂˆXÝ]™PÛÛXÝ[ÙHHÛÛXÝ]Û‹™]\Ù]\Ù\ÛÛXÝÂˆÛÛœÝ\Ô\™\œÚ\HXÝ]™PÛÛXÝ[ÙHOOH	Ü\™\œÚ\ÉÎÂˆYˆ
+Z\Ô\™\œÚ\	‰ˆZ\ÓY[X™\”ÚYÛ™Y[Š
+JHÈÜ[“ÙÚ[Š
+
+HOˆÛÛXÝ]Û‹˜ÛXÚÊ
+JNÈ™]\›ŽÈBˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝX[ÙÕ]IÊK^ÛÛ[H\Ô\™\œÚ\È	û(';g-:ë.;'f;(${"&	Èˆ	ûf£;&ä:ë.;'f;(${"&	ÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝÙ[™\“X™[	ÊK^ÛÛ[H\Ô\™\œÚ\È	ú®,:­ 0­ûf£; «:ê¡IÈˆ	úââzá);'¡	ÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝÙ[™\‰ÊKœXÙZÛ\ˆH\Ô\™\œÚ\È	ú®,:­ :æ$:â¥;f£; «;'m:é¡	Èˆ	úââzá);'¡:æ$:â¥:âí:âî{'¤:ê¡IÎÂˆÛÛœÝ\TÙ[XÝHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝ\IÊNÂˆË‹‹\TÙ[XÝ›Ü[Ûœ×K™›Ü‘XXÚ
+
+Ü[ÛŠHOˆÈÜ[Û‹šY[ˆH\Ô\™\œÚ\ÈVÉû/f;ad;.(;(';g-	Ë	û'¤:èã;f$zè)IË	ûef{"(;f$zè)IË	ú®,;`à	×Kš[˜ÛY\ÊÜ[Û‹˜[YJHˆÉû/f;ad;.(;(';g-	Ë	û'¤:èã;f$zè)IË	ûef{"(;f$zè)I×Kš[˜ÛY\ÊÜ[Û‹˜[YJNÈJNÂˆ\TÙ[XÝ˜[YHH\Ô\™\œÚ\È	û/f;ad;.(;(';g-	Èˆ	û!':îa;"©;'m;&ªIÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝ›Ü›IÊKœ™\Ù]
+
+NÂˆYˆ
+Z\Ô\™\œÚ\
+HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝÙ[™\‰ÊK˜[YHHÙ]Y[X™\“šXÚÛ˜[YJ
+NÂˆ\TÙ[XÝ˜[YHH\Ô\™\œÚ\È	û/f;ad;.(;(';g-	Èˆ	û!':îa;"©;'m;&ªIÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝX[ÙÉÊKœÚÝÓ[Ù[
+
+NÂŸJNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝ›Ü›IÊK˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È
+]™[
+HOˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆÛÛœÝ›Ü›HH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝ˜[Y\ÈHØš™XÝ™œ›ÛQ[šY\Ê™]È›Ü›Q]J›Ü›JK™[šY\Ê
+JNÂˆÛÛœÝ\Ô\™\œÚ\HXÝ]™PÛÛXÝ[ÙHOOH	Ü\™\œÚ\ÉÎÂˆYˆ
+Z\Ô\™\œÚ\	‰ˆZ\ÓY[X™\”ÚYÛ™Y[Š
+JHÈÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	úèg:­î;'n;fá;f£;&ä:ë.;'f:éo;(${"&;em;(ï;!.;&¥‰ÊNÈ™]\›ŽÈBˆÛÛœÝX›OZ\Ô\™\œÚ\ÉÜ\™\œÚ\Ú[œ]Z\šY\ÉÎ‰Ý\Ù\—Ú[œ]Z\šY\ÉÎÂˆÛÛœÝ^[ØYZ\Ô\™\œÚ\ÞÝ\Ù\—ÚY›Y[X™\”Ù\ÜÚ[ÛË\Ù\ËšY[Ø]YÛÜžN˜[Y\Ë\K]N˜[Y\Ë]Kš[J
+KÜ™Ø[š^˜][ÛŽ˜[Y\ËœÙ[™\‹š[J
+KY\ÜØYÙN˜[Y\Ë›Y\ÜØYÙKš[J
+_NžÝ\Ù\—ÚY›Y[X™\”Ù\ÜÚ[ÛË\Ù\ËšY[Ø]YÛÜžN˜[Y\Ë\K]N˜[Y\Ë]Kš[J
+KÙ[™\Ž˜[Y\ËœÙ[™\‹š[J
+KY\ÜØYÙN˜[Y\Ë›Y\ÜØYÙKš[J
+_NÂˆÛÛœÝÙ\œ›ÜŸOX]ØZ]Y[X™\]]™œ›ÛJX›JKš[œÙ\
+^[ØY
+NÂˆYŠ\œ›ÜŠ^ÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+;(${"&;ef;)à:ê®ûe¢;"­zââ:âéˆ	Ù\œ›Ü‹›Y\ÜØYÙ_X
+NÜ™]\›ŽßBˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØÛÛXÝX[ÙÉÊK˜ÛÜÙJ
+NÂˆ›Ü›Kœ™\Ù]
+
+NÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+\Ô\™\œÚ\È	û(';g-:ë.;'f:éo;(${"&;e¢;"­zââ:âé‰Èˆ	úë.;'f:¬ ;(${"&:ä$;"­zââ:âéˆ:âízìà;'`:éâ;'m;c¦;'m;)à;'f:à­:ë.;'f;%ä;!';fe{'n;eh;"&;'¢;"­zââ:âé‰ÊNÂˆYˆ
+YØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\•šY]ÉÊK˜Û\ÜÓ\Ý˜ÛÛZ[œÊ	ÚY[‰ÊJH™[™\“Y[X™\”YÙJ
+NÂŸJNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜ[
+	ÖÙ]KXÛÜÙKYX[Ù×IÊK™›Ü‘XXÚ
+
+]ÛŠHOˆÂˆ]Û‹˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆØÝ[Y[œ]Y\žTÙ[XÝÜŠÉØ]Û‹™]\Ù]˜ÛÜÙQX[ÙßX
+K˜ÛÜÙJ
+JNÂŸJNÂ‚˜ÛÛœÝÛ˜XÚÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØXÝ]™TÛ\Ý	ÊNÂ˜ÛÛœÝÛ™]š[Ý\ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÛ™]š[Ý\ÉÊNÂ˜ÛÛœÝÛ™^HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÛ™^	ÊNÂ˜ÛÛœÝÛÜÚ][ÛˆHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÛÜÚ][Û‰ÊNÂ‚™[˜Ý[ÛˆÞ[˜ÔÛØ\›Ý\Ù[
+
+HÂˆYˆ
+\Û˜XÚÊH™]\›ŽÂˆÛÛœÝØ\™ÈHË‹‹œÛ˜XÚËœ]Y\žTÙ[XÝÜ[
+	ËœÛXØ\™	ÊWNÂˆÛÛœÝØ\H[X™\‹œ\œÙQ›Ø]
+Ù]ÛÛ\]YÝ[JÛ˜XÚÊK˜ÛÛ[[‘Ø\
+HÂˆÛÛœÝÝšYHH
+Ø\™ÖÌOË™Ù]›Ý[™[™ÐÛY[™XÝ
+
+KÚYÛ˜XÚË˜ÛY[ÚY
+H
+ÈØ\ÂˆÛÛœÝš\œÝHX]›Z[ŠØ\™Ë›[™ÝHKX]›X^
+X]œ›Ý[™
+Û˜XÚËœØÜ›ÛYÈÝšYJJJNÂˆÛÛœÝš\ÚX›HHÚ[™ÝË›X]ÚYYXJ	ÊX^]ÚYˆÌ
+IÊK›X]Ú\ÈÈHˆŽÂˆÛ™]š[Ý\Ë™\ØX›YHÛ˜XÚËœØÜ›ÛYHŽÂˆÛ™^™\ØX›YHÛ˜XÚËœØÜ›ÛY
+ÈÛ˜XÚË˜ÛY[ÚYHÛ˜XÚËœØÜ›ÛÚYHŽÂˆÛÜÚ][Û‹^ÛÛ[HØ\™Ë›[™ÝÈ	Ùš\œÝ
+È_x $ÉÓX]›Z[Šš\œÝ
+Èš\ÚX›KØ\™Ë›[™Ý
+_HÈ	ØØ\™Ë›[™ÝXˆ	ÉÎÂŸB‚œÛ™]š[Ý\Ë˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÛ˜XÚËœØÜ›ÛžJÈYˆ\Û˜XÚË˜ÛY[ÚY™Z]š[ÜŽˆ	ÜÛ[ÛÝ	ÈJJNÂœÛ™^˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÛ˜XÚËœØÜ›ÛžJÈYˆÛ˜XÚË˜ÛY[ÚY™Z]š[ÜŽˆ	ÜÛ[ÛÝ	ÈJJNÂœÛ˜XÚË˜Y]™[\Ý[™\Š	ÜØÜ›Û	ËÞ[˜ÔÛØ\›Ý\Ù[È\ÜÚ]™NˆYHJNÂÚ[™ÝË˜Y]™[\Ý[™\Š	Ü™\Ú^™IËÞ[˜ÔÛØ\›Ý\Ù[
+NÂœ™[™\”ÛØ\™Ê
+NÂœ™[™\‘Y]ÜšX[\˜Ú]™\Ê
+NÂœ™[™\[››Ý[˜Ù[Y[XÚÙ\Š
+NÂœ™[™\’ÛYPÛÛ[][š]P›Ø\™
+
+NÂœ™[™\ÛÛ[][š]PXØÙ\ÜÊ
+NÂœ™Yœ™\Ú[››Ý[˜Ù[Y[Ñœ›ÛTÝ\X˜\ÙJ˜[ÙJNÂœ™Yœ™\ÚÛÛ[][š]Qœ›ÛTÝ\X˜\ÙJ
+NÂœ™Yœ™\ÚY[X™\ÛÛ›ÛÊ
+NÂœÞ[˜ÔÛØ\›Ý\Ù[
+
+NÂ˜ÛÛœÝÚ\™YÜXÒYH™]ÈT“ÙX\˜Ú\˜[\ÊÚ[™ÝË›ØØ][Û‹œÙX\˜Ú
+K™Ù]
+	ÜÚ\™IÊNÂ˜ÛÛœÝ[š]X[\ÜÝYRYH™]ÈT“ÙX\˜Ú\˜[\ÊÚ[™ÝË›ØØ][Û‹œÙX\˜Ú
+K™Ù]
+	Ú\ÜÝYIÊNÂ˜ÛÛœÝ[š]X[šY]ÈH™]ÈT“ÙX\˜Ú\˜[\ÊÚ[™ÝË›ØØ][Û‹œÙX\˜Ú
+K™Ù]
+	ÝšY]ÉÊNÂ˜ÛÛœÝ›ÛÝ\›H™]ÈT“
+Ú[™ÝË›ØØ][Û‹š™YŠNÂœ›ÛÝ\›œÙX\˜Ú\˜[\Ë™[]J	Ú\ÜÝYIÊNÈ›ÛÝ\›œÙX\˜Ú\˜[\Ë™[]J	ÝšY]ÉÊNÈ›ÛÝ\›œÙX\˜Ú\˜[\Ë™[]J	Û›ÝXÙIÊNÈ›ÛÝ\›œÙX\˜Ú\˜[\Ë™[]J	ÜÚ\™IÊNÂ˜ÛÛœÝ›ÛÝØØ][ÛˆH	Ü›ÛÝ\›œ]˜[Y_IÜ›ÛÝ\›œÙX\˜ÚIÜ›ÛÝ\›š\ÚXÂÚ[™ÝËš\ÝÜžKœ™\XÙTÝ]JÈÚ\Ù[Û”›Ý]Nˆ	ÚÛYIËÚ\Ù[Û”›ÛÝˆYHK	ÉË›ÛÝØØ][ÛŠNÂÚ[™ÝËš\ÝÜžKœ\ÚÝ]JÈÚ\Ù[Û”›Ý]Nˆ	ÚÛYIËÚ\Ù[Û‘^]ÝX\™ˆYHK	ÉË›ÛÝØØ][ÛŠNÂœÞ[˜ÔÙ[ÓY]Y]J[	Û›Û™IÊNÂšYˆ
+×–ÌNXKY—^ÎKJÎ–ÌNXKY—^ÍKJ^ÌßVÌNXKY—^ÌLŸIÚK\Ý
+Ú\™YÜXÒY	ÉÊJHÚÝÔX›XÔÚ\™YÛ
+Ú\™YÜXÒY
+NÂ™[ÙHYˆ
+[š]X[\ÜÝYRY	‰ˆÙ]\ÜÝYQ]J[š]X[\ÜÝYRY
+JHÜ[’\ÜÝYJ[š]X[\ÜÝYRY	Ü™\XÙIÊNÂ™[ÙHYˆ
+[š]X[\ÜÝYRYËœÝ\ÕÚ]
+	ÝÜXËIÊJHÜ[’\ÜÝYJ[š]X[\ÜÝYRY	Ü™\XÙIÊK˜Ø]Ú
+
+
+HOˆ™\ÝÜ™RÛYUšY]Ê
+JNÂ™[ÙHYˆ
+[š]X[šY]ÈOOH	ÜÛX›Ø\™	ÊHÚÝÔÛ›Ø\™
+˜[ÙJNÂ™[ÙHYˆ
+[š]X[šY]ÈOOH	Ø\˜Ú]™IÊHÚÝÐ\˜Ú]™P›Ø\™
+˜[ÙJNÂ™[ÙHYˆ
+[š]X[šY]ÈOOH	ÛÜ[‹][ÉÈ[š]X[šY]ÈOOH	ÜÝYÙÙ\Ý[ÛœÉÊHÚÝÐÛÛ[][š]TÝXœYÙJ[š]X[šY]Ë˜[ÙJNÂ™[ÙHYˆ
+[š]X[šY]ÈOOH	Ø[››Ý[˜Ù[Y[ÉÊHÈ\Ú\›Ý]J	Ø[››Ý[˜Ù[Y[ÉËßKYJNÈÜ[[››Ý[˜Ù[Y[Ê[˜[ÙJNÈB™[ÙHYˆ
+[š]X[šY]ÈOOH	ÛY[X™\‰È[š]X[šY]ÈOOH	Ü›Ùš[IÊHÚÝÓY[X™\”YÙJ[š]X[šY]Ë˜[ÙJNÂ™[ÙHYˆ
+ÉØX›Ý]	Ë	Üš[˜Ú\\ÉË	Üš]˜XÞI×Kš[˜ÛY\Ê[š]X[šY]ÊJHÈ\Ú\›Ý]J[š]X[šY]ËßKYJNÈÜ[”Ú]R[™›Ê[š]X[šY]Ë˜[ÙJNÈB™[ÙHYˆ
+[š]X[šY]ÈOOH	ØYZ[‰ÊHÚÝÐYZ[•šY]Ê˜[ÙJNÂ™[ÙH™\ÝÜ™RÛYUšY]Ê
+NÂ‚›ØYX›\ÚYÜXÜÊ
+K[Š
+ÜXÜÊHOˆÂˆÜXÜË™›Ü‘XXÚ
+
+\ÜÝYJHOˆÈ\ÜÝY\ÖÚ\ÜÝYKšYHH\ÜÝYNÈJNÂˆÛÛœÝÙ\™\XÝ]™HHÜXÜË™š[\Š
+\ÜÝYJHOˆ\ÜÝYKœÝ]\ÈOOH	Ø\›Ý™Y	ÊNÂˆÛÛœÝÙ\™\•]\ÈH™]ÈÙ]
+Ù\™\XÝ]™K›X\
+
+\ÜÝYJHOˆ\ÜÝYK]Kš[J
+KÓØØ[SÝÙ\Ø\ÙJ	ÚÛËRÔ‰ÊJJNÂˆÛÛœÝYØXÞQ\XØ]RYÈHY]ÜšX[Ý]K˜\›Ý™Yˆ™š[\Š
+[žJHOˆÙ\™\•]\Ëš\ÊÝš[™Ê[žKš\ÜÝYOË]H	ÉÊKš[J
+KÓØØ[SÝÙ\Ø\ÙJ	ÚÛËRÔ‰ÊJJBˆ›X\
+
+[žJHOˆ[žKšY
+NÂˆYˆ
+YØXÞQ\XØ]RYË›[™Ý
+HÂˆXÝ]™R\ÜÝYRYÈHXÝ]™R\ÜÝYRYË™š[\Š
+Y
+HOˆ[YØXÞQ\XØ]RYËš[˜ÛY\ÊY
+JNÂˆY]ÜšX[Ý]K˜\›Ý™YHY]ÜšX[Ý]K˜\›Ý™Y™š[\Š
+[žJHOˆ[YØXÞQ\XØ]RYËš[˜ÛY\Ê[žKšY
+JNÂˆØ]™QY]ÜšX[Ý]J
+NÂˆBˆXÝ]™R\ÜÝYRYÈHÙ\™\XÝ]™K›X\
+
+\ÜÝYJHOˆ\ÜÝYKšY
+KœÛXÙJÌ
+NÂˆ™[™\”ÛØ\™Ê
+NÈ™[™\”Û›Ø\™
+
+NÈ™[™\‘Y]ÜšX[\˜Ú]™\Ê
+NÈÞ[˜ÔÛØ\›Ý\Ù[
+
+NÂˆYˆ
+\Õ™\šYšYYYZ[ŠH™[™\YZ[”YÙJÝ\œ™[YZ[”YÙJNÂŸJK˜Ø]Ú
+
+\œ›ÜŠHOˆÛÛœÛÛKØ\›Š	ú¬íz¬';%b:¬m:ãæz®,;fe;"é;c*‰Ë\œ›Ü‹›Y\ÜØYÙJJNÂ‚˜ÛÛœÝ^]ÛÛ™š\›QX[ÙÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ^]ÛÛ™š\›QX[ÙÉÊNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÝ^SÛ”Ú]P]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆ^]ÛÛ™š\›QX[ÙË˜ÛÜÙJ
+JNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛX]™TÚ]P]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+HOˆÂˆ^]ÛÛ™š\›QX[ÙË˜ÛÜÙJ
+NÂˆ]\Ý[˜][ÛˆH	ØX›Ý]˜›[šÉÎÂˆYˆ
+ØÝ[Y[œ™Y™\œ™\ŠHÂˆžHÂˆÛÛœÝ™]š[Ý\ÔYÙHH™]ÈT“
+ØÝ[Y[œ™Y™\œ™\ŠNÂˆYˆ
+ÉÚ‰Ë	ÚÎ‰×Kš[˜ÛY\Ê™]š[Ý\ÔYÙKœ›ÝØÛÛ
+H	‰ˆ™]š[Ý\ÔYÙKš™YˆOOHÚ[™ÝË›ØØ][Û‹š™YŠH\Ý[˜][ÛˆH™]š[Ý\ÔYÙKš™YŽÂˆHØ]ÚÈÊˆ\ÙHH›[šÈYÙHÚ[ˆH™Y™\œ™\ˆ\È[˜]˜Z[X›HÜˆ[˜[Yˆ
+‹ÈBˆBˆÚ[™ÝË›ØØ][Û‹œ™\XÙJ\Ý[˜][ÛŠNÂŸJNÂ‚Ú[™ÝË˜Y]™[\Ý[™\Š	ÜÜÝ]IË
+]™[
+HOˆÂˆÛÛœÝÝ]HH]™[œÝ]HßNÂˆYˆ
+Ý]KœÚ\Ù[Û”›ÛÝ	‰ˆ\Ý]KœÚ\Ù[Û‘^]ÝX\™
+HÂˆ™\ÝÜ™T›Ý]Qœ›ÛR\ÝÜžJÝ]JNÂˆ™]\›ŽÂˆBˆ™\ÝÜ™T›Ý]Qœ›ÛR\ÝÜžJÝ]JNÂŸJNÂ‚‚™[˜Ý[ÛˆÚÝÓY[X™\”YÙJYÙHH	ÛY[X™\‰Ë\Ú\ÝÜžHHYJHÂˆÛÜÙTÚ]SX\
+
+NÂˆÙ]Ü˜]XÝ]™J	ÛY[X™\‰ÊNÂˆÚÛYUšY]Ë\ÜÝYUšY]ËÛ›Ø\™šY]Ë[››Ý[˜Ù[Y[ÕšY]Ë\˜Ú]™UšY]ËÜ[•[ÕšY]ËÜXÔÝYÙÙ\Ý[ÛœÕšY]ËYZ[•šY]×K™›Ü‘XXÚ
+šY]ÈOˆšY]Ë˜Û\ÜÓ\Ý˜Y
+	ÚY[‰ÊJNÂˆYˆ
+\Ú\ÝÜžJH\Ú\›Ý]JYÙJNÂˆ[ÙHÚ[™ÝËš\ÝÜžKœ™\XÙTÝ]JÜÚ\Ù[Û”›Ý]NœYÙ_K	ÉË›Ý]U\›
+YÙJJNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\•šY]ÉÊK˜Û\ÜÓ\Ýœ™[[Ý™J	ÚY[‰ÊNÂˆ™[™\“Y[X™\”YÙJ
+NÂˆÚ[™ÝËœØÜ›ÛÊÝÜŒ™Z]š[ÜŽ‰Ú[œÝ[	ßJNÂŸB™[˜Ý[Ûˆ™[™\“Y[X™\”YÙJ
+HÂˆÛÛœÝšY]ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\•šY]ÉÊNÂˆÛÛœÝ™\]Y\ÝH
+ÊÛY[X™\”YÙSØYÂˆÛÛœÝ˜XÚÈH	Ï]Ûˆ\OH˜]ÛˆˆÛ\ÜÏH›Y[X™\‹X˜XÚÈˆ]K[Y[X™\H˜˜XÚÈ¸¡¤:ä©:ègØ]Û‰ÎÂˆYˆ
+[Y[X™\”Ù\ÜÚ[ÛË\Ù\ŠHÂˆšY]Ëš[›™\’SH	Ø˜XÚßOOºéâ;'m;c¦;'m;)àÚO]ˆÛ\ÜÏH›Y[X™\‹XØ\™ºà¦;'f;"ç;!(;'a:êª;%a:ìí;!.;&¥Úºèg:­î;'n;ef:êm:à­;(%zìí;&`;,.;%ë:®,:èg{'a;fe{'n;eh;"&;'¢;%­;&¥Ü]ÛˆÛ\ÜÏHœš[X\žKX]Ûˆˆ]K[Y[X™\H›ÙÚ[ˆ».m;.m;&):èg:èg:­î;'n0­È:¬ ;'¡OØ]ÛÙ]˜Âˆ™]\›ŽÂˆBˆÛÛœÝ\Ù\ˆHY[X™\”Ù\ÜÚ[Û‹\Ù\ŽÂˆÛÛœÝ›Ùš[HHÚ[™ÝËš\ÝÜžKœÝ]OËœÚ\Ù[Û”›Ý]HOOH	Ü›Ùš[IÎÂˆÛÛœÝšXÚÛ˜[YHH\ØØ\TÚ]U^
+Ù]Y[X™\“šXÚÛ˜[YJ
+H	úââzá);'¡;'a;!);(%{em;(ï;!.;&¥	ÊNÂˆÛÛœÝØZØ[ÈH\Ù\‹šY[]Y\ÏËœÛÛYJY[]HOˆY[]Kœ›ÝšY\ˆOOH	ÚØZØ[ÉÊNÂˆšY]Ëš[›™\’SH	Ø˜XÚßOO‰Ü›Ùš[HÈ	úà­;(%zìí;"&;(%IÈˆ	úéâ;'m;c¦;'m;)à	ßOÚOÛ\ÜÏH›Y[X™\‹XØ\[Ûˆ‰Ü›Ùš[HÈ	û"ç;!(;%ä;!'; «;&ª{eh;(%zìí:éo:­ :é«;ef;!.;&¥‰Èˆ	úà­:¬ ;,.;%ë;eg;'m;%o:®,;&`:à¦;'f:®,:ègIßOÜ‚ˆÙXÝ[ÛˆÛ\ÜÏH›Y[X™\‹XØ\™]ˆÛ\ÜÏH›Y[X™\‹X]˜]\ˆˆ\šXKZY[HYH‰Ù\ØØ\TÚ]U^
+Ë‹‹™Ù]Y[X™\“šXÚÛ˜[YJ
+WVÌH	û"ç	Ê_OÙ]‰ÛšXÚÛ˜[Y_OÚ‰ÚØZØ[ÈÈ	û.m;.m;&):¬á;(%{'/:èg;%ì:¬¬:ä*	Èˆ	ûf£;&ä:¬á;(%{'/:èg;%ì:¬¬:ä*	ßOÜ‚ˆ	Ü›Ùš[HÈÛ\ÜÏH›Y[X™\‹Y]Z[È]ºââzá);'¡Ù‰ÛšXÚÛ˜[Y_H]Ûˆ]K[Y[X™\H›šXÚÛ˜[YHºìà:¬¯OØ]ÛÙÙ]]º¬ ;'¡{'oÙ‰Û™]È]J\Ù\‹˜Ü™X]YØ]
+KÓØØ[Q]TÝš[™Ê	ÚÛËRÔ‰Ê_OÙÙ]]ºèg:­î;'n:ì*{"çOÙ‰ÚØZØ[ÈÈ	û.m;.m;&):èg:­î;'n	Èˆ	û'm:êe;'o:èg:­î;'n	ßOÙÙ]Ù˜ˆ	Ï]ÛˆÛ\ÜÏH›Y[X™\‹\›ÝÈˆ]K[Y[X™\Hœ›Ùš[Hºà­;(%zìí;"&;(%HÜ[¸¡¤ÜÜ[Ø]Û‰ßOÜÙXÝ[Û‚ˆ	Ü›Ùš[HÈ	ÉÈˆ	ÏÙXÝ[ÛˆÛ\ÜÏH›Y[X™\‹XØ\™ºà­:ë.;'fÚ]ÛˆÛ\ÜÏH›Y[X™\‹\›ÝÈˆ]K[Y[X™\H˜ÛÛXÝ»f£;&ä:ë.;'f;(${"&Ü[¸¡¤ÜÜ[Ø]Û]ˆYH›Y[X™\’[œ]Z\šY\Èˆ\šXK[]™OHœÛ]Hºë.;'f:à­;%ë{'a:í¢:çë;&):¬è;'¢;"­zââ:âéÙ]ÜÙXÝ[ÛÙXÝ[ÛˆÛ\ÜÏH›Y[X™\‹XØ\™ºà­;fg:ãæOÚÛ\ÜÏH›Y[X™\‹XØ\[Ûˆ»-g:­ï;,.;%ë:®,:èg{'a;fe{'n;ef;!.;&¥Ü]ˆYH›Y[X™\XÝ]š]Hˆ›ÛOHœÝ]\Èº®,:èg{'a:í¢:çë;&):¬è;'¢;"­zââ:âéÙ]ÜÙXÝ[ÛÙXÝ[ÛˆÛ\ÜÏH›Y[X™\‹XØ\™»%c:é¯;!);(%OÚÛ\ÜÏH›Y[X™\‹XØ\[Ûˆ»%c:é¯;"&;"è;!(;f.:éo;( ;'©{ejzââ:âéˆ:®,:®,;dn;"ç;%c:é¯;'`;%lH;%ì:¬¬;fá;(':¬ízä*zââ:âéÜ]ˆYH›Y[X™\”™Y™\™[˜Ù\Èˆ›ÛOHœÝ]\È»!);(%{'a:í¢:çë;&):¬è;'¢;"­zââ:âéÙ]ÜÙXÝ[Û‰ßBˆÙXÝ[ÛˆÛ\ÜÏH›Y[X™\‹XØ\™ºãá;&à:ì#È:¬á;(%OÚ]ÛˆÛ\ÜÏH›Y[X™\‹\›ÝÈˆ]K[Y[X™\H˜ÛÛXÝ»f£;&ä:ë.;'fÜ[¸¡¤ÜÜ[Ø]Û]ÛˆÛ\ÜÏH›Y[X™\‹\›ÝÈˆ]K[Y[X™\H›ÙÛÝ]ºèg:­î;%a;&àÈÜ[¸¡¤ÜÜ[Ø]Û]ÛˆÛ\ÜÏH›Y[X™\‹\›ÝÈˆ]K[Y[X™\HÚ]˜]È»`â;aí;&¥;,«HÜ[¸¡¤ÜÜ[Ø]ÛÜÙXÝ[Û˜ÂˆYˆ
+\›Ùš[JHÂˆØYY[X™\”YÙQ]J\Ù\‹šY™\]Y\Ý
+NÂˆØY^R[œ]Z\šY\Ê\Ù\‹šY™\]Y\Ý
+NÂˆBŸB˜\Þ[˜È[˜Ý[ÛˆØYY[X™\”YÙQ]J\Ù\’Y™\]Y\Ý
+HÂˆÛÛœÝ]Y\šY\ÈHÂˆY[X™\]]™œ›ÛJ	ÝÜX×Ý›Ý\ÉÊKœÙ[XÝ
+	ÝÜX×ÚYÚÚXÙKÜ™X]YØ]	ÊK™\J	Ý\Ù\—ÚY	Ë\Ù\’Y
+K›Ü™\Š	ØÜ™X]YØ]	ËØ\ØÙ[™[™Î™˜[Ù_JK›[Z]
+Œ
+KˆY[X™\]]™œ›ÛJ	ÛÜ[—Ý[×ÜÜÝÉÊKœÙ[XÝ
+	Ý]KÜ™X]YØ]	ÊK™\J	Ø]]Ü—ÚY	Ë\Ù\’Y
+K›Ü™\Š	ØÜ™X]YØ]	ËØ\ØÙ[™[™Î™˜[Ù_JK›[Z]
+Œ
+KˆY[X™\]]™œ›ÛJ	Ú\ÜÝYWÜÜÝÉÊKœÙ[XÝ
+	Ý]KÜ™X]YØ]	ÊK™\J	Ø]]Ü—ÚY	Ë\Ù\’Y
+K›Ü™\Š	ØÜ™X]YØ]	ËØ\ØÙ[™[™Î™˜[Ù_JK›[Z]
+Œ
+KˆY[X™\]]™œ›ÛJ	ÝÜX×ÜÝYÙÙ\Ý[ÛœÉÊKœÙ[XÝ
+	Ý]KÜ™X]YØ]	ÊK™\J	Ø]]Ü—ÚY	Ë\Ù\’Y
+K›Ü™\Š	ØÜ™X]YØ]	ËØ\ØÙ[™[™Î™˜[Ù_JK›[Z]
+Œ
+KˆY[X™\]]™œ›ÛJ	Û›ÝYšXØ][Û—Ü™Y™\™[˜Ù\ÉÊKœÙ[XÝ
+	Û™]×ÝÜXÜËÛÛ[Y[×ÛÛ—Û^WÜÜÝË™\Y\×Ý×Û^WØÛÛ[Y[ÉÊK™\J	Ý\Ù\—ÚY	Ë\Ù\’Y
+K›X^X™TÚ[™ÛJ
+BˆNÂˆžHÂˆÛÛœÝ™\Ý[ÈH]ØZ]›ÛZ\ÙK˜[
+]Y\šY\ÊNÂˆYŠ™\]Y\ÝOOHY[X™\”YÙSØYY[X™\”Ù\ÜÚ[ÛË\Ù\ËšYOOH\Ù\’Y
+H™]\›ŽÂˆÛÛœÝX™[ÏVÉû,.;%ë;eg;b+;dg	Ë	û'¤;'(;a¨:èh:® 	Ë	ûa¨:èh;'f:¬«	Ë	û(';%b;eg;%b:¬m	×NÂˆÛÛœÝ™[™\”™XÛÜ™H
+›ÝÊHOˆÂˆÛÛœÝ\ÜÝYRYH›ÝËÜX×ÚYÈ	ÝÜXËIÈ
+È›ÝËÜX×ÚYˆ	ÉÎÂˆÛÛœÝ]HH\ØØ\TÚ]U^
+›ÝË]HÙ]\ÜÝYQ]J\ÜÝYRY
+OË]H	û,.;%ë;eg;b+;dg	ÊNÂˆÛÛœÝ[žHH\ÜÝYRYÈH]K[Y[X™\‹Z\ÜÝYOH‰Ù\ØØ\TÚ]U^
+\ÜÝYRY
+_Hˆ™YH‰Ù\ØØ\TÚ]U^
+›Ý]U\›
+	Ú\ÜÝYIËÈ\ÜÝYRYJJ_H‰Ý]_H8¡¥ÏØO˜ˆ]NÂˆÛÛœÝÚÚXÙHH›ÝË˜ÚÚXÙHÈÝ›Û™Ï‰Ù\ØØ\TÚ]U^
+›ÝË˜ÚÚXÙJ_OÜÝ›Û™Ï˜ˆ	ÉÎÂˆ™]\›ˆ]ˆÛ\ÜÏH›Y[X™\‹\™XÛÜ™‰Ù[ž_IØÚÚXÙ_OÛX[‰Û™]È]J›ÝË˜Ü™X]YØ]
+KÓØØ[Q]TÝš[™Ê	ÚÛËRÔ‰Ê_OÜÛX[Ù]˜ÂˆNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\XÝ]š]IÊKš[›™\’SH™\Ý[ËœÛXÙJ
+K›X\
+
+™\Ý[[™^
+HOˆÂˆÛÛœÝ™XÛÜ™ÈH™\Ý[™\œ›ÜˆÈ	Ïº®,:èg{'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ;'¨;"ç;fá:âé;"ç;%í;%­;(ï;!.;&¥Ü‰Âˆˆ
+™\Ý[™]H×JK›X\
+™[™\”™XÛÜ™
+Kš›Ú[Š	ÉÊH	Ï»%a;)àH;fg:ãæH:®,:èg{'m;%á»"­zââ:âéÜ‰ÎÂˆ™]\›ˆ]Z[ÈÛ\ÜÏH›Y[X™\‹XXÝ]š]HÝ[[X\žO‰ÛX™[ÖÚ[™^_IÜ™\Ý[™\œ›ÜˆÈ	ÉÈˆ0­È;-g:­ï	Ü™\Ý[™]OË›[™Ýz¬mOÜÝ[[X\žO‰Ü™XÛÜ™ßOÙ]Z[Ï˜ÂˆJKš›Ú[Š	ÉÊNÂˆÛÛœÝ™YˆH™\Ý[ÖÍNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\”™Y™\™[˜Ù\ÉÊKš[›™\’S\™Y‹™\œ›ÜˆÈ	Ï»!);(%{'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ;'¨;"ç;fá:âé;"ç;%í;%­;(ï;!.;&¥Ü‰ÈˆÖÉÛ™]×ÝÜXÜÉË	û â;b+;dg:äìzègI×KÉØÛÛ[Y[×ÛÛ—Û^WÜÜÝÉË	úà­:® ;%ä; â:ã$ú® 	×KÉÜ™\Y\×Ý×Û^WØÛÛ[Y[ÉË	úà­:ã$ú® ;%ä:âíz® 	×WK›X\
+
+ÚÙ^KX™[JOO˜X™[Û\ÜÏH›Y[X™\‹]ÙÙÛHÜ[‰ÛX™[OÜÜ[[œ]\OH˜ÚXÚØ›Þˆ]K[Y[X™\‹\™YH‰ÚÙ^_Hˆ	Ü™Y‹™]OË–ÚÙ^WHOOH˜[ÙHÈ	ØÚXÚÙY	Èˆ	ÉßOÛX™[˜
+Kš›Ú[Š	ÉÊNÂˆHØ]ÚÈYŠ™\]Y\ÝOO[Y[X™\”YÙSØY
+HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\XÝ]š]IÊK^ÛÛ[Iú®,:èg{'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ:âé;"ç;"ç:ãá;em;(ï;!.;&¥‰ÎÈBŸB™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\”YÙS[šÉÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË]™[OžÙ]™[œ™]™[Y˜][
+
+NÜÚÝÓY[X™\”YÙJ
+NßJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\•šY]ÉÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È]™[OžÂˆÛÛœÝ\ÜÝYS[šÈH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K[Y[X™\‹Z\ÜÝYWIÊNÂˆYˆ
+\ÜÝYS[šÈ	‰ˆY]™[˜Ý›Ù^H	‰ˆY]™[›Y]RÙ^H	‰ˆY]™[œÚYÙ^H	‰ˆY]™[˜[Ù^JHÂˆ]™[œ™]™[Y˜][
+
+NÂˆ]ØZ]Ü[’\ÜÝYJ\ÜÝYS[šË™]\Ù]›Y[X™\’\ÜÝYJNÂˆYˆ
+XÝ]™R\ÜÝYRYOOH\ÜÝYS[šË™]\Ù]›Y[X™\’\ÜÝYJHÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û'm;%b:¬m;'a;%í;"&;%á»"­zââ:âé‰ÊNÂˆ™]\›ŽÂˆBˆÛÛœÝ]ÛY]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K[Y[X™\—IÊNÈYŠX]ÛŠ\™]\›ŽÂˆÝÚ]Ú
+]Û‹™]\Ù]›Y[X™\Š^ÂˆØ\ÙH	Ø˜XÚÉÎˆÛÐ˜XÚÕÚ][\
+
+NØœ™XZÎÂˆØ\ÙH	ÛÙÚ[‰ÎˆÜ[“ÙÚ[Š
+NØœ™XZÎÂˆØ\ÙH	Ü›Ùš[IÎˆÚÝÓY[X™\”YÙJ	Ü›Ùš[IÊNØœ™XZÎÂˆØ\ÙH	ÛšXÚÛ˜[YIÎˆÜ[“šXÚÛ˜[YTÙ]\
+
+NØœ™XZÎÂˆØ\ÙH	ØÛÛXÝ	ÎˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	Ù›ÛÝ\ˆÙ]K]\Ù\‹XÛÛXÝHš[œ]Z\šY\È—IÊOË˜ÛXÚÊ
+NØœ™XZÎÂˆØ\ÙH	ÛÙÛÝ]	Îˆ]ØZ]ÚYÛ“Ý]Y[X™\Š]ÛŠNÈœ™XZÎÂˆØ\ÙH	ÝÚ]˜]ÉÎˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÚ]˜]Ñ›Ü›IÊKœ™\Ù]
+
+NÈØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÚ]˜]ÓY\ÜØYÙIÊK^ÛÛ[IÉÎÈØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÚ]˜]ÑX[ÙÉÊKœÚÝÓ[Ù[
+
+NÈœ™XZÎÂˆBŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\•šY]ÉÊK˜Y]™[\Ý[™\Š	ØÚ[™ÙIË\Þ[˜È]™[OžÂˆÛÛœÝ[œ]Y]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]K[Y[X™\‹\™Y—IÊNÚYŠZ[œ][Y[X™\”Ù\ÜÚ[ÛË\Ù\Š\™]\›ŽÂˆÛÛœÝÙ^OZ[œ]™]\Ù]›Y[X™\”™YŽÂˆYŠVÉÛ™]×ÝÜXÜÉË	ØÛÛ[Y[×ÛÛ—Û^WÜÜÝÉË	Ü™\Y\×Ý×Û^WØÛÛ[Y[É×Kš[˜ÛY\ÊÙ^JJ\™]\›ŽÂˆ[œ]™\ØX›Y]YNÂˆž^ÂˆÛÛœÝÙ\œ›ÜŸOX]ØZ]Y[X™\]]™œ›ÛJ	Û›ÝYšXØ][Û—Ü™Y™\™[˜Ù\ÉÊK\Ù\
+Ý\Ù\—ÚY›Y[X™\”Ù\ÜÚ[Û‹\Ù\‹šY‹‹“Øš™XÝ™œ›ÛQ[šY\ÊË‹‹™ØÝ[Y[œ]Y\žTÙ[XÝÜ[
+	ÖÙ]K[Y[X™\‹\™Y—IÊWK›X\
+ÛÛ›ÛO–ØÛÛ›Û™]\Ù]›Y[X™\”™Y‹ÛÛ›Û˜ÚXÚÙYJJK\]YØ]›™]È]J
+KÒTÓÔÝš[™Ê
+_KÛÛÛÛ™›XÝ‰Ý\Ù\—ÚY	ßJNÂˆYŠ\œ›ÜŠ]›ÝÈ\œ›ÜŽÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û%c:é¯;!);(%{'a;( ;'©{e¢;"­zââ:âé‰ÊNÂˆXØ]Ú
+\œ›ÜŠ^Ú[œ]˜ÚXÚÙYHZ[œ]˜ÚXÚÙYÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ	ÊÙ\œ›Ü‹›Y\ÜØYÙJNßBˆš[˜[^Ú[œ]™\ØX›YY˜[ÙNßBŸJNÃB‚™[˜Ý[Ûˆ™[™\‘˜Y›ÝSÜ[ÛœÊÜ[ÛœÈHÉû,+;!,IË	úì&:ã 	Ë	ûc$:âê:ìí:éf	×JHÂˆÛÛœÝ\™Ù]YØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜Y›ÝSÜ[ÛœÉÊNÂˆ\™Ù]œ™\XÙPÚ[™[Š
+NÂˆ›ÜŠÛÛœÝÜ[ÛˆÙˆÜ[ÛœÊ^ÂˆÛÛœÝ›ÝÏYØÝ[Y[˜Ü™X]Q[[Y[
+	Ù]‰ÊNÜ›ÝË˜Û\ÜÓ˜[YOIÝÜXË[Ü[Û‹\›ÝÉÎÂˆÛÛœÝ[œ]YØÝ[Y[˜Ü™X]Q[[Y[
+	Ú[œ]	ÊNÚ[œ]›˜[YOIÝ›ÝSÜ[Û‰ÎÚ[œ]œ™\]Z\™Y]YNÚ[œ]›X^[™ÝMŒÚ[œ]˜[YO[Ü[ÛŽÚ[œ]œÙ]]šX]J	Ø\šXK[X™[	Ë	ûb+;dg;!(;`ç{)à	ÊNÂˆÛÛœÝ™[[Ý™OYØÝ[Y[˜Ü™X]Q[[Y[
+	Ø]Û‰ÊNÜ™[[Ý™K\OIØ]Û‰ÎÜ™[[Ý™K^ÛÛ[Iû «{('	ÎÜ™[[Ý™K˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+OOžÚYŠ\™Ù]˜Ú[™[‹›[™ÝLŠ^ÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û!(;`ç{)à:â¥;-g;!£º¬':¬ ;ea;&¥;ejzââ:âé‰ÊNÜ™]\›Žß\›ÝËœ™[[Ý™J
+NßJNÂˆ›ÝË˜\[™
+[œ]™[[Ý™JNÝ\™Ù]˜\[™
+›ÝÊNÂˆBŸB™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈØY›ÝSÜ[Û]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+OOžÂˆÛÛœÝ[œ]ÏVË‹‹™ØÝ[Y[œ]Y\žTÙ[XÝÜ[
+	ÈÙ˜Y›ÝSÜ[ÛœÈ[œ]	ÊWNÂˆYŠ[œ]Ë›[™ÝLL
+^ÜÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	û!(;`ç{)à:â¥;-g:ã L:¬':®c;)à:¬ :â©{ejzââ:âé‰ÊNÜ™]\›ŽßBˆ™[™\‘˜Y›ÝSÜ[ÛœÊË‹‹š[œ]Ë›X\
+[œ]Oš[œ]˜[YJK	É×JNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ˜Y›ÝSÜ[ÛœÈÜXË[Ü[Û‹\›ÝÎ›\ÝXÚ[[œ]	ÊK™›ØÝ\Ê
+NÂŸJNÂ™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û“[ÙIÊK˜Y]™[\Ý[™\Š	ØÚ[™ÙIË]™[OžÂˆÛÛœÝX]\šX[H]™[\™Ù]˜[YHOOH	ÛX]\šX[	ÎÂˆÛÛœÝX[X[H]™[\™Ù]˜[YHOOH	ÛX[X[	ÎÂˆÛÛœÝ™]ÜÈHÉÛ™]ÜÉË	ØÛÛ[][š]I×Kš[˜ÛY\Ê]™[\™Ù]˜[YJNÂˆ\ØÛÝ™\™Y™]ÜÈH×NÂˆÙ[XÝYÜXÓ™]ÜË˜ÛX\Š
+NÂˆš[š\ÚÜXÔÙ[XÝ[Û‹™\ØX›YHYNÂˆœÜÑ\™XÝ[ÛœËœ™\XÙPÚ[™[Š
+NÂˆœÜÔ™\Ý[Ë^ÛÛ[H	Ìzâê:¬á;%ä;!';"&;)ä{ef:êm;%ë:®,;%ä;!(;`çH:êªzèg{'m;dg;"ç:ä*zââ:âé‰ÎÂˆÚÝÕÜXÔÙ[XÝ[ÛŠYJNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ\ØÛÝ™\•ÜXÓ™]ÜÉÊK^ÛÛ[H]™[\™Ù]˜[YHOOH	ØÛÛ[][š]IÈÈ	û.é:ë©:ââ;bì;!£;'«;"&;)äIÈˆ	û-g:­ï:ìí:ãá;(ï;(';"&;)äIÎÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÔœÜÔÝ\ÉÊK˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë[™]ÜÊNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ\ØÛÝ™\•ÜXÓ™]ÜÉÊK˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë[™]ÜÊNÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÔÛÝ\˜ÙR[œ]ÉÊK˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë[X]\šX[
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÓX[X[[œ]ÉÊK˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë[X[X[
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÐZQÙ[™\˜][Û’[œ]ÉÊK˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰ËX[X[
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û’Ù^]ÛÜ™X™[	ÊK˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰ËX[X[
+NÂˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÜXÑÙ[™\˜][Û”Ý]\ÉÊK^ÛÛ[HX[X[È	û(ï;(';.m:äç:à­;&ª{'a;)à{($H;'¡zè){ef:¬è:¬ ;a¨:ã :®,:êªzèg{%ä:äìzèg{ef;!.;&¥‰ÈˆX]\šX[È	û,.:¬è;'¤:èã:éo;'¡zè){ef;!.;&¥‰Èˆ]™[\™Ù]˜[YHOOH	ØÛÛ[][š]IÈÈ	úå%;"ç;'n; «;'m:äç;"é;"ç:¬!:ì¨;"©;b®;%ä;!';a¨:èh;!£;'«:éo;"&;)ä{ef:¬è;!(;`ç{ef;!.;&¥‰Èˆ	ú¬íz¬'”Ôû%ä;!';-g:­ï:ìí:ãá:éo;,/º¬è;(ï;(':éo;!(;`ç{ef;!.;&¥ˆ;(%{.f0­û'«;c$0­û)§{"ç;(ï;(':â¥:­ :é«;'¤:¬ ;a¨:ã ; à{'¡zââ:âé‰ÎÂŸJNÃBƒB‚˜\Þ[˜È[˜Ý[ÛˆØY^R[œ]Z\šY\Ê\Ù\’Y™\]Y\Ý
+HÂˆÛÛœÝ\™Ù]HØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛY[X™\’[œ]Z\šY\ÉÊNÂˆÛÛœÝÈ]K\œ›ÜˆHH]ØZ]Y[X™\]]œœÊ	ÙÙ]Û^WÜÚ\Ù[Û—Ú[œ]Z\šY\ÉÊNÂˆYˆ
+]\™Ù]š\ÐÛÛ›™XÝY™\]Y\ÝOOHY[X™\”YÙSØYY[X™\”Ù\ÜÚ[ÛË\Ù\ËšYOOH\Ù\’Y
+H™]\›ŽÂˆYˆ
+\œ›ÜŠHÈ\™Ù]^ÛÛ[H	úë.;'f:à­;%ë{'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ:éâ;'m;c¦;'m;)à:éo:âé;"ç;%í;%­;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆ\™Ù]š[›™\’SH
+]H×JK›X\
+][HOˆ]Z[ÈÛ\ÜÏH›Y[X™\‹XXÝ]š]HÝ[[X\žO‰Ù\ØØ\TÚ]U^
+][K]J_H0­È	Ú][K˜[œÝÙ\™YØ]È	úâízìà;&a:èã	Èˆ	úâízìà:ã :®,	ßOÜÝ[[X\žOÛ\ÜÏH›Y[X™\‹XØ\[Ûˆ‰Û™]È]J][K˜Ü™X]YØ]
+KÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_OÜÝ[OHÚ]K\ÜXÙNœ™K]Ü˜\ÛÝ™\™›ÝË]Ü˜\˜[ž]Ú\™H‰Ù\ØØ\TÚ]U^
+][K›Y\ÜØYÙJ_OÜ‰Ú][K˜[œÝÙ\™YØ]È]ˆÛ\ÜÏH›Y[X™\‹\™XÛÜ™Ý›Û™Ï–û&­;& {'¤OÜÝ›Û™ÏÛX[‰Û™]È]J][K˜[œÝÙ\™YØ]
+KÓØØ[TÝš[™Ê	ÚÛËRÔ‰Ê_OÜÛX[Ý[OHÚ]K\ÜXÙNœ™K]Ü˜\ÛÝ™\™›ÝË]Ü˜\˜[ž]Ú\™H‰Ù\ØØ\TÚ]U^
+][Kœ™\J_OÜÙ]˜ˆ	ÉßOÙ]Z[Ï˜
+Kš›Ú[Š	ÉÊH	ÏÛ\ÜÏH›Y[X™\‹XØ\[Ûˆ»(${"&;eg:ë.;'f:¬ ;%á»"­zââ:âéÜ‰ÎÂŸB‚™[˜Ý[ÛˆÜ[’[œ]Z\žT™\J][JHÂˆÛÛœÝX[ÙÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÚ[œ]Z\žT™\QX[ÙÉÊNÂˆÛÛœÝ›Ü›HHX[ÙËœ]Y\žTÙ[XÝÜŠ	Ù›Ü›IÊNÂˆÛÛœÝY\ÜØYÙHHX[ÙËœ]Y\žTÙ[XÝÜŠ	ÖÜ›ÛO\Ý]\×IÊNÂˆ›Ü›K™[[Y[Ëœ™\K˜[YHH][K˜[œÝÙ\™Y]È][Kœ™\Hˆ	ÉÎÂˆY\ÜØYÙK^ÛÛ[H	ÉÎÂˆ›Ü›K›ÛœÝX›Z]H\Þ[˜È]™[OˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆÛÛœÝ™\HH›Ü›K™[[Y[Ëœ™\K˜[YKš[J
+NÂˆYˆ
+\™\JHÈY\ÜØYÙK^ÛÛ[H	úâízìà:à­;&ª{'a;'¡zè){em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆÛÛœÝÙ[™H›Ü›Kœ]Y\žTÙ[XÝÜŠ	ÖÝ\O\ÝX›Z]IÊNÂˆÙ[™™\ØX›YHYNÂˆžHÂˆÛÛœÝ[œÝÙ\™Y]H™]È]J
+KÒTÓÔÝš[™Ê
+NÂˆÛÛœÝÈ\œ›ÜˆHH]ØZ]Y[X™\]]™œ›ÛJ	Ý\Ù\—Ú[œ]Z\šY\ÉÊBˆ\]JÜÝ]\Î‰Ø[œÝÙ\™Y	ËYZ[—Û›ÝNœ™\K[œÝÙ\™YØ]˜[œÝÙ\™Y]JBˆ™\J	ÚY	Ë][KšY
+KœÙ[XÝ
+	ÚY	ÊKœÚ[™ÛJ
+NÂˆYˆ
+\œ›ÜŠH›ÝÈ\œ›ÜŽÂˆØš™XÝ˜\ÜÚYÛŠ][KÜ™\K[œÝÙ\™Y]Ý]\Î‰úâízìà;&a:èã	ßJNÂˆX[ÙË˜ÛÜÙJ
+NÂˆ™[™\YZ[”YÙJÝ\œ™[YZ[”YÙJNÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	ûf£;&ä;'f:à­:ë.;'f;%ä:âízìà;'a;(!;!¨{e¢;"­zââ:âé‰ÊNÂˆHØ]Ú
+\œ›ÜŠHÂˆY\ÜØYÙK^ÛÛ[H	úâízìà;(!;!¨H;"é;c*ˆ	È
+È\œ›Ü‹›Y\ÜØYÙNÂˆHš[˜[HÈÙ[™™\ØX›YH˜[ÙNÈBˆNÂˆX[ÙËœÚÝÓ[Ù[
+
+NÂŸB‚™[˜Ý[ÛˆÜ[”Ú]R[™›ÊYÙK\Ú\ÝÜžHHYJHÂˆÙ]Ü˜]XÝ]™J	Ú[™›ÉÊNÂˆÚÛYUšY]Ë\ÜÝYUšY]ËÛ›Ø\™šY]Ë[››Ý[˜Ù[Y[ÕšY]Ë\˜Ú]™UšY]ËÜ[•[ÕšY]ËÜXÔÝYÙÙ\Ý[ÛœÕšY]ËYZ[•šY]×K™›Ü‘XXÚ
+šY]ÈOˆšY]Ë˜Û\ÜÓ\Ý˜Y
+	ÚY[‰ÊJNÂˆÛÜÙTÚ]SX\
+
+NÂˆYˆ
+\Ú\ÝÜžJH\Ú\›Ý]JYÙJNÂˆÛÛœÝšY]ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜÚ]R[™›ÕšY]ÉÊNÂˆšY]Ë˜Û\ÜÓ\Ýœ™[[Ý™J	ÚY[‰ÊNÂˆšY]Ëœ]Y\žTÙ[XÝÜ[
+	ËœÚ]KZ[™›ËX\XÛIÊK™›Ü‘XXÚ
+\XÛHOˆ\XÛK˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë\XÛKšYOOH	ÜÚ]KZ[™›ËIÈ
+ÈYÙJJNÂˆÚ[™ÝËœØÜ›ÛÊ
+NÂŸB™ØÝ[Y[˜Y]™[\Ý[™\Š	ØÛXÚÉË]™[OˆÂˆÛÛœÝ[šÈH]™[\™Ù]˜ÛÜÙ\Ý
+	ÖÙ]KZ[™›Ë\YÙWIÊNÂˆYˆ
+[[šÈ]™[™Y˜][™]™[Y]™[˜Ý›Ù^H]™[›Y]RÙ^H]™[œÚYÙ^H]™[˜[Ù^JH™]\›ŽÂˆ]™[œ™]™[Y˜][
+
+NÂˆÜ[”Ú]R[™›Ê[šË™]\Ù]š[™›ÔYÙJNÂŸJNÂ‚™[˜Ý[ÛˆÜ™X]T™XXÝ[Û˜\Š›Ø\™Y
+HÂˆÛÛœÝ˜\ˆHØÝ[Y[˜Ü™X]Q[[Y[
+	Ù]‰ÊNÂˆ˜\‹˜Û\ÜÓ˜[YHH	ÜÜÝ\™XXÝ[ÛœÉÎÂˆ˜\‹™]\Ù]œ™XXÝ[Û”ÜÝHYÂˆÛÛœÝÜ[ÛœÈH›Ø\™OOH	Ú\ÜÝYIÈÈÖÉÛZÙIË	ú¬íz¬$;em;&¥	×KÉÙY™™\‰Ë	úâé:ém:¬£; çz¬ {em;&¥	×WHˆÖÉÛZÙIË	ú¬íz¬$;em;&¥	×WNÂˆ›Üˆ
+ÛÛœÝÜ™XXÝ[Û‹X™[HÙˆÜ[ÛœÊHÂˆÛÛœÝ]ÛˆHØÝ[Y[˜Ü™X]Q[[Y[
+	Ø]Û‰ÊNÂˆ]Û‹\HH	Ø]Û‰ÎÂˆ]Û‹^ÛÛ[HX™[Âˆ]Û‹™]\Ù]œ™XXÝ[ÛˆH™XXÝ[ÛŽÂˆ]Û‹™]\Ù]›X™[HX™[Âˆ]Û‹™\ØX›YHYNÂˆ]Û‹œÙ]]šX]J	Ø\šXK\™\ÜÙY	Ë	Ù˜[ÙIÊNÂˆ]Û‹˜Y]™[\Ý[™\Š	ØÛXÚÉË\Þ[˜È
+
+HOˆÂˆ›Üˆ
+ÛÛœÝÛÛ›ÛÙˆ˜\‹˜Ú[™[ŠHÛÛ›Û™\ØX›YHYNÂˆÛÛœÝÛÛZ[™\ˆH›Ø\™OOH	Ú\ÜÝYIÈÈØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÙ\ØÝ\ÜÚ[Û”ÜÝÉÊHˆØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÛÜ[•[Ñ]Z[	ÊNÂˆÛÛœÝÙ\œ›ÜŸHH]ØZ]Y[X™\]]œœÊ	ÜÙ]ÜÜÝÜ™XXÝ[Û‰ËÜØ›Ø\™˜›Ø\™ÜÜÝšYÜ™XXÝ[ÛŽ˜]Û‹™Ù]]šX]J	Ø\šXK\™\ÜÙY	ÊHOOH	ÝYIÈÈ[ˆ™XXÝ[ÛŸJNÂˆYˆ
+\œ›ÜŠHÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	úì&;'d{'a;( ;'©{ef;)à:ê®ûe¢;"­zââ:âéˆ:âé;"ç;"ç:ãá;em;(ï;!.;&¥‰ÊNÂˆ[ÙH]ØZ]™Yœ™\ÚÜÝ™XXÝ[ÛœÊÛÛZ[™\‹›Ø\™
+NÂˆYˆ
+˜\‹š\ÐÛÛ›™XÝY
+H›Üˆ
+ÛÛœÝÛÛ›ÛÙˆ˜\‹˜Ú[™[ŠHÛÛ›Û™\ØX›YH˜[ÙNÂˆJNÂˆ˜\‹˜\[™
+]ÛŠNÂˆBˆ™]\›ˆ˜\ŽÂŸB‚˜\Þ[˜È[˜Ý[Ûˆ™Yœ™\ÚÜÝ™XXÝ[ÛœÊÛÛZ[™\‹›Ø\™
+HÂˆÛÛœÝ\Ù\’YHY[X™\”Ù\ÜÚ[ÛË\Ù\ËšYÂˆÛÛœÝ˜\œÈHË‹‹˜ÛÛZ[™\‹œ]Y\žTÙ[XÝÜ[
+	ÖÙ]K\™XXÝ[Û‹\ÜÝIÊWNÂˆYˆ
+X˜\œË›[™Ý
+]\Ù\’Y	‰ˆ›Ø\™OOH	Ú\ÜÝYIÊJH™]\›ŽÂˆÛÛœÝYÈH˜\œË›X\
+˜\ˆOˆ˜\‹™]\Ù]œ™XXÝ[Û”ÜÝ
+NÂˆÛÛœÝ™\]Y\ÝÈH×NÂˆ›Üˆ
+]HHÈ\Ù\’Y	‰ˆHYË›[™ÝÈH
+ÏHL
+H™\]Y\ÝËœ\Ú
+Y[X™\]]œœÊ	ÙÙ]ÜÜÝÜ™XXÝ[ÛœÉËÜØ›Ø\™˜›Ø\™ÜÜÝÎšYËœÛXÙJKJÍL
+_JJNÂˆÛÛœÝ™\Ý[ÈH]ØZ]›ÛZ\ÙK˜[
+™\]Y\ÝÊNÂˆYˆ
+XÛÛZ[™\‹š\ÐÛÛ›™XÝYY[X™\”Ù\ÜÚ[ÛË\Ù\ËšYOOH\Ù\’YX˜\œËœÛÛYJ˜\O˜˜\‹š\ÐÛÛ›™XÝY
+JH™]\›ŽÂˆÛÛœÝžRYH™]ÈX\
+™\Ý[Ë™›]X\
+™\Ý[Oœ™\Ý[™]H×JK›X\
+›ÝÏO–Ü›ÝËœÜÝÚY›Ý×JJNÂˆ›Üˆ
+ÛÛœÝ˜\ˆÙˆ˜\œÊHÂˆÛÛœÝ›ÝÈHžRY™Ù]
+˜\‹™]\Ù]œ™XXÝ[Û”ÜÝ
+NÂˆYˆ
+\›ÝÈX˜\‹š\ÐÛÛ›™XÝY
+HÛÛ[YNÂˆ›Üˆ
+ÛÛœÝ]ÛˆÙˆ˜\‹˜Ú[™[ŠHÂˆ]Û‹^ÛÛ[H]Û‹™]\Ù]›X™[
+È	È	È
+È
+]Û‹™]\Ù]œ™XXÝ[ÛˆOOH	ÛZÙIÈÈ›ÝË›ZÙ\Èˆ›ÝË™Y™™\œÊNÂˆ]Û‹œÙ]]šX]J	Ø\šXK\™\ÜÙY	ËÝš[™Ê›ÝË›Z[™HOOH]Û‹™]\Ù]œ™XXÝ[ÛŠJNÂˆ]Û‹™\ØX›YH›Ø\™OOH	Ú\ÜÝYIÈ	‰ˆXÝ]™R\ÜÝYR\Ô™XYÛ›NÂˆBˆBˆÛÛœÝÜ[\ˆHÛÛZ[™\‹œ]Y\žTÙ[XÝÜŠ	ËœÜ[\‹[Ü[š[ÛœÉÊNÂˆYˆ
+\Ü[\ŠH™]\›ŽÂˆÛÛœÝÜÝÈH\ÜÝYTÜÝÐØXÚK™Ù]
+XÝ]™R\ÜÝYRY
+H×NÂˆÛÛœÝ^\Ý[™ÈH™]ÈX\
+˜\œË›X\
+˜\ˆOˆØ˜\‹™]\Ù]œ™XXÝ[Û”ÜÝ˜\‹˜ÛÜÙ\Ý
+	Ë™\ØÝ\ÜÚ[Û‹\ÜÝ	ÊWJJNÂˆÛÛœÝZÙ\ÈHÜÝOˆ[X™\ŠžRY™Ù]
+ÜÝšY
+OË›ZÙ\ÈÏÈÜÝ›ZÙ\ÈÏÈ
+NÂˆÛÛœÝØ[™Y]\ÈHÜÝË™š[\ŠÜÝOˆ^\Ý[™Ëš\ÊÜÝšY
+H	‰ˆÜÝšÚ[™OOH	ÛÜ[š[Û‰È	‰ˆZÙ\ÊÜÝ
+Hˆ
+NÂˆÛÛœÝÚÚXÙ\ÈHÙ]\ÜÝYQ]JXÝ]™R\ÜÝYRY
+OË›ÝSÜ[ÛœÈÉû,+;!,IË	úì&:ã 	Ë	ûc$:âê:ìí:éf	×NÂˆÛÛœÝ˜[šÙYHÚÚXÙ\Ë™›]X\
+ÚÚXÙHOˆØ[™Y]\Ë™š[\ŠÜÝOˆÜÝœÝ[˜ÙHOOHÚÚXÙJBˆœÛÜ
+
+KŠHOˆZÙ\ÊŠK[ZÙ\ÊJH]Kœ\œÙJ‹˜Ü™X]Y]
+KQ]Kœ\œÙJK˜Ü™X]Y]
+JKœÛXÙJŠJNÂˆÜ[\‹œ™\XÙPÚ[™[Š
+NÂˆÜ[\‹˜Û\ÜÓ\ÝÙÙÛJ	ÚY[‰Ë\˜[šÙY›[™Ý
+NÂˆYˆ
+˜[šÙY›[™Ý
+HÂˆÛÛœÝ]HHØÝ[Y[˜Ü™X]Q[[Y[
+	ÚÉÊNÂˆ]K^ÛÛ[H	û!(;`çzìá:¬íz¬$; à{'!;'f:¬«	ÎÂˆÜ[\‹˜\[™
+]JNÂˆBˆ›Üˆ
+ÛÛœÝÜÝÙˆÜÝÊHYˆ
+^\Ý[™Ë™Ù]
+ÜÝšY
+JHÛÛZ[™\‹˜\[™
+^\Ý[™Ë™Ù]
+ÜÝšY
+JNÂˆ›Üˆ
+ÛÛœÝÜÝÙˆ˜[šÙY
+HÜ[\‹˜\[™
+^\Ý[™Ë™Ù]
+ÜÝšY
+JNÂ‚ŸB‚˜\Þ[˜È[˜Ý[ÛˆÚYÛ“Ý]Y[X™\Š]ÛŠHÂˆYˆ
+[Y[X™\”Ù\ÜÚ[ÛË\Ù\ˆ]Ú[™ÝË˜ÛÛ™š\›J	úèg:­î;%a;&àûef;"ç:¬¨;"­zââ:®cÉÊJH™]\›ŽÂˆ]Û‹™\ØX›YHYNÂˆžHÂˆÛÛœÝÈ\œ›ÜˆHH]ØZ]Y[X™\]]˜]]œÚYÛ“Ý]
+
+NÂˆYˆ
+\œ›ÜŠH›ÝÈ\œ›ÜŽÂˆ[™[™Õ›ÝHH[Âˆ[™[™ÓY[X™\XÝ[ÛˆH[ÂˆÙ\ÜÚ[Û”ÝÜ˜YÙKœ™[[Ý™R][J	ÜÚ\Ù[ÛŽœ[™[™ËX]]]›ÝIÊNÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	úèg:­î;%a;&àûe¢;"­zââ:âé‰ÊNÂˆHØ]Ú
+\œ›ÜŠHÂˆÚÝÕ\Ù\XÝ[Û•Ø\Ý
+	úèg:­î;%a;&àûef;)à:ê®ûe¢;"­zââ:âéˆ	È
+È\œ›Ü‹›Y\ÜØYÙJNÂˆHš[˜[HÂˆ]Û‹™\ØX›YH˜[ÙNÂˆBŸB™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÚXY\“ÙÛÝ]]Û‰ÊK˜Y]™[\Ý[™\Š	ØÛXÚÉË]™[OˆÚYÛ“Ý]Y[X™\Š]™[˜Ý\œ™[\™Ù]
+JNÂ‚™ØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÚ]˜]Ñ›Ü›IÊK˜Y]™[\Ý[™\Š	ÜÝX›Z]	Ë\Þ[˜È]™[OˆÂˆ]™[œ™]™[Y˜][
+
+NÂˆÛÛœÝ›Ü›HH]™[˜Ý\œ™[\™Ù]ÂˆÛÛœÝ™X\ÛÛˆH›Ü›K™[[Y[Ëœ™X\ÛÛ‹˜[YKš[J
+NÂˆÛÛœÝÝ]\ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÝÚ]˜]ÓY\ÜØYÙIÊNÂˆÛÛœÝ]ÛˆH›Ü›Kœ]Y\žTÙ[XÝÜŠ	ÖÝ\O\ÝX›Z]IÊNÂˆYˆ
+™X\ÛÛ‹›[™ÝŠHÈÝ]\Ë^ÛÛ[Iû`â;aí; «;'(:éo:äd:® ;'¤;'m; àH;'¡zè){em;(ï;!.;&¥‰ÎÈ™]\›ŽÈBˆYˆ
+]Ú[™ÝË˜ÛÛ™š\›J	ú¬á;(%{'a; «{(';ef:¬è;`â;aí;eh:®c;&¥È; «{(';eg:¬á;(%{'`:ìíz­k;eh;"&;%á»"­zââ:âé‰ÊJH™]\›ŽÂˆ]Û‹™\ØX›YHYNÂˆÛÛœÝÙ\œ›ÜŸHH]ØZ]Y[X™\]]œœÊ	ÝÚ]˜]×ÜÚ\Ù[Û—ÛY[X™\‰ËÜÜ™X\ÛÛŽœ™X\ÛÛŸJNÂˆYˆ
+\œ›ÜŠHÈÝ]\Ë^ÛÛ[Iû`â;aí:éo;&a:èã;ef;)à:ê®ûe¢;"­zââ:âéˆ:¬á;(%{'`;'(;)à:ä*zââ:âé‰ÎÈ]Û‹™\ØX›YY˜[ÙNÈ™]\›ŽÈBˆžHÈ]ØZ]Y[X™\]]˜]]œÚYÛ“Ý]
+ÜØÛÜN‰ÛØØ[	ßJNÈBˆš[˜[HÈÚ[™ÝË›ØØ][Û‹œ™\XÙJY[X™\\›ÛÝ\›
+NÈBŸJNÂ˜\Þ[˜È[˜Ý[Ûˆ™[™\•Ú]˜]Ø[ÊÛÛ[Ù^OY˜[ÙKÙ™œÙ]L
+HÂˆÛÛ[š[›™\’SIÏO»`â;aí;f£;&ä:­ :é«ÚOºí¢:çë;&):â¥;)${'¡zââ:âéÜ‰ÎÂˆÛÛœÝÙ]K\œ›ÜŸOX]ØZ]Y[X™\]]œœÊ	ÙÙ]ÜÚ\Ù[Û—ÝÚ]˜]Ø[ÉËÜÝÙ^NÙ^KÛÙ™œÙ]›Ù™œÙ]JNÂˆYŠÝ\œ™[YZ[”YÙHOOIÝÚ]˜]Ø[ÉÊ\™]\›ŽÂˆYŠ\œ›ÜŠ^ØÛÛ[š[›™\’SIÏO»`â;aí;f£;&ä:­ :é«ÚOº®,:èg{'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéÜ‰ÎÜ™]\›ŽßBˆÛÛ[š[›™\’SIÏO»`â;aí;f£;&ä:­ :é«ÚO»-g:­ïL;'o0­È;eg:­kH;"ç:¬!:®,;) Ü]ˆÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ]Ûˆ]K]ÙX[»(!;,­	ÊÙ]KÝ[
+Éú¬mØ]Û]Ûˆ]K]ÙY^Oºâî{'o	ÊÙ]KÙ^JÉú¬mØ]ÛÙ]‰ÊÂˆ
+]Kœ›ÝÜË›[™ÝÈ	Ï[‰ÊÙ]Kœ›ÝÜË›X\
+›ÝÏO‰ÏO[YO‰ÊÛ™]È]J›ÝË˜Ü™X]YØ]
+KÓØØ[TÝš[™Ê	ÚÛËRÔ‰ËÝ[YV›Û™N‰Ð\ÚXKÔÙ[Ý[	ßJJÉÏÝ[YO‰ÊÙ\ØØ\TÚ]U^
+›ÝËœ™X\ÛÛŠJÉÏÜÛO‰ÊKš›Ú[Š	ÉÊJÉÏÝ[‰Èˆ	Ï»`â;aí:®,:èg{'m;%á»"­zââ:âéÜ‰ÊJÂˆ	Ï]ˆÛ\ÜÏHœ›ÝËXXÝ[ÛœÈ‰ÊÊÙ™œÙ]ŒÉÏ]Ûˆ]K]Ù\™]»'m;(!Ø]Û‰Î‰ÉÊJÊÙ™œÙ]
+ÌÌ
+Ù^OÙ]KÙ^N™]KÝ[
+OÉÏ]Ûˆ]K]Ù[™^ºâé;'cØ]Û‰Î‰ÉÊJÉÏÙ]‰ÎÂˆÛÛ[œ]Y\žTÙ[XÝÜŠ	ÖÙ]K]ÙX[IÊK›Û˜ÛXÚÏJ
+OOœ™[™\•Ú]˜]Ø[ÊÛÛ[
+NÂˆÛÛ[œ]Y\žTÙ[XÝÜŠ	ÖÙ]K]ÙY^WIÊK›Û˜ÛXÚÏJ
+OOœ™[™\•Ú]˜]Ø[ÊÛÛ[YJNÂˆÛÛ[œ]Y\žTÙ[XÝÜŠ	ÖÙ]K]Ù\™]—IÊOË˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+OOœ™[™\•Ú]˜]Ø[ÊÛÛ[Ù^KÙ™œÙ]LÌ
+JNÂˆÛÛ[œ]Y\žTÙ[XÝÜŠ	ÖÙ]K]Ù[™^IÊOË˜Y]™[\Ý[™\Š	ØÛXÚÉË
+
+OOœ™[™\•Ú]˜]Ø[ÊÛÛ[Ù^KÙ™œÙ]
+ÌÌ
+JNÂŸB‚˜\Þ[˜È[˜Ý[ÛˆÚÝÔX›XÔÚ\™YÛ
+]ZY
+HÂˆÛÛœÝšY]ÈHØÝ[Y[œ]Y\žTÙ[XÝÜŠ	ÈÜX›XÔÚ\™YÛ	ÊNÂˆÛYUšY]ËœÝ[KœÙ]›Ü\J	Ù\Ü^IË	Û›Û™IË	Ú[\Ü[	ÊNÂˆÛYUšY]Ë˜Û\ÜÓ\Ý˜Y
+	ÚY[‰ÊNÂˆšY]ËœÝ[KœÙ]›Ü\J	Ù\Ü^IË	Ø›ØÚÉË	Ú[\Ü[	ÊNÂˆšY]Ë˜Û\ÜÓ\Ýœ™[[Ý™J	ÚY[‰ÊNÂˆ\Ú\›Ý]J	ÜX›XË\Ú\™IËÈ]ZYKYJNÂˆYˆ
+[™]ÈT“ÙX\˜Ú\˜[\ÊÚ[™ÝË›ØØ][Û‹œÙX\˜Ú
+Kš\Ê	ÜÚ\™IÊJHØÝ[Y[™ØÝ[Y[[[Y[˜Û\ÜÓ\Ýœ™[[Ý™J	ÛÜ[š[™Ë\X›XË\Ú\™IÊNÂˆÛÛœÝÛÛ[HšY]Ëœ]Y\žTÙ[XÝÜŠ	Ø\XÛIÊNÂˆžHÂˆÛÛœÝYH	ÝÜXËIÈ
+È]ZYÓÝÙ\Ø\ÙJ
+NÂˆÛÛœÝÜXÈH
+]ØZ]ØYX›\ÚYÜXÜÊ
+JK™š[™
+][HOˆ][KšYOOHY
+NÂˆYˆ
+]ÜXÊHÈÛÛ[^ÛÛ[H	ú¬íz¬';)${'n;%b:¬m;'a;,/»'a;"&;%á»"­zââ:âé‰ÎÈ™]\›ŽÈBˆÛÛœÝ\˜Ú]™YHÜXËœÝ]\ÈOOH	Ø\˜Ú]™Y	ÎÂˆÛÛœÝÜ[ÛœÈHÜXË›ÝSÜ[ÛœÈÉû,+;!,IË	úì&:ã 	Ë	ûc$:âê:ìí:éf	×NÂˆÛÛœÝ\ØØ\HH\ØØ\TÚ]U^ÂˆÛÛœÝ\›H™]ÈT“
+Y[X™\\›ÛÝ\›
+NÂˆ\›œÙX\˜Ú\˜[\ËœÙ]
+	Ú\ÜÝYIËY
+NÂˆÛÛœÝ\œÜXÝ]™HH
+X™[^ÚYJHOˆÙXÝ[ÛˆÛ\ÜÏHœÚ\™Y\\œÜXÝ]™H	ÜÚY_HÏ‰ÛX™[OÚÏ‰Ü™[™\”™XYX›TÚ[Ê^
+_OÜÙXÝ[Û˜ÂˆÛÛ[š[›™\’SHˆÙXÝ[ÛˆÛ\ÜÏHœÚ\™Y\ÛZXY[™È‚ˆ]ˆÛ\ÜÏHœÚ\™Y\Û[Y]HÜ[‰Ù\ØØ\JÜXË˜Ø]YÛÜžJ_OÜÜ[Ü[‰Ù\ØØ\J\˜Ú]™YÈ	ûb+;dg;(¡zèã	Èˆ	úéâ:¬$	È
+È›Ü›X]ÛXY[™JÜXÊJ_OÜÜ[Ù]‚ˆO‰Ù\ØØ\JÜXË]J_OÚO‚ˆ	Ü™[™\”™XYX›T\˜YÜ˜\ÊÜXËš[›Ë	ÜÚ\™Y\ÛZ[›ÉÊ_BˆÜÙXÝ[Û‚ˆÙXÝ[ÛˆÛ\ÜÏHœÚ\™Y\Û\[™[‚ˆ‰ÝÜXËš\Ò\Ý]XØ[È	ú¬ ; àH; à{fj{'f;(l:¬m	Èˆ	úì,:¬¯z¬ï;fe{'n;eh:à­;&ªIßOÚ‚ˆ[‰ÊÜXË™˜XÝÈ×JK›X\
+˜XÝOˆO‰Ù\ØØ\J˜XÝ
+_OÛO˜
+Kš›Ú[Š	ÉÊ_OÝ[‚ˆÜÙXÝ[Û‚ˆÙXÝ[ÛˆÛ\ÜÏHœÚ\™Y\Û]šY]ÜÈ‚ˆ»!(;`çH;(!;%ä; çz¬ {em:ìï:­ ;($Ú‚ˆ]ˆÛ\ÜÏHœÚ\™Y\\œÜXÝ]™KYÜšY‰Ü\œÜXÝ]™J	ú¬è:è);eh:­ ;($IËÜXË˜Ø\™›Ü‹	ÜÚYK[Û™IÊ_IÜ\œÜXÝ]™J	ú¬è:è);eh:­ ;($‰ËÜXË˜Ø\™YØZ[œÝ	ÜÚYK]ÛÉÊ_OÙ]‚ˆÜÙXÝ[Û‚ˆ	Ø\˜Ú]™YÈ	ÏÙXÝ[ÛˆÛ\ÜÏHœÚ\™Y\Û\[™[ˆ]KYš[˜[\™\Ý[Ï»-g;(¡H;b+;dg:¬¬:¬ïÚ»)äz¬á:éo:í¢:çë;&):â¥;)${'¡zââ:âéÜÜÙXÝ[Û‰Èˆ	ÉßBˆÙXÝ[ÛˆÛ\ÜÏHœÚ\™Y\Û\[™[Ú\™Y\ÛXÚÚXÙ\È‚ˆ»b+;dg;!(;`ç{)àÚ‚ˆÛ‰ÛÜ[ÛœË›X\
+Ü[ÛˆOˆO‰Ù\ØØ\JÜ[ÛŠ_OÛO˜
+Kš›Ú[Š	ÉÊ_OÛÛ‚ˆHÛ\ÜÏHœš[X\žKX]ÛˆÚ\™Y\ÛXÝHˆ™YH‰Ù\ØØ\J\›š™YŠ_H‰Ø\˜Ú]™YÈ	úìí:­ :ä';a¨:èh:ìí:®,	Èˆ	ûb+;dg;,.;%ë;ef:®,	ßHÜ[ˆ\šXKZY[HYH¸¡¤ÜÜ[ØO‚ˆÜÙXÝ[Û˜ÂˆØÝ[Y[]O]ÜXË]JÉÈ;"ç;!(	ÎÂˆYˆ
+X\˜Ú]™Y
+H™]\›ŽÂˆÛÛœÝ\™Ù]HÛÛ[œ]Y\žTÙ[XÝÜŠ	ÖÙ]KYš[˜[\™\Ý[×IÊNÂˆÛÛœÝÙ]K\œ›ÜŸHH]ØZ]Y[X™\]]œœÊ	ÙÙ]Ø™]WÜÛÜ™\Ý[ÉËÜÝÜX×ÚY]ZYJNÂˆYŠ\œ›ÜŠ^Ý\™Ù]œ]Y\žTÙ[XÝÜŠ	Ü	ÊK^ÛÛ[Iû-g;(¡H;)äz¬á:éo:í¢:çë;&);)à:ê®ûe¢;"­zââ:âé‰ÎÜ™]\›ŽßBˆÛÛœÝÛÝ[Ï[™]ÈX\
+
+]H×JK›X\
+›ÝÏO–Ü›ÝË˜ÚÚXÙK[X™\Š›ÝË›ÝWØÛÝ[
+WJJNÂˆÛÛœÝÝ[VË‹‹˜ÛÝ[Ë˜[Y\Ê
+WKœ™YXÙJ
+Ý[KŠOOœÝ[JÛ‹
+NÂˆ\™Ù]š[›™\’SIÏ»-g;(¡H;b+;dg:¬¬:¬ïÚ»-'H	ÊÝÝ[
+Éûdg0­È:ì¨;`à;ac;"©;b®:ãæ{%bRH;dg:¬ ;cë;ej:ä(;"&;'¢;"­zââ:âéÜ[‰ÊÛÜ[ÛœË›X\
+Ü[ÛOžÂˆÛÛœÝÛÝ[XÛÝ[Ë™Ù]
+Ü[ÛŠ_Âˆ™]\›ˆ	ÏO‰ÊÙ\ØØ\JÜ[ÛŠJÉÈ0­È	ÊØÛÝ[
+Éûdg
+	ÊÊÝ[ÌL
+˜ÛÝ[ÝÝ[Œ
+KÑš^Y
+JJÉÉJOÛO‰ÎÂˆJKš›Ú[Š	ÉÊJÉÏÝ[‰ÎÂˆHØ]ÚÈÛÛ[^ÛÛ[Iû%b:¬m;'a:í¢:çë;&);)à:ê®ûe¢;"­zââ:âéˆ; â:èg:¬è;.j;em;(ï;!.;&¥‰ÎÈBŸB
