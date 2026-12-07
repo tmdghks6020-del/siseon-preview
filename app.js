@@ -3276,10 +3276,10 @@ function syncPollCarousel() {
   const gap = Number.parseFloat(getComputedStyle(pollTrack).columnGap) || 0;
   const stride = (cards[0]?.getBoundingClientRect().width || pollTrack.clientWidth) + gap;
   const first = Math.min(cards.length - 1, Math.max(0, Math.round(pollTrack.scrollLeft / stride)));
-  const visible = window.matchMedia('(max-width: 700px)').matches ? 1 : 2;
+  const visible = Math.max(1, Math.round((pollTrack.clientWidth + gap) / (stride || 1)));
   pollPrevious.disabled = pollTrack.scrollLeft <= 2;
   pollNext.disabled = pollTrack.scrollLeft + pollTrack.clientWidth >= pollTrack.scrollWidth - 2;
-  pollPosition.textContent = cards.length ? `${first + 1}–${Math.min(first + visible, cards.length)} / ${cards.length}` : '';
+  pollPosition.textContent = cards.length ? `${visible === 1 ? first + 1 : `${first + 1}–${Math.min(first + visible, cards.length)}`} / ${cards.length}` : '';
 }
 
 pollPrevious.addEventListener('click', () => pollTrack.scrollBy({ left: -pollTrack.clientWidth, behavior: 'smooth' }));
