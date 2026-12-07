@@ -1590,6 +1590,7 @@ const storyTopicCovers = new Map([
   ['470e7e11-8d23-4c5b-b2a4-0e6f73072701', ['story-covers/470e7e11.png', '안전 교육 장비']],
   ['1acc8330-a145-4d2a-977a-e6df161e76e7', ['story-covers/1acc8330.png', '검체 용기가 놓인 연구실']],
   ['ae11d1d3-49d1-4033-a052-83b9bc31a2de', ['story-covers/ae11d1d3.png', '기사와 토론을 상징하는 편집 책상']],
+  ['45a96ce9-fe40-4117-940c-1533d40e0811', ['story-covers/environment-water-sample.jpg', '산업단지 주변 저수지를 살피는 환경 조사원']],
 ]);
 
 function mountStoryPilot(detail, issue, options, topicUuid) {
@@ -1889,15 +1890,15 @@ function renderHomeFeature(entry) {
  const title=document.querySelector('#homeTitle'), kicker=document.querySelector('#homeFeatureKicker'), summary=document.querySelector('#homeFeatureSummary'), cta=document.querySelector('#homeFeatureCta'), image=document.querySelector('#homeFeatureImage'), caption=document.querySelector('#homeFeatureImageCaption');
  if(!title||!kicker||!summary||!cta||!image)return;
  const setCaption=(text='')=>{if(!caption)return;caption.textContent=text;caption.classList.toggle('hidden',!text);};
- if(!entry){title.innerHTML='하나의 질문,<br /><em>서로 다른 선택.</em>';kicker.textContent='다른 생각이 모이는 곳, 시선';summary.innerHTML='상황을 읽고 내 선택을 남겨요.<br />다른 사람은 왜 다르게 생각하는지도 살펴보세요.';cta.href='#polls';cta.removeAttribute('data-open-issue');const img=image.querySelector('img');if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');return;}
+ if(!entry){title.innerHTML='하나의 질문,<br /><em>서로 다른 선택.</em>';kicker.textContent='다른 생각이 모이는 곳, 시선';summary.innerHTML='상황을 읽고 내 선택을 남겨요.<br />다른 사람은 왜 다르게 생각하는지도 살펴보세요.';cta.href='#polls';cta.removeAttribute('data-open-issue');cta.innerHTML='오늘의 질문 보기 <span aria-hidden="true">↓</span>';const img=image.querySelector('img');if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');return;}
  const [id,issue]=entry,topicId=getPersistedTopicUuid(id);
  const cover=topicId===storyPilotTopicId?['story-public-role.png','공공 회의실']:storyTopicCovers.get(topicId);
  title.textContent=issue.title||'오늘의 질문';kicker.textContent=`${issue.category||'오늘의 토론'} · 투표 진행 중`;
  const introText=String(issue.intro||'배경과 서로 다른 관점을 살펴보고, 내 선택을 남겨보세요.').replace(/\s+/g,' ').trim();
  summary.textContent=introText.length>180?`${introText.slice(0,177).trimEnd()}…`:introText;
- cta.href=`?issue=${encodeURIComponent(id)}`;cta.dataset.openIssue=id;
+ cta.href=`?issue=${encodeURIComponent(id)}`;cta.dataset.openIssue=id;cta.innerHTML='배경 읽고 투표하기 <span aria-hidden="true">→</span>';
  const img=image.querySelector('img');
- if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='topic';setCaption('');}
+ if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='topic';setCaption(topicId==='45a96ce9-fe40-4117-940c-1533d40e0811'?'주제 이해를 돕기 위한 생성 이미지':'');}
  else{if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');}
 }
 document.querySelector('#homeFeatureCta')?.addEventListener('click',event=>{const id=event.currentTarget.dataset.openIssue;if(!id)return;event.preventDefault();openIssue(id);});
