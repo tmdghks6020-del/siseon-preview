@@ -3239,7 +3239,7 @@ async function loadMemberPageData(userId, request) {
     if (!results[0].error) {
       activityResults[0] = {
         ...results[0],
-        data: (results[0].data || []).filter((row) => visibleIssueIds.has(`topic-${row.topic_id}`))
+        data: (results[0].data || []).filter((row) => visibleIssueIds.has(`topic-${row.topic_id}`) || Boolean(getIssueData(`topic-${row.topic_id}`)))
       };
     }
     const labels=['참여한 투표','자유토론 글','토론 의견','제안한 안건'];
