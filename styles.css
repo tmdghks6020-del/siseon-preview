@@ -498,3 +498,9 @@ button:disabled{cursor:not-allowed;opacity:.58}
  #homeView .active-section{padding-top:38px}
  .home-community-section{padding-top:42px}
 }
+/* Home feature: keep the homepage visual intentional when a topic has no dedicated cover. */
+.home-intro h1{max-width:660px;font-size:clamp(38px,4.7vw,60px);line-height:1.2;letter-spacing:-.055em;word-break:keep-all;overflow-wrap:normal;text-wrap:pretty}
+.home-intro-image[data-topic-image="concept"]{background:#173a32}
+.home-intro-image[data-topic-image="concept"]::after{background:linear-gradient(90deg,#0d3029f2 0%,#10382fdc 34%,#10382f88 58%,#102b2440 100%),linear-gradient(0deg,#102a2480,transparent 38%)}
+.home-intro-image[data-topic-image="concept"] img{display:block;object-position:58% center}
+@media(max-width:760px){.home-intro h1{max-width:17ch;font-size:clamp(33px,8vw,44px)}.home-intro-image[data-topic-image="concept"]::after{background:linear-gradient(180deg,#0d3029ed 0%,#10382fc4 48%,#102a2494 100%)}.home-intro-image[data-topic-image="concept"] img{object-position:58% center}}
