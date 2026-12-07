@@ -488,7 +488,9 @@ async function loadCommunityPage(board) {
   }
   let rows = [];
   let total = 0;
-  const fields = 'id,author_nickname,category,title,status,created_at';
+  const fields = talk || !signedIn
+    ? 'id,author_nickname,category,title,status,created_at'
+    : 'id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id';
   const displayedAlias = '참여자';
   const publicRows = (options) => {
     const query = memberAuth.from(state.table).select(fields, options);
@@ -542,7 +544,7 @@ async function loadCommunityPage(board) {
     const base = { ...previous.get(row.id), id:row.id, title:row.title, category:row.category, createdAt:row.created_at, rank:row.rank, score:row.score };
     return talk
       ? { ...base, author:row.author_nickname || displayedAlias, status:'공개', comments:base.comments || [] }
-      : { ...base, sender:row.author_nickname || displayedAlias, status:row.status === 'pending' ? '검토 대기' : row.status, interestCount:row.score ?? communitySuggestionCounts.get(row.id) ?? base.interestCount ?? 0 };
+      : { ...base, rationale:row.rationale ?? base.rationale ?? '', forText:row.for_text ?? base.forText ?? '', againstText:row.against_text ?? base.againstText ?? '', memberRef:row.author_id ?? base.memberRef ?? '', qualifiedAt:row.qualified_at ?? base.qualifiedAt, candidateId:row.candidate_id ?? base.candidateId, sender:row.author_nickname || displayedAlias, status:row.status === 'pending' ? '검토 대기' : row.status, interestCount:row.score ?? communitySuggestionCounts.get(row.id) ?? base.interestCount ?? 0 };
   });
   if (talk) drawOpenTalkList(state.rows, total);
   else drawTopicSuggestions(state.rows, total);
