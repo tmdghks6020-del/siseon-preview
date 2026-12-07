@@ -3182,7 +3182,7 @@ async function loadMemberPageData(userId, request) {
     const renderRecord = (row) => {
       const issueId = row.topic_id ? 'topic-' + row.topic_id : '';
       const title = escapeSiteText(row.title || getIssueData(issueId)?.title || '참여한 투표');
-      const entry = issueId ? `<a href="${escapeSiteText(routeUrl('issue', { issueId }))}">${title} ↗</a>` : title;
+      const entry = issueId ? `<a data-member-issue="${escapeSiteText(issueId)}" href="${escapeSiteText(routeUrl('issue', { issueId }))}">${title} ↗</a>` : title;
       const choice = row.choice ? ` <strong>${escapeSiteText(row.choice)}</strong>` : '';
       return `<div class="member-record">${entry}${choice}<small>${new Date(row.created_at).toLocaleDateString('ko-KR')}</small></div>`;
     };
@@ -3197,6 +3197,13 @@ async function loadMemberPageData(userId, request) {
 }
 document.querySelector('#memberPageLink').addEventListener('click',event=>{event.preventDefault();showMemberPage();});
 document.querySelector('#memberView').addEventListener('click',async event=>{
+  const issueLink = event.target.closest('[data-member-issue]');
+  if (issueLink && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    await openIssue(issueLink.dataset.memberIssue);
+    if (activeIssueId !== issueLink.dataset.memberIssue) showUserActionToast('이 안건을 열 수 없습니다.');
+    return;
+  }
   const button=event.target.closest('[data-member]'); if(!button)return;
   switch(button.dataset.member){
     case 'back': goBackWithinApp();break;
