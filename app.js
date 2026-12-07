@@ -2355,7 +2355,7 @@ function renderAdminPage(page = currentAdminPage) {
   const partnerNav = document.querySelector('[data-admin-page="partnerships"] b');
   if (partnerNav) partnerNav.textContent = String(adminOperations.partnerships.filter((item) => item.status !== '완료').length);
   const topicNav = document.querySelector('#navTopicSuggestionCount');
-  if (topicNav) topicNav.textContent = String(adminOperations.topicSuggestions.filter((item) => item.status === '검토 대기').length);
+  if (topicNav) topicNav.textContent = String(adminOperations.topicSuggestions.filter((item) => item.status === '후보 등록됨').length);
   const talkNav = document.querySelector('#navOpenTalkCount');
   if (talkNav) talkNav.textContent = String(adminOperations.openTalkPosts.filter((item) => item.status === '공개').length);
   const content = document.querySelector('#adminPageContent');
