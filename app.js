@@ -2827,7 +2827,9 @@ window.addEventListener('siseon-admin-authenticated', () => {
   const dialog = document.querySelector('#adminLoginDialog');
   const isLoggingIn = Boolean(dialog?.open);
   if (isLoggingIn) dialog.close();
-  if (!wasVerified || isLoggingIn) showAdminView();
+  const requestedAdminRoute = new URLSearchParams(window.location.search).get('view') === 'admin';
+  if (isLoggingIn) showAdminView();
+  else if (requestedAdminRoute) showAdminView(false);
 });
 window.addEventListener('siseon-admin-signed-out', () => {
   isVerifiedAdmin = false;
