@@ -173,6 +173,8 @@ if (authCallbackError) {
 let activeIssueId = null;
 let activeIssueIsArchived = false;
 let activeIssueIsReadOnly = false;
+let pollBoardCategoryFilter = '전체';
+let pollBoardSearchQuery = '';
 let pendingVote = null;
 let pendingReportContext = null;
 
@@ -277,7 +279,12 @@ function setTopNavActive(key) {
   document.querySelector('#siteInfoView').classList.add('hidden');
   document.querySelector('#memberView')?.classList.add('hidden');
   document.querySelectorAll('.desktop-nav [data-nav-key], .site-map-panel [data-nav-key]').forEach((link) => {
-    const active = link.dataset.navKey === key;
+    const isGroupSummary = link.matches('.nav-dropdown > summary');
+    const groupedActive = isGroupSummary && (
+      (link.dataset.navKey === 'polls' && key === 'archive') ||
+      (link.dataset.navKey === 'discussion' && ['open-talk', 'community'].includes(key))
+    );
+    const active = link.dataset.navKey === key || groupedActive;
     link.classList.toggle('nav-active', active);
     if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   });
@@ -299,6 +306,7 @@ function closeSiteMap() {
   const panel = document.querySelector('#siteMapPanel');
   const button = document.querySelector('#menuButton');
   panel?.classList.add('hidden');
+  document.querySelectorAll('.desktop-nav .nav-dropdown[open]').forEach((menu) => menu.removeAttribute('open'));
   button?.setAttribute('aria-expanded', 'false');
   button?.setAttribute('aria-label', '사이트맵 열기');
 }
@@ -931,18 +939,49 @@ function showPollBoard(pushHistory = true) {
 function renderPollBoard() {
   const list = document.querySelector('#pollBoardList');
   if (!list) return;
-  list.replaceChildren(...activeIssueIds.map((id, index) => {
-    const issue = issues[id];
+  const search = document.querySelector('#pollBoardSearch');
+  const categoryFilters = document.querySelector('#pollBoardCategories');
+  const resultCount = document.querySelector('#pollBoardResultCount');
+  const activeIssues = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
+  const categories = ['전체', ...new Set(activeIssues.map(([, issue]) => String(issue.category || '').trim()).filter(Boolean))];
+  if (!categories.includes(pollBoardCategoryFilter)) pollBoardCategoryFilter = '전체';
+  if (categoryFilters && categoryFilters.dataset.categories !== JSON.stringify(categories)) {
+    categoryFilters.dataset.categories = JSON.stringify(categories);
+    categoryFilters.replaceChildren(...categories.map((category) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'topic-category-chip'; button.textContent = category;
+      button.setAttribute('aria-pressed', String(pollBoardCategoryFilter === category));
+      button.addEventListener('click', () => { pollBoardCategoryFilter = category; renderPollBoard(); });
+      return button;
+    }));
+  } else if (categoryFilters) {
+    categoryFilters.querySelectorAll('button').forEach((button) => button.setAttribute('aria-pressed', String(button.textContent === pollBoardCategoryFilter)));
+  }
+  if (search && search.value !== pollBoardSearchQuery) search.value = pollBoardSearchQuery;
+  const query = pollBoardSearchQuery.trim().toLocaleLowerCase('ko-KR');
+  const filtered = activeIssues.filter(([, issue]) => {
+    const categoryMatch = pollBoardCategoryFilter === '전체' || issue.category === pollBoardCategoryFilter;
+    const searchable = [issue.title, issue.category, issue.intro, ...(issue.voteOptions || [])].join(' ').toLocaleLowerCase('ko-KR');
+    return categoryMatch && (!query || searchable.includes(query));
+  });
+  if (resultCount) resultCount.textContent = `진행 중인 질문 ${filtered.length}개${query || pollBoardCategoryFilter !== '전체' ? ` · 전체 ${activeIssues.length}개 중` : ''}`;
+  const rows = filtered.map(([id, issue]) => {
     const row = document.createElement('a');
     row.className = 'archive-row poll-board-row'; row.href = `?issue=${encodeURIComponent(id)}`; row.dataset.openIssue = id;
     const main = document.createElement('div'); main.className = 'archive-main';
     const title = document.createElement('strong'); title.textContent = issue.title;
-    const meta = document.createElement('span'); meta.textContent = `${issue.category} · 진행 중인 투표 ${index + 1} / ${activeIssueIds.length} · ${formatPollDeadline(issue)} 마감`;
+    const meta = document.createElement('span'); meta.textContent = `${issue.category} · ${formatPollDeadline(issue)} 마감`;
     const summary = document.createElement('small'); summary.textContent = issue.intro;
     main.append(title, meta, summary);
     const arrow = document.createElement('div'); arrow.className = 'archive-arrow'; arrow.textContent = '→';
     row.append(main, arrow); return row;
-  }));
+  });
+  if (!rows.length) {
+    const empty = document.createElement('p'); empty.className = 'topic-explorer-empty';
+    empty.textContent = activeIssues.length ? '조건에 맞는 질문이 없어요. 다른 분야나 검색어를 선택해 보세요.' : '현재 진행 중인 투표가 없습니다.';
+    rows.push(empty);
+  }
+  list.replaceChildren(...rows);
 }
 function showArchiveBoard(pushHistory = true) {
   closeSiteMap();
@@ -961,7 +1000,8 @@ document.querySelector('#pollBoardList').addEventListener('click', (event) => {
   const row = event.target.closest('[data-open-issue]');
   if (row) { event.preventDefault(); openIssue(row.dataset.openIssue); }
 });
-document.querySelectorAll('.desktop-nav [data-nav-key]:not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board]), .site-map-panel [data-nav-key]:not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board])').forEach((link) => link.addEventListener('click', (event) => {
+document.querySelector('#pollBoardSearch')?.addEventListener('input', (event) => { pollBoardSearchQuery = event.currentTarget.value; renderPollBoard(); });
+document.querySelectorAll('.desktop-nav [data-nav-key]:not(summary):not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board]), .site-map-panel [data-nav-key]:not(summary):not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board])').forEach((link) => link.addEventListener('click', (event) => {
   event.preventDefault();
   const key = link.dataset.navKey;
   if (key === 'open-talk' || key === 'suggestions') { showHomeCommunityBoard(key); return; }
@@ -2863,7 +2903,11 @@ document.querySelector('#menuButton').addEventListener('click', () => {
 });
 document.querySelector('#siteMapClose').addEventListener('click', closeSiteMap);
 document.addEventListener('click', (event) => {
-  if (!event.target.closest('#siteMapPanel') && !event.target.closest('#menuButton')) closeSiteMap();
+  const inSiteMap = event.target.closest('#siteMapPanel');
+  const inMenuButton = event.target.closest('#menuButton');
+  const inDesktopDropdown = event.target.closest('.desktop-nav .nav-dropdown');
+  if (!inSiteMap && !inMenuButton && !inDesktopDropdown) closeSiteMap();
+  if (!inDesktopDropdown) document.querySelectorAll('.desktop-nav .nav-dropdown[open]').forEach((menu) => menu.removeAttribute('open'));
 });
 document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSiteMap(); });
 document.querySelector('.issue-nav .icon-button').addEventListener('click', openLogin);
