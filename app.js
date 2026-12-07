@@ -480,9 +480,9 @@ async function loadCommunityPage(board) {
   const search = tools.querySelector('form');
   const count = document.getElementById(state.prefix + 'Count');
   const bodyOption = search.elements.scope.querySelector('option[value="content"]');
-  bodyOption.disabled = !signedIn;
-  bodyOption.textContent = signedIn ? '제목+내용' : '제목+내용 (로그인 필요)';
-  if (!signedIn && state.scope === 'content') {
+  bodyOption.disabled = talk && !signedIn;
+  bodyOption.textContent = bodyOption.disabled ? '제목+내용 (로그인 필요)' : '제목+내용';
+  if (talk && !signedIn && state.scope === 'content') {
     state.scope = search.elements.scope.value = 'title';
     state.page = 1;
   }
@@ -640,7 +640,7 @@ async function openTopicSuggestionDetail(id) {
   let item = boardTopicSuggestions().find((suggestion) => suggestion.id === id) || communityPages.suggestions.rows.find(suggestion => suggestion.id === id);
   const selection = isMemberSignedIn()
     ? 'id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id'
-    : 'id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id';
+    : 'id,author_nickname,category,title,rationale,for_text,against_text,status,created_at';
   const {data:row,error}=await memberAuth.from('topic_suggestions').select(selection).eq('id',id).maybeSingle();
   if(error||!row){showUserActionToast('제안 내용을 불러오지 못했습니다.');return;}
   const {data:count}=await memberAuth.rpc('get_topic_suggestion_count',{p_suggestion_id:id});
@@ -649,7 +649,15 @@ async function openTopicSuggestionDetail(id) {
   adminOperations.topicSuggestions=adminOperations.topicSuggestions.map(x=>x.id===id?item:x);
   if (!item) return;
   const interested = memberInterestedSuggestions;
-  const publishedTopic = item.status === 'approved' && item.candidateId && (await loadPublishedTopics()).find(topic => topic.topicUuid === item.candidateId);
+  let publicTopicId = item.candidateId || '';
+  if (item.status === 'approved' && !publicTopicId) {
+    const {data: publicId} = await memberAuth.rpc('get_public_topic_suggestion_poll', {p_suggestion_id:id});
+    publicTopicId = publicId || '';
+  }
+  const publicTopics = item.status === 'approved' ? await loadPublishedTopics() : [];
+  const publishedTopic = item.status === 'approved' && publicTopicId
+    ? publicTopics.find(topic => topic.topicUuid === publicTopicId)
+    : null;
   document.querySelector('#topicSuggestionBoardContent').classList.add('hidden');
   const detail = document.querySelector('#topicSuggestionDetail');
   detail.classList.remove('hidden');
