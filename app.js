@@ -637,12 +637,14 @@ function drawTopicSuggestions(suggestions, total) {
 }
 
 async function openTopicSuggestionDetail(id) {
-  if (!isMemberSignedIn()) { openLogin(() => openTopicSuggestionDetail(id)); return; }
   let item = boardTopicSuggestions().find((suggestion) => suggestion.id === id) || communityPages.suggestions.rows.find(suggestion => suggestion.id === id);
-  const {data:row,error}=await memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at').eq('id',id).maybeSingle();
+  const selection = isMemberSignedIn()
+    ? 'id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id'
+    : 'id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id';
+  const {data:row,error}=await memberAuth.from('topic_suggestions').select(selection).eq('id',id).maybeSingle();
   if(error||!row){showUserActionToast('제안 내용을 불러오지 못했습니다.');return;}
   const {data:count}=await memberAuth.rpc('get_topic_suggestion_count',{p_suggestion_id:id});
-  item={...item,id:row.id,category:row.category,title:row.title,rationale:row.rationale,forText:row.for_text,againstText:row.against_text,sender:row.author_nickname || '참여자',memberRef:row.author_id,status:row.status==='pending'?'검토 대기':row.status,createdAt:row.created_at,qualifiedAt:row.qualified_at,candidateId:row.candidate_id,interestCount:Number(count)||0};
+  item={...item,id:row.id,category:row.category,title:row.title,rationale:row.rationale,forText:row.for_text,againstText:row.against_text,sender:row.author_nickname || '참여자',memberRef:row.author_id||'',status:row.status==='pending'?'검토 대기':row.status,createdAt:row.created_at,qualifiedAt:row.qualified_at,candidateId:row.candidate_id,interestCount:Number(count)||0};
   communityPages.suggestions.rows = communityPages.suggestions.rows.map(suggestion => suggestion.id === id ? item : suggestion);
   adminOperations.topicSuggestions=adminOperations.topicSuggestions.map(x=>x.id===id?item:x);
   if (!item) return;
