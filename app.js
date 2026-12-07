@@ -903,8 +903,17 @@ function renderAnnouncementTicker() {
   document.querySelector('#announcementTicker').dataset.announcementId = item.id;
 }
 
-function renderAnnouncementList() {
+function renderAnnouncementList(state = 'ready') {
   const list = document.querySelector('#announcementList');
+  if (!list) return;
+  if (state === 'loading') {
+    list.innerHTML = '<div class="announcement-empty" role="status">공지사항을 불러오는 중입니다.</div>';
+    return;
+  }
+  if (state === 'error') {
+    list.innerHTML = '<div class="announcement-empty" role="alert">공지사항을 불러오지 못했습니다. <button type="button" class="text-link" data-retry-announcements>다시 불러오기</button></div>';
+    return;
+  }
   const items = sortedPublicAnnouncements();
   list.innerHTML = items.map((item) => `<a class="announcement-row" href="#announcement" data-announcement-id="${escapeAdminHtml(item.id)}"><div class="announcement-row-meta"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><time>${new Date(item.createdAt).toLocaleDateString('ko-KR')}</time>${item.pinned ? '<b>고정</b>' : ''}</div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.summary)}</p></a>`).join('') || '<div class="announcement-empty">게시된 공지사항이 없습니다.</div>';
 }
@@ -914,9 +923,12 @@ function openAnnouncements(id = null, pushHistory = true) {
   homeView.classList.add('hidden'); pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); archiveView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); adminView.classList.add('hidden');
   if (pushHistory) pushAppRoute('announcements');
   announcementsView.classList.remove('hidden');
-  renderAnnouncementList();
+  const hasItems = sortedPublicAnnouncements().length > 0;
+  renderAnnouncementList(!id && !hasItems && !isVerifiedAdmin ? 'loading' : 'ready');
   if (id) openAnnouncementDetail(id); else backAnnouncementList();
-  if (!id && !sortedPublicAnnouncements().length) refreshAnnouncementsFromSupabase();
+  if (!id && !hasItems && !isVerifiedAdmin) {
+    refreshAnnouncementsFromSupabase().then((loaded) => { if (!loaded) renderAnnouncementList('error'); });
+  }
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -1062,6 +1074,13 @@ document.querySelector('#announcementBackHome').addEventListener('click', goHome
 document.querySelector('#archiveBackHome').addEventListener('click', goHome);
 document.querySelector('#announcementListTop').addEventListener('click', backAnnouncementList);
 document.querySelector('#announcementList').addEventListener('click', (event) => {
+  const retry = event.target.closest('[data-retry-announcements]');
+  if (retry) {
+    retry.disabled = true;
+    renderAnnouncementList('loading');
+    refreshAnnouncementsFromSupabase().then((loaded) => { if (!loaded) renderAnnouncementList('error'); });
+    return;
+  }
   const link = event.target.closest('[data-announcement-id]'); if (link) { event.preventDefault(); openAnnouncementDetail(link.dataset.announcementId); }
 });
 document.querySelector('#announcementDetailView').addEventListener('click', (event) => { if (event.target.closest('#announcementDetailBack')) goBackWithinApp(); });
@@ -1077,14 +1096,15 @@ function logAdminAction(action, target, reason = '') {
 }
 
 async function refreshAnnouncementsFromSupabase(admin=false) {
-  if(!memberAuth)return;
+  if(!memberAuth)return false;
   let query=memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at').order('pinned',{ascending:false}).order('created_at',{ascending:false});
   if(!admin)query=query.eq('published',true);
   const {data,error}=await query;
-  if(error){console.warn('공지 동기화 실패:',error.message);return;}
-  if (!admin && isVerifiedAdmin) return;
+  if(error){console.warn('공지 동기화 실패:',error.message);return false;}
+  if (!admin && isVerifiedAdmin) return true;
   adminOperations.announcements=(data||[]).map(row=>({id:row.id,category:row.category,title:row.title,summary:row.summary,body:row.body,published:row.published,pinned:row.pinned,createdAt:row.created_at}));
   renderAnnouncementTicker();renderAnnouncementList();
+  return true;
 }
 
 async function refreshAdminOperations() {
