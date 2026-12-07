@@ -113,6 +113,7 @@ function syncMemberAuth(session) {
   refreshMemberControls();
   if (['member','profile'].includes(window.history.state?.siseonRoute)) renderMemberPage();
   renderCommunityAccess();
+  activeIssueIds.forEach(renderHomepageVoteState);
   if (activeIssueId) renderVoteState();
   if (session?.user) {
     if (!visitRecordedFor.has(session.user.id)) {
@@ -1179,7 +1180,7 @@ function mapIssuePost(row) {
      author:row.author_nickname, createdAt:row.created_at, likes:Number(row.likes || 0)};
 }
 
-async function loadMemberIssueData(issueId) {
+async function loadMemberIssueData(issueId, { voteOnly = false } = {}) {
   const topicId = getPersistedTopicUuid(issueId);
   if (!topicId || !memberAuth) return;
   if (activeIssueId === issueId && activeIssueIsArchived) {
@@ -1198,9 +1199,15 @@ async function loadMemberIssueData(issueId) {
   if (!isMemberSignedIn()) return;
   const userId = memberSession.user.id;
   const { data: ownVote, error: voteError } = await memberAuth.from('topic_votes').select('choice,changed_at').eq('topic_id', topicId).eq('user_id', userId).maybeSingle();
-  if (voteError) console.warn('투표 여부를 불러오지 못했습니다:', voteError.message);
+  if (memberSession?.user?.id !== userId) return;
+  if (voteError) {
+    if (voteOnly) throw voteError;
+    console.warn('투표 여부를 불러오지 못했습니다:', voteError.message);
+    return;
+  }
   if (ownVote?.choice) memberVoteChoices.set(issueId, ownVote.choice); else memberVoteChoices.delete(issueId);
   if (ownVote?.changed_at) memberVoteChangesUsed.add(issueId); else memberVoteChangesUsed.delete(issueId);
+  if (voteOnly) return;
   const choice = ownVote?.choice;
   if (choice || activeIssueIsArchived) {
     const { data: counts, error: resultError } = await memberAuth.rpc('get_beta_poll_results', { p_topic_id: topicId });
@@ -1236,6 +1243,7 @@ async function loadHomepageVoteStatuses() {
   }
   const { data, error } = await memberAuth.from('topic_votes').select('topic_id,choice,changed_at').eq('user_id', userId).in('topic_id', topicIds);
   if (error) throw error;
+  if (memberSession?.user?.id !== userId) return;
   const issueByTopicId = new Map(entries.map(([issueId, topicId]) => [topicId, issueId]));
   entries.forEach(([issueId]) => { memberVoteChoices.delete(issueId); memberVoteChangesUsed.delete(issueId); });
   for (const vote of data || []) {
@@ -1277,9 +1285,11 @@ async function castMemberVote(choice, issueId = activeIssueId) {
     : Boolean(getIssueArchiveRecord(issueId) || (issue?.expiresAt && Date.parse(issue.expiresAt) <= Date.now()));
   if (archived || previous === choice || memberVoteChangesUsed.has(issueId)) return false;
   if (previous && !window.confirm('이 안건에서 투표 변경은 한 번만 할 수 있습니다. 선택을 바꿀까요?')) return false;
+  const voterId = memberSession.user.id;
   const { error } = previous
     ? await memberAuth.rpc('change_topic_vote', {p_topic_id:topicId, p_choice:choice})
-    : await memberAuth.from('topic_votes').insert({ topic_id: topicId, user_id: memberSession.user.id, choice });
+    : await memberAuth.from('topic_votes').insert({ topic_id: topicId, user_id: voterId, choice });
+  if (memberSession?.user?.id !== voterId) return false;
   if (!error && previous) memberVoteChangesUsed.add(issueId);
   if (error) {
     showUserActionToast(error.code === '23505' ? '이미 이 안건에 투표했습니다. 같은 카카오 계정으로 재가입해도 다시 투표할 수 없습니다.' : `투표를 저장하지 못했습니다: ${error.message}`);
@@ -1289,8 +1299,12 @@ async function castMemberVote(choice, issueId = activeIssueId) {
   }
   memberVoteChoices.set(issueId, choice);
   pendingVote = null;
-  await loadMemberIssueData(issueId);
   renderHomepageVoteState(issueId);
+  if (activeIssueId === issueId) {
+    renderVoteState();
+    try { await loadMemberIssueData(issueId); }
+    catch (error) { console.warn('저장한 투표의 결과를 불러오지 못했습니다:', error.message); }
+  }
   return true;
 }
 
@@ -1856,7 +1870,9 @@ document.querySelector('#activePollList').addEventListener('click', (event) => {
     if (!card || card.dataset.voting === 'true') return;
     card.dataset.voting = 'true';
     renderHomepageVoteState(issueId);
-    loadMemberIssueData(issueId).then(async () => {
+    const voterId = memberSession.user.id;
+    loadMemberIssueData(issueId, { voteOnly: true }).then(async () => {
+      if (memberSession?.user?.id !== voterId) return;
       renderHomepageVoteState(issueId);
       const previous = memberVoteChoices.get(issueId);
       if (previous === choice) {
@@ -2296,6 +2312,20 @@ async function handleAdminAction(action, id) {
     const actionLabel = action === 'hide-post' ? '게시글 숨김' : action === 'delete-post' ? '게시글 삭제(복구 가능)' : action === 'restore-post' ? '게시글 복구' : '위반 아님 처리';
     const reason = window.prompt(`${actionLabel} 사유를 입력해 주세요.`);
     if (!reason?.trim()) return;
+    if (action !== 'dismiss-report') {
+      const table = report.issueId === 'open-talk' ? 'open_talk_posts' : 'issue_posts';
+      const status = action === 'hide-post' ? 'hidden' : action === 'delete-post' ? 'removed' : 'published';
+      const { error } = await memberAuth.from(table).update({ status }).eq('id', report.postId).select('id').single();
+      if (error) { showUserActionToast('게시글 상태를 저장하지 못했습니다. 신고는 아직 처리되지 않았습니다.'); return; }
+    }
+    const dbStatus = action === 'dismiss-report' ? 'dismissed' : 'resolved';
+    const { error: reportError } = await memberAuth.from('user_reports')
+      .update({ status: dbStatus, reviewed_at: new Date().toISOString(), reviewed_by: memberSession.user.id })
+      .eq('id', report.id).select('id').single();
+    if (reportError) {
+      showUserActionToast(action === 'dismiss-report' ? '신고 처리 상태를 저장하지 못했습니다.' : '게시글에는 조치가 적용됐지만 신고 상태 저장에 실패했습니다. 같은 조치를 다시 시도해 주세요.');
+      return;
+    }
     if (action === 'hide-post') { report.postStatus = '숨김'; report.status = '조치 완료'; }
     if (action === 'delete-post') { report.postStatus = '삭제됨'; report.status = '조치 완료'; }
     if (action === 'restore-post') { report.postStatus = '공개'; report.status = '재검토 완료'; }
@@ -2312,13 +2342,6 @@ async function handleAdminAction(action, id) {
       if (action === 'hide-post' || action === 'delete-post') adminOperations.hiddenDiscussionPosts.push(report.postId);
     }
     if (action === 'dismiss-report') report.status = '위반 아님';
-    const dbStatus=action==='dismiss-report'?'dismissed':action==='restore-post'?'resolved':'resolved';
-    if(action!=='dismiss-report'){
-      const table=report.issueId==='open-talk'?'open_talk_posts':'issue_posts';
-      const status=action==='hide-post'?'hidden':action==='delete-post'?'removed':'published';
-      await memberAuth.from(table).update({status}).eq('id',report.postId);
-    }
-    await memberAuth.from('user_reports').update({status:dbStatus,reviewed_at:new Date().toISOString(),reviewed_by:memberSession.user.id}).eq('id',report.id);
     logAdminAction(actionLabel, `${report.nickname} · ${report.area}`, reason.trim());
   } else if (action.startsWith('progress-') || action.startsWith('complete-') || action.startsWith('reply-') || action.startsWith('note-')) {
     const collection = action.endsWith('inquiries') ? adminOperations.inquiries : adminOperations.partnerships;
@@ -3034,7 +3057,7 @@ function syncPollCarousel() {
   const visible = window.matchMedia('(max-width: 700px)').matches ? 1 : 2;
   pollPrevious.disabled = pollTrack.scrollLeft <= 2;
   pollNext.disabled = pollTrack.scrollLeft + pollTrack.clientWidth >= pollTrack.scrollWidth - 2;
-  pollPosition.textContent = `${first + 1}–${Math.min(first + visible, cards.length)} / ${cards.length}`;
+  pollPosition.textContent = cards.length ? `${first + 1}–${Math.min(first + visible, cards.length)} / ${cards.length}` : '';
 }
 
 pollPrevious.addEventListener('click', () => pollTrack.scrollBy({ left: -pollTrack.clientWidth, behavior: 'smooth' }));
@@ -3156,7 +3179,18 @@ async function loadMemberPageData(userId, request) {
     const results = await Promise.all(queries);
     if(request !== memberPageLoad || memberSession?.user?.id !== userId) return;
     const labels=['참여한 투표','자유토론 글','토론 의견','제안한 안건'];
-    document.querySelector('#memberActivity').innerHTML=results.slice(0,4).map((result,index)=>`<details class="member-activity"><summary>${labels[index]} · 최근 ${result.data?.length || 0}건</summary>${result.error ? '<p>기록을 불러오지 못했습니다. 잠시 후 다시 열어주세요.</p>' : (result.data || []).map(row=>`<div class="member-record">${escapeSiteText(row.title || getIssueData('topic-'+row.topic_id)?.title || '참여한 투표')}${row.choice ? ` <strong>${escapeSiteText(row.choice)}</strong>` : ''}<small>${new Date(row.created_at).toLocaleDateString('ko-KR')}</small></div>`).join('') || '<p>아직 활동 기록이 없습니다.</p>'}</details>`).join('');
+    const renderRecord = (row) => {
+      const issueId = row.topic_id ? 'topic-' + row.topic_id : '';
+      const title = escapeSiteText(row.title || getIssueData(issueId)?.title || '참여한 투표');
+      const entry = issueId ? `<a href="${escapeSiteText(routeUrl('issue', { issueId }))}">${title} ↗</a>` : title;
+      const choice = row.choice ? ` <strong>${escapeSiteText(row.choice)}</strong>` : '';
+      return `<div class="member-record">${entry}${choice}<small>${new Date(row.created_at).toLocaleDateString('ko-KR')}</small></div>`;
+    };
+    document.querySelector('#memberActivity').innerHTML = results.slice(0, 4).map((result, index) => {
+      const records = result.error ? '<p>기록을 불러오지 못했습니다. 잠시 후 다시 열어주세요.</p>'
+        : (result.data || []).map(renderRecord).join('') || '<p>아직 활동 기록이 없습니다.</p>';
+      return `<details class="member-activity"><summary>${labels[index]}${result.error ? '' : ` · 최근 ${result.data?.length || 0}건`}</summary>${records}</details>`;
+    }).join('');
     const pref = results[4];
     document.querySelector('#memberPreferences').innerHTML=pref.error ? '<p>설정을 불러오지 못했습니다. 잠시 후 다시 열어주세요.</p>' : [['new_topics','새 투표 등록'],['comments_on_my_posts','내 글에 새 댓글'],['replies_to_my_comments','내 댓글에 답글']].map(([key,label])=>`<label class="member-toggle"><span>${label}</span><input type="checkbox" data-member-pref="${key}" ${pref.data?.[key] !== false ? 'checked' : ''}></label>`).join('');
   } catch { if(request===memberPageLoad) document.querySelector('#memberActivity').textContent='기록을 불러오지 못했습니다. 다시 시도해 주세요.'; }
