@@ -148,6 +148,16 @@
     </section>
     <section class="home-journey" aria-label="시선에서 참여하는 방법"><span><b>01</b><strong>상황을 읽고</strong><small>배경과 핵심을 살펴요</small></span><i aria-hidden="true">→</i><span><b>02</b><strong>내 선택을 남기고</strong><small>양쪽 이유를 읽고 투표해요</small></span><i aria-hidden="true">→</i><span><b>03</b><strong>다른 이유를 살펴요</strong><small>결과와 대화를 이어가요</small></span></section>
     <div class="home-ad-reservation" id="homeAdReservation" aria-label="광고 예정 영역"><span>광고</span><div>반응형 광고 영역</div><small>투표와 콘텐츠를 방해하지 않는 위치</small></div>
+<div class="home-issue-desk">
+<style>
+.home-issue-desk { max-width:1160px; margin:36px auto; padding:0 24px; display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:32px; align-items:start; }
+#homeView .home-issue-desk > section { width:100%; min-width:0; margin:0; padding:0; }
+.home-issue-desk #homeIssueLinks { grid-template-columns:1fr; }
+.home-issue-desk #polls { container-type:inline-size; }
+.home-issue-desk #activePollList > .poll-card { flex:0 0 100%; width:100%; }
+.home-issue-desk .section-heading { flex-wrap:wrap; gap:8px; }
+@media(max-width:760px) { .home-issue-desk { grid-template-columns:minmax(0,1fr); padding:0 16px; gap:32px; margin:24px auto; } }
+</style>
 <section class="content-section" aria-labelledby="homeExploreTitle"><div class="section-heading"><div><h2 id="homeExploreTitle">지금, 함께 생각해볼 이슈</h2></div><button type="button" class="text-link" data-open-poll-board>전체 이슈 보기 ↗</button></div><div id="homeIssueLinks"></div></section>
 <style>#homeIssueLinks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px}#homeIssueLinks a{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid #dacfc3;font-weight:700;color:#193e33}#homeIssueLinks img{width:82px;height:58px;object-fit:cover;border-radius:6px}@media(max-width:700px){#homeIssueLinks{grid-template-columns:1fr}}</style>
 <section class="content-section active-section" id="polls">
@@ -160,6 +170,7 @@
       <p class="carousel-position" id="pollPosition" aria-live="polite"></p>
       
     </section>
+    </div>
     <section class="content-section participation-section home-community-section" id="communityBoards" aria-labelledby="participationHeading">
       <div class="section-heading"><div><span class="section-kicker">COMMUNITY VOICES</span><h2 id="participationHeading">투표 다음에는, 서로의 이야기를</h2><p>내 생각을 나누고 다음 질문도 함께 제안할 수 있어요.</p></div></div>
       <div class="home-board-stack">
