@@ -1866,9 +1866,10 @@ function renderPollCards() {
 }
 
 function renderHomeFeature(entry) {
- const title=document.querySelector('#homeTitle'), kicker=document.querySelector('#homeFeatureKicker'), summary=document.querySelector('#homeFeatureSummary'), cta=document.querySelector('#homeFeatureCta'), image=document.querySelector('#homeFeatureImage');
+ const title=document.querySelector('#homeTitle'), kicker=document.querySelector('#homeFeatureKicker'), summary=document.querySelector('#homeFeatureSummary'), cta=document.querySelector('#homeFeatureCta'), image=document.querySelector('#homeFeatureImage'), caption=document.querySelector('#homeFeatureImageCaption');
  if(!title||!kicker||!summary||!cta||!image)return;
- if(!entry){title.innerHTML='하나의 질문,<br /><em>서로 다른 선택.</em>';kicker.textContent='다른 생각이 모이는 곳, 시선';summary.innerHTML='상황을 읽고 내 선택을 남겨요.<br />다른 사람은 왜 다르게 생각하는지도 살펴보세요.';cta.href='#polls';cta.removeAttribute('data-open-issue');const img=image.querySelector('img');if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';return;}
+ const setCaption=(text='')=>{if(!caption)return;caption.textContent=text;caption.classList.toggle('hidden',!text);};
+ if(!entry){title.innerHTML='하나의 질문,<br /><em>서로 다른 선택.</em>';kicker.textContent='다른 생각이 모이는 곳, 시선';summary.innerHTML='상황을 읽고 내 선택을 남겨요.<br />다른 사람은 왜 다르게 생각하는지도 살펴보세요.';cta.href='#polls';cta.removeAttribute('data-open-issue');const img=image.querySelector('img');if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');return;}
  const [id,issue]=entry,topicId=getPersistedTopicUuid(id);
  const cover=topicId===storyPilotTopicId?['story-public-role.png','공공 회의실']:storyTopicCovers.get(topicId);
  title.textContent=issue.title||'오늘의 질문';kicker.textContent=`${issue.category||'오늘의 토론'} · 투표 진행 중`;
@@ -1876,8 +1877,8 @@ function renderHomeFeature(entry) {
  summary.textContent=introText.length>180?`${introText.slice(0,177).trimEnd()}…`:introText;
  cta.href=`?issue=${encodeURIComponent(id)}`;cta.dataset.openIssue=id;
  const img=image.querySelector('img');
- if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='topic';}
- else{if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';}
+ if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='topic';setCaption('');}
+ else{if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');}
 }
 document.querySelector('#homeFeatureCta')?.addEventListener('click',event=>{const id=event.currentTarget.dataset.openIssue;if(!id)return;event.preventDefault();openIssue(id);});
 function formatPollDeadline(issue) {

@@ -506,5 +506,5 @@ button:disabled{cursor:not-allowed;opacity:.58}
 @media(max-width:760px){.home-intro h1{max-width:17ch;font-size:clamp(33px,8vw,44px)}.home-intro-image[data-topic-image="concept"]::after{background:linear-gradient(180deg,#0d3029ed 0%,#10382fc4 48%,#102a2494 100%)}.home-intro-image[data-topic-image="concept"] img{object-position:58% center}}
 
 /* Homepage concept image note: distinguish the shared brand visual from a topic photograph. */
-.home-intro-image[data-topic-image="concept"]::before{content:"시선의 공통 상징 이미지";position:absolute;z-index:1;right:20px;bottom:16px;padding:5px 9px;border:1px solid #ffffff45;border-radius:999px;background:#102a2480;color:#fff9f2;font-size:11px;line-height:1.4}
-@media(max-width:760px){.home-intro-image[data-topic-image="concept"]::before{right:12px;bottom:12px;font-size:10px}}
+.home-intro-image .home-image-caption:not(.hidden){position:absolute;z-index:1;right:20px;bottom:16px;padding:5px 9px;border:1px solid #ffffff45;border-radius:999px;background:#102a2480;color:#fff9f2;font-size:11px;line-height:1.4}
+@media(max-width:760px){.home-intro-image .home-image-caption:not(.hidden){right:12px;bottom:12px;font-size:10px}}
