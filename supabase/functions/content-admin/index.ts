@@ -11,7 +11,7 @@ import { AI_ORDER, DEFAULT_MODELS, requestAi, routeAi, type Provider } from '../
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
 const PRODUCTION_TEXT_ORDER = ['openrouter', 'groq'] as const satisfies readonly Provider[];
-const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3.5-lightning:free', groq: 'openai/gpt-oss-120b' };
+const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b' };
 const IMAGE_REVIEW_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const IMAGE_REVIEW_OPENAI_MODEL = 'gpt-6-luna';
 const integrationProviders = [...AI_ORDER, 'gemini', 'instagram', 'facebook'] as const;
@@ -721,7 +721,7 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
 
 다음 형식의 JSON 객체만 반환한다. candidates는 1개 이상 5개 이하다:
 {"candidates":[{"category":"분야","title":"짧고 구체적인 토론 질문형 제목","intro":"쟁점 배경을 1~2문장으로 소개하고, 다음 문장에서 토론할 질문을 분명히 적는다.","trendingReason":"생성 시점 주요 기사와 연결된 주목 근거","isHypothetical":false,"editorialReview":"흥미·생활 관련성·의견이 갈리는 이유·불확실성·제목 편향 검토","facts":["확인된 사실 1","확인된 사실 2"],"forText":"- 찬성 논거 하나를 설명한다.\n- 다른 찬성 논거를 설명한다.","againstText":"- 반대 논거 하나를 설명한다.\n- 다른 반대 논거를 설명한다.","imageKeywords":["피사체 1","피사체 2"],"voteOptions":["구체적인 행동 A","구체적인 행동 B","상황에 따라 다르다"],"headlineRefs":[1,2],"primarySources":[{"title":"자료 제목","publisher":"기관·저널","url":"입력 자료나 실제 검색 인용에서 확인한 HTTPS URL","supports":"확인할 사실 또는 논거"}]}]}`;
-  const generation = await runAi({prompt, instructions: `${TOPIC_GUIDELINES}\n추가 반환 항목: 각 candidates 항목에 isHypothetical(boolean), editorialReview(string)를 반드시 포함한다.`,search:mode === 'news' || mode === 'material',maxTokens:10000}, (value:any)=>{
+  const generation = await runAi({prompt, instructions: `${TOPIC_GUIDELINES}\n추가 반환 항목: 각 candidates 항목에 isHypothetical(boolean), editorialReview(string)를 반드시 포함한다.`,search:mode === 'news' || mode === 'material',maxTokens:10000,logEmptyResponse:true}, (value:any)=>{
     if(!Array.isArray(value.candidates) || (mode !== 'news' && value.candidates.length<1) || value.candidates.length>5) throw new Error('후보 개수 오류');
     for(const item of value.candidates) {
       if (!Array.isArray(item.voteOptions)) throw new Error('AI 후보의 선택지를 배열로 생성하지 못했습니다.');
