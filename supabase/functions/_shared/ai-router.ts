@@ -109,7 +109,20 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       if(response && typeof response==='object' && !Array.isArray(response)) text=JSON.stringify(response);
       else text=typeof response==='string'?response:'';
     }
-    if(!text.trim()) throw new AiFailure(`${provider}: 생성 응답 본문이 비어 있습니다.`,502);
+    if (!text.trim()) {
+      if (provider === 'openrouter' && task.logEmptyResponse) {
+        const choice = data?.choices?.[0];
+        const reason = choice?.finish_reason;
+        console.warn('topic_candidate_openrouter_empty', JSON.stringify({
+          finishReason: ['stop', 'length', 'tool_calls', 'content_filter', 'error'].includes(reason)
+            ? reason : reason == null ? 'missing' : 'other',
+          contentLength: text.length,
+          hasChoice: Boolean(choice),
+          hasReasoning: Boolean(choice?.message?.reasoning || choice?.message?.reasoning_details?.length)
+        }));
+      }
+      throw new AiFailure(`${provider}: 생성 응답 본문이 비어 있습니다.`,502);
+    }
     let parsed; try { parsed=parseObject(text); } catch { throw new AiFailure(`${provider}: 생성 결과 형식을 확인하지 못했습니다.`,502); }
     const verifiedCitations=[...new Set(citations.filter(x=>typeof x==='string' && /^https:\/\//i.test(x)))];
     return {parsed,citations:verifiedCitations,provider,model,webSearch:grounded && verifiedCitations.length>0};
