@@ -3228,6 +3228,20 @@ async function loadMemberPageData(userId, request) {
   try {
     const results = await Promise.all(queries);
     if(request !== memberPageLoad || memberSession?.user?.id !== userId) return;
+    // 투표 기록은 보존하되, 공개 또는 보관 상태가 아닌 안건은 마이페이지에 노출하지 않습니다.
+    // 특히 삭제된 후보의 투표 기록이 제목 없는 링크로 남는 일을 막습니다.
+    const publicTopics = await loadPublishedTopics().catch(() => null);
+    if(request !== memberPageLoad || memberSession?.user?.id !== userId) return;
+    const visibleIssueIds = publicTopics
+      ? new Set(publicTopics.map((topic) => topic.id))
+      : new Set(Object.keys(issues));
+    const activityResults = results.slice();
+    if (!results[0].error) {
+      activityResults[0] = {
+        ...results[0],
+        data: (results[0].data || []).filter((row) => visibleIssueIds.has(`topic-${row.topic_id}`))
+      };
+    }
     const labels=['참여한 투표','자유토론 글','토론 의견','제안한 안건'];
     const renderRecord = (row) => {
       const issueId = row.topic_id ? 'topic-' + row.topic_id : '';
@@ -3236,7 +3250,7 @@ async function loadMemberPageData(userId, request) {
       const choice = row.choice ? ` <strong>${escapeSiteText(row.choice)}</strong>` : '';
       return `<div class="member-record">${entry}${choice}<small>${new Date(row.created_at).toLocaleDateString('ko-KR')}</small></div>`;
     };
-    document.querySelector('#memberActivity').innerHTML = results.slice(0, 4).map((result, index) => {
+    document.querySelector('#memberActivity').innerHTML = activityResults.slice(0, 4).map((result, index) => {
       const records = result.error ? '<p>기록을 불러오지 못했습니다. 잠시 후 다시 열어주세요.</p>'
         : (result.data || []).map(renderRecord).join('') || '<p>아직 활동 기록이 없습니다.</p>';
       return `<details class="member-activity"><summary>${labels[index]}${result.error ? '' : ` · 최근 ${result.data?.length || 0}건`}</summary>${records}</details>`;
