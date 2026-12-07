@@ -404,6 +404,13 @@ button:disabled{cursor:not-allowed;opacity:.58}
 .poll-board-row .archive-main strong { font-size:16px; }
 .poll-board-row .archive-main span { color:var(--brand-accent); font-weight:700; }
 .poll-board-row .archive-main small { margin-top:3px; font-size:12px; line-height:1.6; }
+.poll-data-state { width:100%; min-height:190px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:30px 20px; border:1px solid var(--line); border-radius:14px; background:linear-gradient(135deg,#fffdfa,#f5ece2); color:var(--muted); text-align:center; }
+.poll-data-state p { margin:0; }
+.poll-data-state .text-link { min-height:40px; padding:8px 16px; border:1px solid #d9c7b9; border-radius:8px; background:#fff; color:var(--brand-dark); font-weight:700; }
+.poll-data-state .text-link:hover { background:#f7eee6; }
+.poll-data-state .text-link:disabled { opacity:.6; cursor:wait; }
+.active-poll-list > .poll-data-state { flex:0 0 100%; }
+.poll-board-content .poll-data-state { margin-top:18px; }
 .topic-explorer-empty { margin:0; padding:26px 18px; color:var(--muted); text-align:center; }
 :is(#archiveView,#openTalkView,#topicSuggestionsView) .section-kicker { margin-top:22px; }
 :is(#archiveView,#openTalkView,#topicSuggestionsView) .announcement-lead { max-width:780px; line-height:1.8; }

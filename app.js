@@ -943,6 +943,11 @@ function renderPollBoard() {
   const categoryFilters = document.querySelector('#pollBoardCategories');
   const resultCount = document.querySelector('#pollBoardResultCount');
   const activeIssues = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
+  if (publishedTopicsLoadState !== 'loaded') {
+    if (resultCount) resultCount.textContent = publishedTopicsLoadState === 'loading' ? '투표 목록을 불러오는 중입니다.' : '투표 목록 연결을 확인해 주세요.';
+    list.replaceChildren(publicTopicsStateNode());
+    return;
+  }
   const categories = ['전체', ...new Set(activeIssues.map(([, issue]) => String(issue.category || '').trim()).filter(Boolean))];
   if (!categories.includes(pollBoardCategoryFilter)) pollBoardCategoryFilter = '전체';
   if (categoryFilters && categoryFilters.dataset.categories !== JSON.stringify(categories)) {
@@ -1001,6 +1006,22 @@ document.querySelector('#pollBoardList').addEventListener('click', (event) => {
   if (row) { event.preventDefault(); openIssue(row.dataset.openIssue); }
 });
 document.querySelector('#pollBoardSearch')?.addEventListener('input', (event) => { pollBoardSearchQuery = event.currentTarget.value; renderPollBoard(); });
+document.addEventListener('click', (event) => {
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest('[data-retry-public-topics]');
+  if (!button) return;
+  button.disabled = true;
+  publishedTopicsLoadState = 'loading';
+  renderPollCards(); renderPollBoard();
+  loadPublishedTopics({ retry: true }).then((topics) => {
+    topics.forEach((issue) => { issues[issue.id] = issue; });
+    activeIssueIds = topics.filter((issue) => issue.status === 'approved').map((issue) => issue.id).slice(0, 30);
+    renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
+  }).catch((error) => {
+    console.warn('공개 안건 다시 불러오기 실패:', error.message);
+    renderPollCards(); renderPollBoard();
+  });
+});
 document.querySelectorAll('.desktop-nav [data-nav-key]:not(summary):not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board]), .site-map-panel [data-nav-key]:not(summary):not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board])').forEach((link) => link.addEventListener('click', (event) => {
   event.preventDefault();
   const key = link.dataset.navKey;
@@ -1148,15 +1169,18 @@ function syncSeoMetadata(issueId = null, historyMode = 'none') {
 
 let publishedTopicsPromise;
 let publishedArchiveTopics = [];
-function loadPublishedTopics() {
+let publishedTopicsLoadState = 'loading';
+function loadPublishedTopics({ retry = false } = {}) {
+  if (retry) publishedTopicsPromise = null;
   if (!publishedTopicsPromise) publishedTopicsPromise = (async () => {
     const config = window.SISEON_SUPABASE_CONFIG;
-    if (!config?.url || !config?.publishableKey) return [];
+    if (!config?.url || !config?.publishableKey) throw new Error('공개 안건 연결 설정을 찾지 못했습니다.');
+    publishedTopicsLoadState = 'loading';
     const response = await fetch(`${config.url.replace(/\/$/, '')}/functions/v1/content-admin`, {
       method: 'POST', headers: { apikey: config.publishableKey, 'content-type': 'application/json' },
       body: JSON.stringify({ action: 'topics-public' })
     });
-    if (!response.ok) throw new Error('공개 안건을 불러오지 못했습니다.');
+    if (!response.ok) throw new Error(`공개 안건을 불러오지 못했습니다. (HTTP ${response.status})`);
     const { topics = [] } = await response.json();
     const mapped = topics.map((row) => {
       const id = `topic-${row.id}`;
@@ -1165,9 +1189,39 @@ function loadPublishedTopics() {
         demoResults: [0, 0, 0], samplePosts: [], publishedAt: row.published_at || row.decided_at, expiresAt: row.expires_at, topicUuid: row.id, status: row.status, archivedAt: row.archived_at };
     });
     publishedArchiveTopics = mapped.filter((item) => item.status === 'archived');
+    publishedTopicsLoadState = 'loaded';
     return mapped;
-  })();
+  })().catch((error) => {
+    publishedTopicsLoadState = 'error';
+    publishedTopicsPromise = null;
+    throw error;
+  });
   return publishedTopicsPromise;
+}
+
+function createPublicTopicsState(message, retry = false) {
+  const state = document.createElement('div');
+  state.className = `poll-data-state${retry ? ' is-error' : ''}`;
+  state.setAttribute('role', retry ? 'alert' : 'status');
+  state.setAttribute('aria-live', retry ? 'assertive' : 'polite');
+  const text = document.createElement('p');
+  text.textContent = message;
+  state.append(text);
+  if (retry) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'text-link';
+    button.dataset.retryPublicTopics = 'true';
+    button.textContent = '다시 불러오기';
+    state.append(button);
+  }
+  return state;
+}
+
+function publicTopicsStateNode() {
+  if (publishedTopicsLoadState === 'loading') return createPublicTopicsState('진행 중인 투표를 불러오고 있어요.');
+  if (publishedTopicsLoadState === 'error') return createPublicTopicsState('투표 목록을 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.', true);
+  return createPublicTopicsState('현재 진행 중인 투표가 없습니다.');
 }
 
 async function openIssue(issueId, historyMode = 'push') {
@@ -1753,6 +1807,12 @@ function renderPollCards() {
   const countBadge = document.querySelector('.count-pill');
   if (!list) return;
   const entries = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
+  if (!entries.length || publishedTopicsLoadState !== 'loaded') {
+    list.replaceChildren(publicTopicsStateNode());
+    if (countBadge) countBadge.textContent = publishedTopicsLoadState === 'loaded' ? '0개' : '';
+    syncPollCarousel();
+    return;
+  }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   list.replaceChildren(...entries.map(([id, issue], index) => {
     const card = document.createElement('article');
@@ -3203,7 +3263,10 @@ loadPublishedTopics().then((topics) => {
   activeIssueIds = serverActive.map((issue) => issue.id).slice(0, 30);
   renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
   if (isVerifiedAdmin) renderAdminPage(currentAdminPage);
-}).catch((error) => console.warn('공개 안건 동기화 실패:', error.message));
+}).catch((error) => {
+  console.warn('공개 안건 동기화 실패:', error.message);
+  renderPollCards(); renderPollBoard(); syncPollCarousel();
+});
 
 const exitConfirmDialog = document.querySelector('#exitConfirmDialog');
 document.querySelector('#stayOnSiteButton').addEventListener('click', () => exitConfirmDialog.close());
