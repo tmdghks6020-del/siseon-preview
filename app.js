@@ -1820,6 +1820,7 @@ function renderPollCards() {
   const countBadge = document.querySelector('.count-pill');
   if (!list) return;
   const entries = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
+  renderHomeFeature(entries[0] || null);
   if (!entries.length || publishedTopicsLoadState !== 'loaded') {
     list.replaceChildren(publicTopicsStateNode());
     if (countBadge) countBadge.textContent = publishedTopicsLoadState === 'loaded' ? '0개' : '';
@@ -1850,6 +1851,21 @@ function renderPollCards() {
   if (isMemberSignedIn()) loadHomepageVoteStatuses().catch((error) => console.warn('메인 투표 상태를 불러오지 못했습니다:', error.message));
 }
 
+function renderHomeFeature(entry) {
+ const title=document.querySelector('#homeTitle'), kicker=document.querySelector('#homeFeatureKicker'), summary=document.querySelector('#homeFeatureSummary'), cta=document.querySelector('#homeFeatureCta'), image=document.querySelector('#homeFeatureImage');
+ if(!title||!kicker||!summary||!cta||!image)return;
+ if(!entry){title.innerHTML='하나의 질문,<br /><em>서로 다른 선택.</em>';kicker.textContent='다른 생각이 모이는 곳, 시선';summary.innerHTML='상황을 읽고 내 선택을 남겨요.<br />다른 사람은 왜 다르게 생각하는지도 살펴보세요.';cta.href='#polls';cta.removeAttribute('data-open-issue');image.removeAttribute('data-topic-image');return;}
+ const [id,issue]=entry,topicId=getPersistedTopicUuid(id);
+ const cover=topicId===storyPilotTopicId?['story-public-role.png','공공 회의실']:storyTopicCovers.get(topicId);
+ title.textContent=issue.title||'오늘의 질문';kicker.textContent=`${issue.category||'오늘의 토론'} · 투표 진행 중`;
+ const introText=String(issue.intro||'배경과 서로 다른 관점을 살펴보고, 내 선택을 남겨보세요.').replace(/\s+/g,' ').trim();
+ summary.textContent=introText.length>180?`${introText.slice(0,177).trimEnd()}…`:introText;
+ cta.href=`?issue=${encodeURIComponent(id)}`;cta.dataset.openIssue=id;
+ const img=image.querySelector('img');
+ if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='true';}
+ else{img?.removeAttribute('src');if(img)img.alt='';image.removeAttribute('data-topic-image');}
+}
+document.querySelector('#homeFeatureCta')?.addEventListener('click',event=>{const id=event.currentTarget.dataset.openIssue;if(!id)return;event.preventDefault();openIssue(id);});
 function formatPollDeadline(issue) {
   const expiresAt = issue?.expiresAt ? new Date(issue.expiresAt) : null;
   if (!expiresAt || Number.isNaN(expiresAt.getTime())) return '마감일 확인 중';
