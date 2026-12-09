@@ -1855,6 +1855,7 @@ function renderPollCards() {
   const countBadge = document.querySelector('.count-pill');
   if (!list) return;
   const entries = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
+  renderHomeIssueLinks(entries);
   renderHomeFeature(entries[0] || null);
   if (!entries.length || publishedTopicsLoadState !== 'loaded') {
     list.replaceChildren(publicTopicsStateNode());
@@ -1884,6 +1885,24 @@ function renderPollCards() {
   syncPollCarousel();
   entries.forEach(([id]) => renderHomepageVoteState(id));
   if (isMemberSignedIn()) loadHomepageVoteStatuses().catch((error) => console.warn('메인 투표 상태를 불러오지 못했습니다:', error.message));
+}
+
+function renderHomeIssueLinks(entries) {
+  const list = document.querySelector('#homeIssueLinks');
+  if (!list) return;
+  const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[character]);
+  const rows = entries.slice(0, 4);
+  if (!rows.length || publishedTopicsLoadState !== 'loaded') {
+    list.innerHTML = `<p class="home-issue-empty">${publishedTopicsLoadState === 'loaded' ? '아직 진행 중인 투표가 없습니다.' : '진행 중인 질문을 불러오고 있어요.'}</p>`;
+    return;
+  }
+  list.innerHTML = rows.map(([id, issue]) => {
+    const topicId = getPersistedTopicUuid(id);
+    const cover = topicId === storyPilotTopicId ? ['story-public-role.png', '공직 참여 규범을 논의하는 공공 회의실'] : storyTopicCovers.get(topicId);
+    const thumbnail = cover ? `<img src="assets/${escape(cover[0])}" alt="${escape(cover[1])}" loading="lazy">` : '<span class="home-issue-thumb" aria-hidden="true"></span>';
+    const href = `?issue=${encodeURIComponent(id)}`;
+    return `<a class="home-issue-row" href="${href}" data-open-issue="${escape(id)}">${thumbnail}<span><strong>${escape(issue.title)}</strong><small>${escape(issue.category || '진행 중인 투표')} · ${escape(formatPollDeadline(issue))}</small></span><span aria-hidden="true">›</span></a>`;
+  }).join('');
 }
 
 function renderHomeFeature(entry) {
