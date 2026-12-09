@@ -164,15 +164,14 @@
 .home-issue-empty{padding:18px 0;color:#766c67;font-size:12px}
 .home-issue-desk #polls{container-type:inline-size}
 .home-issue-desk #activePollList{display:grid;gap:0;overflow:visible}
-.home-issue-desk #activePollList>.poll-card{display:none!important;flex:initial;width:100%;max-width:none;border:0;border-radius:0;box-shadow:none;background:transparent}
-.home-issue-desk #activePollList>.poll-card:first-child{display:block!important}
-.home-issue-desk #activePollList>.poll-card:first-child .poll-story-cover{display:none!important}
-.home-issue-desk .poll-carousel{display:block}
-.home-issue-desk .carousel-viewport{overflow:visible}
+.home-issue-desk #activePollList>.poll-card{flex:0 0 100%;width:100%;max-width:none;border:0;border-radius:0;box-shadow:none;background:transparent;scroll-snap-align:start}
+.home-issue-desk .poll-carousel{display:flex}
+.home-issue-desk .carousel-viewport{overflow:hidden}
 .home-issue-desk .carousel-arrow,.home-issue-desk .carousel-position{display:none}
 .home-issue-desk .poll-top{padding:0 0 10px;border:0;font-size:10px}
 .home-issue-desk .poll-body{padding:0}
-.home-issue-desk .poll-footer{display:none}
+.home-issue-desk .poll-footer .primary-button{font-size:11px}
+.home-issue-desk .poll-footer{margin-top:14px;padding-top:12px}
 .home-issue-desk .poll-meta{display:flex!important;margin:0 0 8px;font-size:10px}
 .home-issue-desk .poll-body h3{font-size:20px;line-height:1.45;margin:0 0 8px}
 .home-issue-desk .poll-summary{font-size:12px;line-height:1.75}

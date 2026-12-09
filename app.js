@@ -2077,6 +2077,17 @@ document.querySelector('#activePollList').addEventListener('click', (event) => {
   const link = event.target.closest('[data-open-issue]');
   if (link) { event.preventDefault(); openIssue(link.dataset.openIssue); }
 });
+document.querySelector('#homeIssueLinks')?.addEventListener('click', (event) => {
+  const row = event.target.closest('.home-issue-row[data-open-issue]');
+  if (!row) return;
+  event.preventDefault();
+  const card = [...pollTrack.querySelectorAll('.poll-card')].find(item => item.dataset.issueId === row.dataset.openIssue);
+  if (!card) return;
+  const gap = Number.parseFloat(getComputedStyle(pollTrack).columnGap) || 0;
+  const stride = card.getBoundingClientRect().width + gap;
+  const index = [...pollTrack.querySelectorAll('.poll-card')].indexOf(card);
+  pollTrack.scrollTo({left: index * stride, behavior: 'smooth'});
+});
 document.querySelector('#archive .archive-list').addEventListener('click', (event) => {
   const row = event.target.closest('[data-open-issue]');
   if (row) { event.preventDefault(); openIssue(row.dataset.openIssue); }
