@@ -504,6 +504,25 @@ button:disabled{cursor:not-allowed;opacity:.58}
 .home-intro-image[data-topic-image="concept"]::after{background:linear-gradient(90deg,#0d3029f2 0%,#10382fdc 34%,#10382f88 58%,#102b2440 100%),linear-gradient(0deg,#102a2480,transparent 38%)}
 .home-intro-image[data-topic-image="concept"] img{display:block;object-position:58% center}
 @media(max-width:760px){.home-intro h1{max-width:17ch;font-size:clamp(33px,8vw,44px)}.home-intro-image[data-topic-image="concept"]::after{background:linear-gradient(180deg,#0d3029ed 0%,#10382fc4 48%,#102a2494 100%)}.home-intro-image[data-topic-image="concept"] img{object-position:58% center}}
+/* Bring the live issue desk closer to the first viewport. */
+.home-intro{width:min(1160px,calc(100% - 48px));min-height:clamp(370px,32vw,430px);margin-top:16px;border-radius:18px}
+.home-intro-copy{max-width:620px;padding:clamp(36px,4.2vw,58px)}
+.home-intro h1{max-width:16ch;font-size:clamp(38px,4.4vw,56px);line-height:1.18}
+.home-intro p{max-width:48ch;margin-top:14px;font-size:clamp(13px,1.1vw,15px)}
+.home-intro-actions{margin-top:18px}
+.home-journey{width:min(1160px,calc(100% - 64px));padding:14px 22px}
+.home-ad-reservation{margin-top:18px}
+#homeView .active-section{padding-top:34px}
+@media(max-width:760px){
+ .home-intro{width:calc(100% - 24px);min-height:clamp(410px,112vw,460px);margin-top:12px;border-radius:15px}
+ .home-intro-copy{padding:30px 21px}
+ .home-intro h1{max-width:17ch;font-size:clamp(33px,8vw,43px);line-height:1.2}
+ .home-intro p{max-width:40ch;margin-top:12px;font-size:13px}
+ .home-intro-actions{margin-top:15px}
+ .home-journey{width:calc(100% - 24px);padding:11px 9px}
+ .home-ad-reservation{margin-top:14px}
+ #homeView .active-section{padding-top:28px}
+}
 
 /* Homepage concept image note: distinguish the shared brand visual from a topic photograph. */
 .home-intro-image .home-image-caption:not(.hidden){position:absolute;z-index:1;right:20px;bottom:16px;padding:5px 9px;border:1px solid #ffffff45;border-radius:999px;background:#102a2480;color:#fff9f2;font-size:11px;line-height:1.4}
