@@ -1912,11 +1912,16 @@ function renderHomeIssueLinks(entries) {
   list.innerHTML = rows.map(([id, issue]) => {
     const topicId = getPersistedTopicUuid(id);
     const cover = topicId === storyPilotTopicId ? ['story-public-role.png', '공직 참여 규범을 논의하는 공공 회의실'] : storyTopicCovers.get(topicId);
-    const thumbnail = cover ? `<img src="assets/${escape(cover[0])}" alt="${escape(cover[1])}" loading="lazy">` : '<span class="home-issue-thumb" aria-hidden="true"></span>';
+    const thumbnail = cover ? `<img src="assets/${escape(homeThumbnailPath(cover[0]))}" alt="${escape(cover[1])}" width="320" height="180" loading="lazy" decoding="async">` : '<span class="home-issue-thumb" aria-hidden="true"></span>';
     const href = `?issue=${encodeURIComponent(id)}`;
     return `<a class="home-issue-row" href="${href}" data-select-home-issue="${escape(id)}" aria-pressed="${String(id === selectedHomeIssueId)}">${thumbnail}<span><strong>${escape(issue.title)}</strong><small>${escape(issue.category || '진행 중인 투표')} · ${escape(formatPollDeadline(issue))}</small></span><span aria-hidden="true">›</span></a>`;
   }).join('');
   list.querySelectorAll('.home-issue-row').forEach(row => row.setAttribute('aria-pressed', String(row.dataset.selectHomeIssue === selectedHomeIssueId)));
+}
+
+function homeThumbnailPath(coverPath) {
+  const fileName = coverPath.split('/').pop().replace(/\.[^.]+$/, '.jpg');
+  return `story-thumbnails/${fileName}`;
 }
 
 function renderHomeFeature(entry) {
