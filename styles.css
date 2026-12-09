@@ -536,3 +536,4 @@ button:disabled{cursor:not-allowed;opacity:.58}
 .topbar .icon-button span{background:#173d32}
 #homeView .section-heading h2{color:#173d32}
 #homeView .text-link{color:#1b6045}
+@media(max-width:760px){.home-issue-desk .section-heading>.text-link{font-size:11px;padding:0 0 4px;border:0;background:none;white-space:nowrap;color:#1b6045}}
