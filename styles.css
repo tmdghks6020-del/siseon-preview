@@ -499,8 +499,6 @@ button:disabled{cursor:not-allowed;opacity:.58}
  .home-community-section{padding-top:42px}
 }
 
-/* Keep the site footer aligned with Siseon forest-green branding. */
-footer{background:#133d32}
 /* Home feature: keep the homepage visual intentional when a topic has no dedicated cover. */
 .home-intro h1{max-width:660px;font-size:clamp(38px,4.7vw,60px);line-height:1.2;letter-spacing:-.055em;word-break:keep-all;overflow-wrap:normal;text-wrap:pretty}
 .home-intro-image[data-topic-image="concept"]{background:#173a32}
