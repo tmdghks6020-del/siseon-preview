@@ -1868,17 +1868,11 @@ function renderPollCards() {
   list.replaceChildren(...entries.map(([id, issue], index) => {
     const card = document.createElement('article');
     const topicId = getPersistedTopicUuid(id);
-    const cover = topicId === storyPilotTopicId
-      ? ['story-public-role.png', '공직 참여 규범을 논의하는 공공 회의실']
-      : storyTopicCovers.get(topicId);
     const options = issue.voteOptions?.length ? issue.voteOptions : ['찬성', '반대'];
     const headline = topicId === storyPilotTopicId ? '공직 참여를\n제한해야 할까?' : issue.title;
-    const coverContent = cover
-      ? `<img src="assets/${escapeHtml(cover[0])}" alt="${escapeHtml(cover[1])}">`
-      : '<span class="poll-story-cover-fallback" aria-hidden="true"></span>';
     card.className = 'poll-card poll-card-story';
     card.dataset.issueId = id;
-    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><a class="poll-story-cover" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">${coverContent}<span class="poll-story-cover-overlay"><span>한눈에 보는 쟁점</span><strong>${escapeHtml(headline).replace(/\n/g, '<br>')}</strong></span></a><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>핵심 선택</span></div>${renderReadableParagraphs(issue.intro, 'poll-summary')}<p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
+    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>핵심 선택</span></div><h3 class="poll-home-title">${escapeHtml(headline).replace(/\n/g, '<br>')}</h3>${renderReadableParagraphs(issue.intro, 'poll-summary')}<p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
     return card;
   }));
   if (countBadge) countBadge.textContent = `${entries.length}개`;
