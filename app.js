@@ -1573,6 +1573,8 @@ function createDiscussionPost(post) {
 
 const storyPilotTopicId = '4479877f-d1a2-42f1-8477-832d1dd33b2b';
 const storyTopicCovers = new Map([
+  ['22dbb509-58c0-4702-aeb0-e01e83923251', ['story-covers/d9d2ea66.png', '소년법과 형사 처벌 논의를 상징하는 법정']],
+  ['cc760f1b-cf32-403a-9a9b-0435a9e5d274', ['story-covers/193b0974.png', '학교 접근 제한과 안전을 상징하는 교실']],
   ['d9d2ea66-4b9b-4d00-aebb-ded72cdf5f16', ['story-covers/d9d2ea66.png', '빈 법정']],
   ['d5fb44f6-a6da-4933-a5ec-3049d1ddcd50', ['story-covers/d5fb44f6.png', '카페에서 마주 앉은 두 친구']],
   ['5fef57f0-5238-4ce1-9a81-319d4cce9636', ['story-covers/5fef57f0.png', '투자 선택을 상징하는 봉투와 서류']],
