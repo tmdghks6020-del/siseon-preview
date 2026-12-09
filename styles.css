@@ -527,3 +527,12 @@ button:disabled{cursor:not-allowed;opacity:.58}
 /* Homepage concept image note: distinguish the shared brand visual from a topic photograph. */
 .home-intro-image .home-image-caption:not(.hidden){position:absolute;z-index:1;right:20px;bottom:16px;padding:5px 9px;border:1px solid #ffffff45;border-radius:999px;background:#102a2480;color:#fff9f2;font-size:11px;line-height:1.4}
 @media(max-width:760px){.home-intro-image .home-image-caption:not(.hidden){right:12px;bottom:12px;font-size:10px}}
+
+/* Carry the forest-green identity into the shared header and homepage headings. */
+.topbar .brand{color:#173d32}
+.topbar .desktop-nav a:hover,.topbar .desktop-nav .nav-active{color:#173d32}
+.topbar .desktop-nav .nav-active:after{background:#1b6045}
+.topbar .login-button{color:#173d32;border-color:#d5ddd5}
+.topbar .icon-button span{background:#173d32}
+#homeView .section-heading h2{color:#173d32}
+#homeView .text-link{color:#1b6045}
