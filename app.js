@@ -237,7 +237,7 @@ function restoreHomeView(hash = '') {
   homeView.classList.remove('hidden');
   pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); archiveView.classList.add('hidden');
   openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden'); adminView.classList.add('hidden');
-  setTopNavActive(hash === '#archive' ? 'archive' : 'polls');
+  setTopNavActive(hash === '#archive' ? 'archive' : hash === '#polls' ? 'polls' : 'home');
   if (hash) requestAnimationFrame(() => document.querySelector(hash)?.scrollIntoView({ behavior: 'instant', block: 'start' }));
   else window.scrollTo({ top: 0, behavior: 'instant' });
 }
