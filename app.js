@@ -1855,9 +1855,9 @@ function renderPollCards() {
   const countBadge = document.querySelector('.count-pill');
   if (!list) return;
   const entries = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
+  selectedHomeIssueId = entries[0]?.[0] || '';
   renderHomeIssueLinks(entries);
   renderHomeFeature(entries[0] || null);
-  selectedHomeIssueId = entries[0]?.[0] || '';
   if (!entries.length || publishedTopicsLoadState !== 'loaded') {
     list.replaceChildren(publicTopicsStateNode());
     if (countBadge) countBadge.textContent = publishedTopicsLoadState === 'loaded' ? '0개' : '';
