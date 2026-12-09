@@ -164,9 +164,9 @@
 .home-issue-empty{padding:18px 0;color:#766c67;font-size:12px}
 .home-issue-desk #polls{container-type:inline-size}
 .home-issue-desk #activePollList{display:grid;gap:0;overflow:visible}
-.home-issue-desk #activePollList>.poll-card{display:none;flex:initial;width:100%;max-width:none;border:0;border-radius:0;box-shadow:none;background:transparent}
-.home-issue-desk #activePollList>.poll-card:first-child{display:block}
-.home-issue-desk #activePollList>.poll-card:first-child .poll-story-cover{display:none}
+.home-issue-desk #activePollList>.poll-card{display:none!important;flex:initial;width:100%;max-width:none;border:0;border-radius:0;box-shadow:none;background:transparent}
+.home-issue-desk #activePollList>.poll-card:first-child{display:block!important}
+.home-issue-desk #activePollList>.poll-card:first-child .poll-story-cover{display:none!important}
 .home-issue-desk .poll-carousel{display:block}
 .home-issue-desk .carousel-viewport{overflow:visible}
 .home-issue-desk .carousel-arrow,.home-issue-desk .carousel-position{display:none}
@@ -183,7 +183,7 @@
 .home-issue-desk .poll-story-options button:last-child:not(:first-child):not(:nth-child(2)){border-color:#e1ddd5;background:#f4f1eb;color:#554c46}
 .home-issue-desk .poll-story-options button:disabled{opacity:.7;cursor:default}
 .home-issue-desk .poll-story-status{min-height:34px;margin:8px 0 0;color:#746b64;font-size:10px}
-@media(max-width:760px){.home-issue-desk{grid-template-columns:minmax(0,1fr);padding:0 16px;gap:26px;margin:24px auto 0}.home-issue-desk .section-heading h2{font-size:19px}.home-issue-row{grid-template-columns:66px minmax(0,1fr) 18px;gap:9px;padding:10px 0}.home-issue-row img,.home-issue-thumb{width:66px;height:50px}.home-issue-row strong{font-size:12px}.home-issue-desk .poll-body h3{font-size:18px}.home-issue-desk #activePollList>.poll-card{display:none}.home-issue-desk #activePollList>.poll-card:first-child{display:block}}
+@media(max-width:760px){.home-issue-desk{grid-template-columns:minmax(0,1fr);padding:0 16px;gap:26px;margin:24px auto 0}.home-issue-desk .section-heading h2{font-size:19px}.home-issue-row{grid-template-columns:66px minmax(0,1fr) 18px;gap:9px;padding:10px 0}.home-issue-row img,.home-issue-thumb{width:66px;height:50px}.home-issue-row strong{font-size:12px}.home-issue-desk .poll-body h3{font-size:18px}}
 </style>
 <section class="content-section" aria-labelledby="homeExploreTitle"><div class="section-heading"><div><span class="section-kicker">EXPLORE QUESTIONS</span><h2 id="homeExploreTitle">지금, 함께 생각해볼 이슈</h2><p>다양한 사회 이슈를 읽고, 내 생각을 투표로 남겨보세요.</p></div><button type="button" class="text-link" data-open-poll-board>전체 이슈 보기 ↗</button></div><div class="home-issue-list" id="homeIssueLinks" aria-live="polite"></div></section>
 <section class="content-section active-section" id="polls">
@@ -498,7 +498,7 @@
   <script src="ai-candidates.js"></script>
   <script src="supabase-config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=home-carousel-1207"></script>
+  <script src="app.js?v=home-editorial-desk-1209"></script>
   <script type="module" src="content-automation.js?v=gemini-connection"></script>
 <style>
 .admin-demo-notice { display: block; }
