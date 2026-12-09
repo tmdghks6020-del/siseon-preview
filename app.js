@@ -1915,7 +1915,7 @@ function renderHomeFeature(entry) {
  title.textContent=issue.title||'오늘의 질문';kicker.textContent=`${issue.category||'오늘의 토론'} · 투표 진행 중`;
  const introText=String(issue.intro||'배경과 서로 다른 관점을 살펴보고, 내 선택을 남겨보세요.').replace(/\s+/g,' ').trim();
  summary.textContent=introText.length>180?`${introText.slice(0,177).trimEnd()}…`:introText;
- cta.href=`?issue=${encodeURIComponent(id)}`;cta.dataset.openIssue=id;cta.innerHTML='배경 읽고 투표하기 <span aria-hidden="true">→</span>';
+ cta.href=`?issue=${encodeURIComponent(id)}`;cta.dataset.openIssue=id;cta.innerHTML='양쪽 이유 읽고 투표하기 <span aria-hidden="true">→</span>';
  const img=image.querySelector('img');
  if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='topic';setCaption(topicId==='45a96ce9-fe40-4117-940c-1533d40e0811'?'주제 이해를 돕기 위한 생성 이미지':'');}
  else{if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');}
