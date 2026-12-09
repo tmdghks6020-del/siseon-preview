@@ -540,3 +540,17 @@ button:disabled{cursor:not-allowed;opacity:.58}
 
 /* Keep the mobile hero focused on the current issue action. */
 @media(max-width:760px){#homeView .home-intro-actions .home-secondary-action{display:none}}
+
+/* Keep the mobile header focused and make the participation steps readable. */
+@media(max-width:760px){
+  #adminEntryButton,#headerLogoutButton{display:none!important}
+  #loginButton{min-height:36px;padding-inline:10px;font-size:11px}
+  .home-intro{min-height:clamp(360px,100vw,420px)}
+  .home-journey{display:grid;grid-template-columns:minmax(0,1fr);gap:0;padding:7px 16px}
+  .home-journey>i{display:none}
+  .home-journey>span{grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto auto;align-items:center;gap:2px 11px;padding:9px 0;border-bottom:1px solid #e9e2d8}
+  .home-journey>span:last-of-type{border-bottom:0}
+  .home-journey>span b{grid-row:span 2;width:32px;height:32px;border-radius:10px;font-size:10px}
+  .home-journey>span strong{font-size:13px;line-height:1.4}
+  .home-journey>span small{display:block;font-size:11px;line-height:1.45}
+}
