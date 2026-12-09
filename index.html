@@ -10,7 +10,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="시선 — 다른 관점이 모이는 곳" />
   <meta property="og:description" content="사회 쟁점을 여러 관점에서 살펴보고 근거와 함께 대화하는 커뮤니티, 시선." />
-  <link rel="stylesheet" href="styles.css?v=home-mobile-finish-1209c" />
+  <link rel="stylesheet" href="styles.css?v=home-mobile-finish-1209d" />
   <meta property="og:image" content="assets/siseon-share.svg" />
   <meta property="og:image:alt" content="시선 — 다른 관점이 모이는 곳" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -187,6 +187,7 @@
 .home-issue-desk .poll-story-options button:last-child:not(:first-child):not(:nth-child(2)){border-color:#e1ddd5;background:#f4f1eb;color:#554c46}
 .home-issue-desk .poll-story-options button:disabled{opacity:.7;cursor:default}
 .home-issue-desk .poll-story-status{min-height:34px;margin:8px 0 0;color:#746b64;font-size:10px}
+@media(min-width:761px) and (max-width:1040px){.home-issue-desk{grid-template-columns:minmax(0,1fr);gap:28px}.home-issue-desk #polls{min-width:0}.home-issue-desk .carousel-viewport{min-width:0}.home-issue-desk #activePollList>.poll-card{flex-basis:100%;min-width:0}}
 @media(max-width:760px){.home-issue-desk{grid-template-columns:minmax(0,1fr);padding:0 16px;gap:26px;margin:24px auto 0}.home-issue-desk .section-heading h2{font-size:19px}.home-issue-row{grid-template-columns:66px minmax(0,1fr) 18px;gap:9px;padding:10px 0}.home-issue-row img,.home-issue-thumb{width:66px;height:50px}.home-issue-row strong{font-size:12px}.home-issue-desk .poll-body h3{font-size:18px}}
 </style>
 <section class="content-section" aria-labelledby="homeExploreTitle"><div class="section-heading"><div><span class="section-kicker">EXPLORE QUESTIONS</span><h2 id="homeExploreTitle">지금, 함께 생각해볼 이슈</h2><p>다양한 사회 이슈를 읽고, 내 생각을 투표로 남겨보세요.</p></div><button type="button" class="text-link" data-open-poll-board>전체 이슈 보기 ↗</button></div><div class="home-issue-list" id="homeIssueLinks" aria-live="polite"></div></section>
@@ -502,7 +503,7 @@
   <script src="ai-candidates.js"></script>
   <script src="supabase-config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=home-mobile-finish-1209c"></script>
+  <script src="app.js?v=home-mobile-finish-1209d"></script>
   <script type="module" src="content-automation.js?v=gemini-connection"></script>
 <style>
 .admin-demo-notice { display: block; }
