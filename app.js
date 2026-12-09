@@ -1857,6 +1857,7 @@ function renderPollCards() {
   const entries = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
   renderHomeIssueLinks(entries);
   renderHomeFeature(entries[0] || null);
+  selectedHomeIssueId = entries[0]?.[0] || '';
   if (!entries.length || publishedTopicsLoadState !== 'loaded') {
     list.replaceChildren(publicTopicsStateNode());
     if (countBadge) countBadge.textContent = publishedTopicsLoadState === 'loaded' ? '0개' : '';
@@ -1887,6 +1888,8 @@ function renderPollCards() {
   if (isMemberSignedIn()) loadHomepageVoteStatuses().catch((error) => console.warn('메인 투표 상태를 불러오지 못했습니다:', error.message));
 }
 
+let selectedHomeIssueId = '';
+
 function renderHomeIssueLinks(entries) {
   const list = document.querySelector('#homeIssueLinks');
   if (!list) return;
@@ -1901,8 +1904,9 @@ function renderHomeIssueLinks(entries) {
     const cover = topicId === storyPilotTopicId ? ['story-public-role.png', '공직 참여 규범을 논의하는 공공 회의실'] : storyTopicCovers.get(topicId);
     const thumbnail = cover ? `<img src="assets/${escape(cover[0])}" alt="${escape(cover[1])}" loading="lazy">` : '<span class="home-issue-thumb" aria-hidden="true"></span>';
     const href = `?issue=${encodeURIComponent(id)}`;
-    return `<a class="home-issue-row" href="${href}" data-open-issue="${escape(id)}">${thumbnail}<span><strong>${escape(issue.title)}</strong><small>${escape(issue.category || '진행 중인 투표')} · ${escape(formatPollDeadline(issue))}</small></span><span aria-hidden="true">›</span></a>`;
+    return `<a class="home-issue-row" href="${href}" data-select-home-issue="${escape(id)}" aria-pressed="${String(id === selectedHomeIssueId)}">${thumbnail}<span><strong>${escape(issue.title)}</strong><small>${escape(issue.category || '진행 중인 투표')} · ${escape(formatPollDeadline(issue))}</small></span><span aria-hidden="true">›</span></a>`;
   }).join('');
+  list.querySelectorAll('.home-issue-row').forEach(row => row.setAttribute('aria-pressed', String(row.dataset.selectHomeIssue === selectedHomeIssueId)));
 }
 
 function renderHomeFeature(entry) {
@@ -2078,11 +2082,15 @@ document.querySelector('#activePollList').addEventListener('click', (event) => {
   if (link) { event.preventDefault(); openIssue(link.dataset.openIssue); }
 });
 document.querySelector('#homeIssueLinks')?.addEventListener('click', (event) => {
-  const row = event.target.closest('.home-issue-row[data-open-issue]');
+  const row = event.target.closest('.home-issue-row[data-select-home-issue]');
   if (!row) return;
   event.preventDefault();
-  const card = [...pollTrack.querySelectorAll('.poll-card')].find(item => item.dataset.issueId === row.dataset.openIssue);
+  const issueId = row.dataset.selectHomeIssue;
+  const card = [...pollTrack.querySelectorAll('.poll-card')].find(item => item.dataset.issueId === issueId);
   if (!card) return;
+  selectedHomeIssueId = issueId;
+  document.querySelectorAll('#homeIssueLinks .home-issue-row').forEach(item => item.setAttribute('aria-pressed', String(item === row)));
+  document.querySelector('#homeExploreTitle')?.scrollIntoView({behavior:'smooth',block:'center'});
   const gap = Number.parseFloat(getComputedStyle(pollTrack).columnGap) || 0;
   const stride = card.getBoundingClientRect().width + gap;
   const index = [...pollTrack.querySelectorAll('.poll-card')].indexOf(card);
