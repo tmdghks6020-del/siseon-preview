@@ -150,16 +150,42 @@
     <div class="home-ad-reservation" id="homeAdReservation" aria-label="광고 예정 영역"><span>광고</span><div>반응형 광고 영역</div><small>투표와 콘텐츠를 방해하지 않는 위치</small></div>
 <div class="home-issue-desk">
 <style>
-.home-issue-desk { max-width:1160px; margin:36px auto; padding:0 24px; display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:32px; align-items:start; }
-#homeView .home-issue-desk > section { width:100%; min-width:0; margin:0; padding:0; }
-.home-issue-desk #homeIssueLinks { grid-template-columns:1fr; }
-.home-issue-desk #polls { container-type:inline-size; }
-.home-issue-desk #activePollList > .poll-card { flex:0 0 100%; width:100%; }
-.home-issue-desk .section-heading { flex-wrap:wrap; gap:8px; }
-@media(max-width:760px) { .home-issue-desk { grid-template-columns:minmax(0,1fr); padding:0 16px; gap:32px; margin:24px auto; } }
+.home-issue-desk{max-width:1160px;margin:36px auto 0;padding:0 24px;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(360px,.95fr);gap:36px;align-items:start}
+#homeView .home-issue-desk>.content-section{width:100%;min-width:0;margin:0;padding:0}
+.home-issue-desk .section-heading{align-items:flex-start;gap:12px;margin-bottom:14px}
+.home-issue-desk .section-heading h2{font-size:22px}
+.home-issue-desk .section-heading p{max-width:42ch;font-size:12px}
+.home-issue-list{display:grid;gap:0}
+.home-issue-row{display:grid;grid-template-columns:78px minmax(0,1fr) 24px;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #e9dbcf;color:#193e33}
+.home-issue-row img,.home-issue-thumb{width:78px;height:58px;border-radius:8px;object-fit:cover;background:linear-gradient(135deg,#d5ded4,#eee4d9)}
+.home-issue-row strong{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-size:13px;line-height:1.5}
+.home-issue-row small{display:block;margin-top:4px;color:#827771;font-size:10px}
+.home-issue-row>span:last-child{color:#8c3d2a;font-size:20px}
+.home-issue-empty{padding:18px 0;color:#766c67;font-size:12px}
+.home-issue-desk #polls{container-type:inline-size}
+.home-issue-desk #activePollList{display:grid;gap:0;overflow:visible}
+.home-issue-desk #activePollList>.poll-card{display:none;flex:initial;width:100%;max-width:none;border:0;border-radius:0;box-shadow:none;background:transparent}
+.home-issue-desk #activePollList>.poll-card:first-child{display:block}
+.home-issue-desk #activePollList>.poll-card:first-child .poll-story-cover{display:none}
+.home-issue-desk .poll-carousel{display:block}
+.home-issue-desk .carousel-viewport{overflow:visible}
+.home-issue-desk .carousel-arrow,.home-issue-desk .carousel-position{display:none}
+.home-issue-desk .poll-top{padding:0 0 10px;border:0;font-size:10px}
+.home-issue-desk .poll-body{padding:0}
+.home-issue-desk .poll-footer{display:none}
+.home-issue-desk .poll-meta{display:flex!important;margin:0 0 8px;font-size:10px}
+.home-issue-desk .poll-body h3{font-size:20px;line-height:1.45;margin:0 0 8px}
+.home-issue-desk .poll-summary{font-size:12px;line-height:1.75}
+.home-issue-desk .poll-story-question{margin:16px 0 8px;color:#244438;font-size:11px;font-weight:700}
+.home-issue-desk .poll-story-options{display:grid;gap:8px}
+.home-issue-desk .poll-story-options button{min-height:46px;border:1px solid #d9e3d1;border-radius:10px;background:#f0f3e8;color:#244438;text-align:left;padding:10px 13px;font-weight:700}
+.home-issue-desk .poll-story-options button:nth-child(2){border-color:#f0d8cb;background:#fbf0e9;color:#883b28}
+.home-issue-desk .poll-story-options button:last-child:not(:first-child):not(:nth-child(2)){border-color:#e1ddd5;background:#f4f1eb;color:#554c46}
+.home-issue-desk .poll-story-options button:disabled{opacity:.7;cursor:default}
+.home-issue-desk .poll-story-status{min-height:34px;margin:8px 0 0;color:#746b64;font-size:10px}
+@media(max-width:760px){.home-issue-desk{grid-template-columns:minmax(0,1fr);padding:0 16px;gap:26px;margin:24px auto 0}.home-issue-desk .section-heading h2{font-size:19px}.home-issue-row{grid-template-columns:66px minmax(0,1fr) 18px;gap:9px;padding:10px 0}.home-issue-row img,.home-issue-thumb{width:66px;height:50px}.home-issue-row strong{font-size:12px}.home-issue-desk .poll-body h3{font-size:18px}.home-issue-desk #activePollList>.poll-card{display:none}.home-issue-desk #activePollList>.poll-card:first-child{display:block}}
 </style>
-<section class="content-section" aria-labelledby="homeExploreTitle"><div class="section-heading"><div><h2 id="homeExploreTitle">지금, 함께 생각해볼 이슈</h2></div><button type="button" class="text-link" data-open-poll-board>전체 이슈 보기 ↗</button></div><div id="homeIssueLinks"></div></section>
-<style>#homeIssueLinks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px}#homeIssueLinks a{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid #dacfc3;font-weight:700;color:#193e33}#homeIssueLinks img{width:82px;height:58px;object-fit:cover;border-radius:6px}@media(max-width:700px){#homeIssueLinks{grid-template-columns:1fr}}</style>
+<section class="content-section" aria-labelledby="homeExploreTitle"><div class="section-heading"><div><span class="section-kicker">EXPLORE QUESTIONS</span><h2 id="homeExploreTitle">지금, 함께 생각해볼 이슈</h2><p>다양한 사회 이슈를 읽고, 내 생각을 투표로 남겨보세요.</p></div><button type="button" class="text-link" data-open-poll-board>전체 이슈 보기 ↗</button></div><div class="home-issue-list" id="homeIssueLinks" aria-live="polite"></div></section>
 <section class="content-section active-section" id="polls">
       <div class="section-heading"><div><span class="section-kicker">VOTE · READ · TALK</span><h2>지금 의견이 모이는 질문 <span class="count-pill" aria-live="polite"></span></h2><p>양쪽 이유를 읽고, 나라면 어떤 선택을 할지 직접 남겨보세요.</p></div><div class="poll-section-links"><button class="text-link" type="button" data-open-poll-board>모든 질문 찾기 <span>↗</span></button><a class="text-link" href="#archiveBoard" data-open-archive>지난 결과 보기 <span>↗</span></a></div></div>
       <div class="poll-carousel" aria-label="진행 중인 투표 목록">
@@ -535,30 +561,6 @@
 }
 </style>
 <script>
-(function () {
-  const cards = document.getElementById('activePollList');
-  const links = document.getElementById('homeIssueLinks');
-  function refresh() {
-    const items = Array.from(cards.querySelectorAll('.poll-story-cover')).slice(0, 6);
-    links.replaceChildren(...items.map(card => {
-      const link = document.createElement('a');
-      link.href = card.href;
-      const photo = card.querySelector('img');
-      if (photo) {
-        const thumbnail = photo.cloneNode();
-        thumbnail.alt = '';
-        thumbnail.loading = 'lazy';
-        link.append(thumbnail);
-      }
-      link.append(card.querySelector('strong').textContent);
-      return link;
-    }));
-    links.parentElement.hidden = items.length === 0;
-  }
-  new MutationObserver(refresh).observe(cards, {childList:true});
-  refresh();
-})();
-</script><script>
 document.getElementById('homeSuggestQuestion').addEventListener('click', () => {
   showCommunitySubpage('suggestions');
   const writeButton = document.querySelector('[data-board-tools="suggestions"] [data-board-write]');
