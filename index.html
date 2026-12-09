@@ -10,7 +10,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="시선 — 다른 관점이 모이는 곳" />
   <meta property="og:description" content="사회 쟁점을 여러 관점에서 살펴보고 근거와 함께 대화하는 커뮤니티, 시선." />
-  <link rel="stylesheet" href="styles.css?v=home-forest-nav-1209b" />
+  <link rel="stylesheet" href="styles.css?v=home-mobile-finish-1209a" />
   <meta property="og:image" content="assets/siseon-share.svg" />
   <meta property="og:image:alt" content="시선 — 다른 관점이 모이는 곳" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -120,15 +120,16 @@
   .home-mobile-nav a { display: grid; place-content: center; gap: 2px; min-height: 54px; text-align: center; color: #244438; font-size: 12px; font-weight: 700; }
   .home-mobile-nav a[aria-current] { color: #a63e25; }
   .home-mobile-nav b { font-size: 19px; line-height: 1; }
+  body:has(#homeView:not(.hidden)) { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
   body:has(#homeView:not(.hidden)) footer { padding-bottom: calc(70px + env(safe-area-inset-bottom)); }
 }
 </style>
 <nav class="home-mobile-nav" aria-label="모바일 빠른 메뉴">
-<a href="#home" aria-current="page"><b aria-hidden="true">⌂</b>홈</a>
-<a href="#polls"><b aria-hidden="true">✓</b>투표</a>
-<a href="#pollBoard" data-open-poll-board><b aria-hidden="true">⌕</b>탐색</a>
-<a href="?view=open-talk" data-community-page="open-talk"><b aria-hidden="true">☏</b>커뮤니티</a>
-<a href="?view=suggestions" data-community-page="suggestions"><b aria-hidden="true">✎</b>주제 제안</a>
+<a href="#home" data-nav-key="home" aria-current="page"><b aria-hidden="true">⌂</b>홈</a>
+<a href="#polls" data-nav-key="polls"><b aria-hidden="true">✓</b>투표</a>
+<a href="#pollBoard" data-nav-key="explore" data-open-poll-board><b aria-hidden="true">⌕</b>탐색</a>
+<a href="?view=open-talk" data-nav-key="community" data-community-page="open-talk"><b aria-hidden="true">☏</b>커뮤니티</a>
+<a href="?view=suggestions" data-nav-key="suggestions" data-community-page="suggestions"><b aria-hidden="true">✎</b>주제 제안</a>
 </nav>
     <a class="announcement-ticker" id="announcementTicker" href="?view=announcements" data-open-announcements><span class="ticker-label">공지</span><span id="announcementTickerTitle">공지사항을 확인해 주세요</span><time id="announcementTickerDate"></time><b aria-hidden="true">→</b></a>
     <section class="home-intro" id="home" aria-labelledby="homeTitle">
@@ -147,7 +148,7 @@
       </div>
     </section>
     <section class="home-journey" aria-label="시선에서 참여하는 방법"><span><b>01</b><strong>상황을 읽고</strong><small>배경과 핵심을 살펴요</small></span><i aria-hidden="true">→</i><span><b>02</b><strong>내 선택을 남기고</strong><small>양쪽 이유를 읽고 투표해요</small></span><i aria-hidden="true">→</i><span><b>03</b><strong>다른 이유를 살펴요</strong><small>결과와 대화를 이어가요</small></span></section>
-    <div class="home-ad-reservation" id="homeAdReservation" aria-label="광고 예정 영역"><span>광고</span><div>반응형 광고 영역</div><small>투표와 콘텐츠를 방해하지 않는 위치</small></div>
+    <div class="home-ad-reservation" id="homeAdReservation" aria-label="광고 예정 영역" hidden><span>광고</span><div>반응형 광고 영역</div><small>투표와 콘텐츠를 방해하지 않는 위치</small></div>
 <div class="home-issue-desk">
 <style>
 .home-issue-desk{max-width:1160px;margin:36px auto 0;padding:0 24px;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(360px,.95fr);gap:36px;align-items:start}
@@ -501,7 +502,7 @@
   <script src="ai-candidates.js"></script>
   <script src="supabase-config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js?v=home-vote-panel-1209g"></script>
+  <script src="app.js?v=home-mobile-finish-1209a"></script>
   <script type="module" src="content-automation.js?v=gemini-connection"></script>
 <style>
 .admin-demo-notice { display: block; }

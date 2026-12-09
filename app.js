@@ -278,18 +278,32 @@ function setTopNavActive(key) {
   if (history.state?.siseonRoute !== 'public-share') document.querySelector('#publicSharedPoll')?.classList.add('hidden');
   document.querySelector('#siteInfoView').classList.add('hidden');
   document.querySelector('#memberView')?.classList.add('hidden');
-  document.querySelectorAll('.desktop-nav [data-nav-key], .site-map-panel [data-nav-key]').forEach((link) => {
+  document.querySelectorAll('.desktop-nav [data-nav-key], .site-map-panel [data-nav-key], .home-mobile-nav [data-nav-key]').forEach((link) => {
     const isGroupSummary = link.matches('.nav-dropdown > summary');
     const groupedActive = isGroupSummary && (
       (link.dataset.navKey === 'polls' && key === 'archive') ||
       (link.dataset.navKey === 'discussion' && ['open-talk', 'community'].includes(key))
     );
-    const active = link.dataset.navKey === key || groupedActive;
+    const mobileCommunityActive = link.closest('.home-mobile-nav') && link.dataset.navKey === 'community' && ['community', 'open-talk'].includes(key);
+    const active = link.dataset.navKey === key || groupedActive || mobileCommunityActive;
     link.classList.toggle('nav-active', active);
     if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   });
 }
 setTopNavActive('home');
+
+let homeNavFrame = 0;
+window.addEventListener('scroll', () => {
+  if (homeNavFrame || homeView.classList.contains('hidden')) return;
+  homeNavFrame = requestAnimationFrame(() => {
+    homeNavFrame = 0;
+    const marker = window.innerHeight * .34;
+    const section = ['home', 'polls', 'communityBoards']
+      .map((id) => document.getElementById(id))
+      .find((item) => item && item.getBoundingClientRect().top <= marker && item.getBoundingClientRect().bottom > marker);
+    if (section) setTopNavActive(section.id === 'communityBoards' ? 'community' : section.id);
+  });
+}, { passive: true });
 
 function showCommunitySubpage(page, pushHistory = true) {
   homeView.classList.add('hidden'); pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); archiveView.classList.add('hidden'); adminView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden');
