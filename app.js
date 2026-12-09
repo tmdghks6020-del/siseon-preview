@@ -289,7 +289,7 @@ function setTopNavActive(key) {
     if (active) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   });
 }
-setTopNavActive('polls');
+setTopNavActive('home');
 
 function showCommunitySubpage(page, pushHistory = true) {
   homeView.classList.add('hidden'); pollBoardView.classList.add('hidden'); issueView.classList.add('hidden'); announcementsView.classList.add('hidden'); archiveView.classList.add('hidden'); adminView.classList.add('hidden'); openTalkView.classList.add('hidden'); topicSuggestionsView.classList.add('hidden');
@@ -1066,7 +1066,7 @@ document.querySelectorAll('[data-community-page]').forEach((link) => link.addEve
 window.addEventListener('scroll', () => {
   if (homeView.classList.contains('hidden')) return;
   const sections = [['polls', '#polls'], ['archive', '#archive'], ['principles', '#principles'], ['community', '#guidelines']];
-  let current = 'polls';
+  let current = 'home';
   sections.forEach(([key, selector]) => { const section = document.querySelector(selector); if (section && section.getBoundingClientRect().top <= 150) current = key; });
   setTopNavActive(current);
 }, { passive: true });
