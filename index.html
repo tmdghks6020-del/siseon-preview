@@ -566,6 +566,13 @@
   .table-toolbar:has(#pollSearch) + .admin-table-wrap .table-action { min-height: 44px; padding-inline: 9px; font-size: 12px; }
 }
 </style>
+<style>
+@media(max-width:700px){
+  #homeView .home-board-categories button{min-height:44px;padding-inline:10px;font-size:10px}
+  #homeView .home-suggestion-title{min-height:44px;padding-block:7px;font-size:12px;line-height:1.45}
+  #homeView .home-suggestion-interest{min-height:44px;padding:7px 8px;font-size:9px;line-height:1.35}
+}
+</style>
 <script>
 document.getElementById('homeSuggestQuestion').addEventListener('click', () => {
   showCommunitySubpage('suggestions');
