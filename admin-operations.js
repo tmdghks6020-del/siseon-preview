@@ -7,7 +7,12 @@
     return result;
   }
 
-  const api = { persistBeforeCommit };
+  function normalizeAdminComments(result) {
+    if (result?.error) return null;
+    return Array.isArray(result?.data) ? result.data : [];
+  }
+
+  const api = { persistBeforeCommit, normalizeAdminComments };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

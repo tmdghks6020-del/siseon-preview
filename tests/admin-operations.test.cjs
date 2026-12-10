@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { persistBeforeCommit } = require('../admin-operations.js');
+const { persistBeforeCommit, normalizeAdminComments } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 
 test('failed server save leaves local state and audit untouched', async () => {
@@ -33,6 +33,16 @@ test('Supabase error result blocks local state and audit', async () => {
     audit: () => calls.push('audit')
   }), /policy denied/);
   assert.deepEqual(calls, []);
+});
+
+test('admin comment query errors remain distinguishable from a legitimately empty comment list', () => {
+  assert.equal(normalizeAdminComments({ data: null, error: new Error('RLS rejected') }), null);
+  assert.deepEqual(normalizeAdminComments({ data: [], error: null }), []);
+  assert.deepEqual(normalizeAdminComments({ data: [{ id: 'comment-1' }], error: null }), [{ id: 'comment-1' }]);
+  assert.match(app, /if\(loadedTalkComments===null\) adminOperations\.openTalkPosts\.forEach\(post=>\{post\.comments=null;\}\)/);
+  assert.match(app, /const commentsAvailable = Array\.isArray\(item\.comments\)/);
+  assert.match(app, /댓글 확인 불가/);
+  assert.match(app, /댓글을 불러오지 못했습니다\. 새로고침 후 다시 확인해 주세요\./);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
