@@ -391,7 +391,7 @@ async function init() {
         if (isAdmin) window.dispatchEvent(new CustomEvent('siseon-admin-authenticated'));
         else if (!user) window.dispatchEvent(new CustomEvent('siseon-admin-signed-out'));
         const operatorNote = document.querySelector('.admin-operator small');
-        if (operatorNote) operatorNote.textContent = isAdmin ? 'Supabase 관리자 인증 완료 · 일부 메뉴는 시연용' : user ? '운영자 권한 없음' : '로그인 필요';
+        if (operatorNote) operatorNote.textContent = isAdmin ? 'Supabase 관리자 권한 확인 완료 · 각 메뉴의 저장 결과 확인' : user ? '운영자 권한 없음' : '로그인 필요';
         renderAuthState();
       };
       setTimeout(updateAuthView, 0);

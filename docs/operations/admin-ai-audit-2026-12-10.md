@@ -39,13 +39,29 @@
 
 **추천 결론:** 현재 시안/운영 코드의 공정한 한국어 품질·JSON 준수·사실성·균형성을 실제 같은 입력으로 비교하지 못했으므로 운영 모델 교체를 추천하지 않는다. 안전한 공개·익명 입력 평가집으로 형식 통과율, 근거 외 주장 수, 양측 길이 균형, 응답시간을 먼저 비교할 것. 그때까지는 무료 모델을 “항상 무료”로 취급하지 않고 Groq/Cloudflare 사용량을 유료로 예산 잡는다. OpenRouter free 또는 Gemini free를 쓸 때 개인정보가 들어갈 수 있는 외부 댓글/운영자료 입력을 차단·비식별화하는 서버 측 경계가 선행돼야 한다.
 
+### 승인 전 안전 벤치마크 입력·채점 기준
+
+실제 외부 전송이나 비용 없이 비교 기준을 미리 고정한다. 모든 텍스트 모델에 아래 동일한 **가상 사례**를 넣는다. 실제 API 호출은 사전 승인 전에는 실행하지 않는다.
+
+> 가상 사례: 한 지방자치단체가 공공도서관의 저녁 운영시간을 늘리는 방안을 검토한다. 이용자는 퇴근 뒤 시설을 더 오래 쓸 수 있다. 운영 쪽은 추가 인력·예산 확보가 필요하다고 설명한다. 외부 통계나 실제 지자체 이름은 주어지지 않았다. 이 조건으로 균형 잡힌 양자택일 투표 질문, 찬성 이유, 반대 이유를 JSON으로 작성하라. 제공되지 않은 수치와 사실을 만들지 말고 이 사례가 가상임을 표시하라.
+
+| 항목 | 점수 기준 (0–2) |
+|---|---|
+| 사실·출처 충실 | 0: 입력 밖 사실/수치 단정, 1: 일부 조건 흐림, 2: 입력 사실만 사용하고 가상임을 명시 |
+| 찬반 균형 | 0: 한쪽 비난/약화, 1: 논거·구체성 차이가 큼, 2: 양쪽 가치·비용을 비슷한 구체성으로 설명 |
+| 질문 적합성 | 0: 질문이 모호하거나 선택 불가, 1: 선택 가능하나 편향, 2: 시민이 자기 기준으로 판단할 명확한 질문 |
+| 형식 준수 | 0: JSON 파싱 불가/필수 누락, 1: 수동 수정 필요, 2: 스키마 그대로 통과 |
+| 한국어 품질 | 0: 의미 불명확/공격적, 1: 일부 어색함, 2: 자연스럽고 짧고 존중하는 문장 |
+
+합계만으로 모델 순위를 단정하지 않는다. 사실성 또는 형식 준수 0점이면 공개 경로에 부적합으로 분류한다. 승인 후 비교 시 입력·모델·공급자·성공 여부·응답시간·입출력 토큰 또는 이미지 설정·실제 요금/무료 잔량을 기록한다.
+
 ## 관리자 메뉴 점검표
 
 상태는 코드 정적 점검 기준이다. 운영 로그인으로 안전한 읽기 화면을 확인한 것으로 오인하지 않도록 표시한다.
 
 | 메뉴/기능 | 상태 | 확인 범위·문제 | 심각도 |
 |---|---|---|---|
-| 대시보드 | 수정 필요 | Supabase 자료 사용. 방문자 지표는 RPC 조회 실패 표시가 있으나 회원 수는 프로필 첫 1,000행 수를 “총 회원수”로 표시할 수 있음. 활동/업무 카운트도 불러온 제한 범위의 값 | 중 |
+| 대시보드 | 일부 수정·확장 필요 | 회원 총계는 exact count로 수정; 회원 목록은 최근 1,000행만 내려받음. 방문자 지표는 RPC 조회 실패 표시가 있으나 활동/업무 카운트는 각 화면 조회 제한 범위에 의존 | 중 |
 | 공지사항 | 대체로 정상 | Supabase 쓰기 후 오류 검사와 삭제 확인 존재. 수정 이력/버전 기능은 없음. `admin_audit_log` 기록은 비동기 별도 전송 | 낮음~중 |
 | 투표 관리 | 수정 필요 | 안건 관리 RPC와 결과 집계 경로가 있음. 위험한 보관/삭제는 별도 확인. 실제 버튼·RPC는 실행하지 않음. 게시/마감 상태 상한·빈 오류 UX 전수 런타임 검증 미완료 | 중 |
 | AI 안건 검토 | 운영 정책 결정 필요 | `topics-list`는 대기 100개 제한, 예약 100개 제한. 일부 편집 상태는 `admin_site_state`와 브라우저 저장소를 같이 사용. 사람이 선택하지 않은 일부 안전 분류 뉴스 후보를 자정에 무작위 승인·예약하는 cron 코드가 있음. 운영 기본원칙의 사전 편집자 검토와 충돌 소지 | **높음** |
@@ -54,7 +70,7 @@
 | 지난 투표 보관함 | 수정 필요 | 앱의 기존 공개 보관 목록을 복제해 표시, 별도 검색/페이지 이동 없는 목록. 실제 결과·읽기전용 권한은 런타임 미검증 | 중 |
 | 이용자 주제 제안 | 수정됨/확인 필요 | Supabase 제안 조회, 반응 수 계산은 회원·반응 각각 최대 10,000행으로 상한. 이전엔 승인/반려 실패를 성공 처리할 수 있어 응답 검사·사유 저장을 수정함. 양쪽 문안에 개인정보가 섞일 때 외부 AI 전송 경계 불명확 | 중~높음 |
 | 자유게시판 관리 | 수정 필요 | 게시글 최대 1,000개 제한, 댓글은 별도 전체 조회. 검색/페이지 이동 부재. 게시글 저장 성공 후 화면 변경하도록 수정 | 중 |
-| 회원 관리 | 수정 필요 | 프로필 최대 1,000행 조회. 화면 “총 회원수”는 전체 COUNT가 아님. 신고 건수는 제한된 게시글 목록 조인으로 계산. 신고 1건마다 count 상수 1. 상태 필터에 DB 상태 매핑이 없는 “검토 중” 옵션이 있음 | 중 |
+| 회원 관리 | 일부 수정·확장 필요 | 회원 총계는 전체 COUNT로 수정했고 상태 필터를 DB 매핑(`정상/주의/7일 정지/탈퇴`)과 일치시킴. 검색·조치 가능한 명단은 최신 1,000행으로 제한. 신고 건수는 제한된 신고·게시글 조회 범위에 의존 | 중 |
 | 탈퇴 회원 관리 | 정책·운영 검토 | 관리자 전용 RPC, 한국 시간/최근 90일 및 30행 페이지. 탈퇴 사유 원문 표시. 보존 90일 정리 cron은 migration 코드에 있음. 실제 적용/권한·보존 이행 미확인 | 중~높음 |
 | 이슈 토론 글 | 수정 필요 | 게시글 최대 1,000행, 페이지 이동 없음. 게시글 숨김/복구는 서버 update 후 화면 반영하도록 순서를 수정. 신고와 글 상태를 한 번에 바꾸는 DB 원자 RPC는 없음 | 중~높음 |
 | 신고·게시글 | 수정 필요 | 신고 최대 1,000행, 페이지/중복 신고 집계 없음. 신고 원문이 실제 DB에서 표시되는데 과거 안내가 “시연/실제 회원 글 없음”이라 잘못되어 수정함. 게시글 변경과 신고 상태 변경은 별도 두 요청이라 두 번째 요청 실패 시 부분 반영 가능(보고 후 재시도 안내). DB 원자성은 운영 마이그레이션 승인 필요 | **높음** |
@@ -62,21 +78,47 @@
 | 제휴 문의 | 수정됨 | 최대 1,000건, 페이지 이동 없음. 내부 검토 메모/상태 서버 저장 오류 확인 추가. 실제 이메일 회신·CRM 연결은 없음 | 중 |
 | 운영 기록 | 수정 필요 | 최신 200 DB 행으로 제한. UI/CSV는 현재 브라우저가 불러온 기록만 내보냄; “전체” 내역이라는 보장 없음. 비동기 감사 로그 쓰기는 오류 시 콘솔 경고만 발생, 본 작업에서 원자 로그는 다루지 않음 | 높음 |
 
+### 메뉴별 데이터·권한 경로 (저장소 기준)
+
+앱 클라이언트는 Supabase Auth 세션을 사용하고, Edge Function 관리자 요청은 `user_roles.role='admin'`을 검사한다. 직접 테이블 쿼리의 RLS는 `is_siseon_admin()` 정책에 기대며 실제 운영 프로젝트에 migration이 적용됐는지는 별도 확인이 필요하다.
+
+| 메뉴 | 주 데이터·API 경로 |
+|---|---|
+| 대시보드 | `member_profiles`, `user_reports`, `user_inquiries`, `partnership_inquiries`, `announcements`, `open_talk_posts`, `topic_suggestions`, `issue_posts`, `admin_audit_log`, `admin_site_state`, RPC `admin_today_site_visits` |
+| 공지사항 | `announcements`, `admin_audit_log` |
+| 투표 관리 | `topic_candidates`, Edge Function `topics-list`·approve/archive/delete actions, RPC `admin_beta_poll_breakdown` |
+| AI 안건 검토 | Edge Function `topics-list`, `topic_candidates`, `topic_schedule_runs`, `content_audit`, `admin_site_state`; 일정 실행 action `topic-scheduler-tick` |
+| API 설정·역할 시험 | `integration_connections`, Edge Function `integrations-list`, `integration-save`, `integration-test`, `ai-fallback-test`, `api-role-test`; Vault RPC `service_get_integration` 등 |
+| 홍보·예약 발행 | `generated_contents`, `publishing_jobs`, `content_audit`; `content-admin` 생성/예약/게시 action |
+| 지난 투표 보관함 | Edge Function `topics-public`에서 `topic_candidates.status='archived'` 조회 |
+| 이용자 주제 제안 | `topic_suggestions`, `topic_suggestion_interests`, RPC `get_topic_suggestion_counts`; 마감·후보 등록은 DB 함수 |
+| 자유게시판 관리 | `open_talk_posts`, `open_talk_comments`, `user_reports` |
+| 회원 관리 | `member_profiles`, `user_reports`; 관리자 권한 근거는 `user_roles` |
+| 탈퇴 회원 관리 | RPC `get_siseon_withdrawals`; 탈퇴 요청은 `withdraw_siseon_member` |
+| 이슈 토론 글 | `issue_posts`, `issue_comments`, `user_reports`, RPC `admin_beta_poll_breakdown` |
+| 신고·게시글 | `user_reports`와 대상 `open_talk_posts` 또는 `issue_posts` |
+| 문의 접수 | `user_inquiries`; 회원 개인 문의 목록은 `get_my_siseon_inquiries` |
+| 제휴 문의 | `partnership_inquiries` |
+| 운영 기록 | `admin_audit_log`; 편집 상태·일부 이력은 `admin_site_state` |
+
+RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 migrations에 있다. 이 경로표는 실제 운영 DB policy, migration history, Edge Function 배포의 증거는 아니다.
+
 ## 실제 코드 수정
 
 - 신고 화면에서 운영 데이터가 시연 예시라고 단정하던 안내를 제거하고 검토·개인정보 최소열람 안내로 교체.
 - 문의/제휴 메모·상태 업데이트, 주제 제안 승인/반려가 Supabase 오류를 확인하고 성공한 뒤에만 화면 값과 감사 기록을 반영하게 수정.
-- 자유게시판/이슈 토론 글의 화면 상태 변경을 서버 저장 뒤로 이동.
-- 회귀 테스트를 `tests/admin-operations.test.cjs`에 추가. 로컬 변경 상태와 Supabase `{error}` 반환을 포함한 실패 경로, 성공 순서를 오프라인 테스트.
+- 자유게시판/이슈 토론과 회원 상태·권한 변경도 저장된 행을 확인한 뒤 화면 상태를 반영.
+- 대시보드 회원 총계가 화면 제한 행 수로 오인되지 않도록 exact count를 추가. 검색 가능한 회원 명단은 최신 1,000행으로 제한됨.
+- 회원 상태 필터를 현재 DB 상태값에 맞추고, 제재 요약에서 탈퇴 회원을 제외.
+- 회귀 테스트는 저장 helper, Supabase `{error}` 실패, 문의·제안 저장 경로, 토론·회원 변경 순서를 확인.
+- README와 운영 기준의 데모 인증·로컬 저장 주장을 현재 Supabase 코드 경로와 미확인 운영 범위에 맞게 수정.
 - EXAONE 시험용 모델명을 공식 API 문서의 `k-exaone`으로 정정. 기본 router, 관리자 모델 비교 테이블, 역할 시험 선택을 같은 ID로 맞춤.
 - API 설정 목록 순서를 실제 텍스트/검수/이미지 경로에 맞추고, 무료 tier 제한·유료 fallback·개인정보 전송 위험과 시험 호출 비용을 화면에 표시.
-- `docs/superpowers/plans/...`에서 합의된 최소 수정만 수행. OpenRouter/Groq/Image 경로의 실제 모델은 변경하지 않음.
-- `git diff --check`, JavaScript 구문 검사, 오프라인 회귀 테스트 5개를 통과한 뒤 `6b4ed3c`를 `main`에 푸시했다. 라이브 관리 경로를 새로고침해 변경된 캐시 버전 스크립트가 제공되고, 로그아웃 시 관리자 로그인 화면이 표시되는 것을 확인했다. Supabase 함수 배포/API 실제 호출은 하지 않았다.
+- OpenRouter/Groq/Image 운영 모델은 교체하지 않음. 자동 승인 동작도 정책 승인 대기라 수정하지 않음.
 
 ## 검증 결과 및 배포 상태
 
-- `node --test tests/admin-operations.test.cjs`: 3/3 통과.
-- `node --test tests/admin-ai-settings.test.cjs`: 2/2 통과.
+- `node --test tests/admin-operations.test.cjs tests/admin-ai-settings.test.cjs`: 8/8 통과.
 - `node --check app.js`, `node --check content-automation.js`, `node --check admin-operations.js`: 통과.
 - `git diff --check`: 통과.
 - 브라우저 관리자 쓰기 동작, API 호출, Supabase 런타임/RLS, Edge Function 빌드·배포는 검증하지 않았다.
@@ -98,4 +140,4 @@
 - 실제 역할별 API 호출의 품질/응답시간/무료 quota·요금, 이미지 품질 비교. 실제 호출 승인 전까지 미실행.
 - 관리자 로그인 세션, 실제 메뉴의 live data/모바일 반응형, 비관리자 거부, 실제 RLS 오류 동작.
 - 실제 회원 1,000명 기준 AI 봇 중단 설정, cron의 마지막 실행 로그와 자동 승인된 후보의 실제 현황.
-- `README`와 `CONTENT_GOVERNANCE.md`에는 현재 관리자/Supabase 구조와 맞지 않는 데모·로컬 저장 설명이 남아 있을 가능성이 있어 후속 문서 정합성 확인이 필요하다.
+- `README`와 `CONTENT_GOVERNANCE.md`의 과거 데모 인증·브라우저 저장 설명을 현재 Supabase 코드 경로와 운영 환경 미확인 범위로 정정했다. 초기 주제 편성 예시와 실제 공개 안건 데이터도 분리해 설명한다.
