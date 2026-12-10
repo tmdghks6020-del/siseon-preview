@@ -1171,7 +1171,7 @@ async function handle(request: Request) {
       const textModels: Record<string,string> = {
         openai: 'gpt-6-luna',
         gemini: 'gemini-3.5-flash',
-        exaone: 'k-exaone_v2.5',
+        exaone: 'k-exaone',
         groq: 'openai/gpt-oss-120b',
         openrouter: 'nvidia/nemotron-3.5-lightning:free',
         cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast'

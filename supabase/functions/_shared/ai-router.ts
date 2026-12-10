@@ -3,7 +3,7 @@ export const AI_ORDER = ['exaone', 'groq', 'openai', 'openrouter', 'cloudflare']
 export type Provider = typeof AI_ORDER[number];
 export type Credentials = { apiKey: string; model?: string; accountId?: string };
 export const DEFAULT_MODELS: Record<Provider,string> = {
-  openai: 'gpt-6.2-astra', openrouter: 'openrouter/auto', exaone: 'k-exaone_v2.5',
+  openai: 'gpt-6.2-astra', openrouter: 'openrouter/auto', exaone: 'k-exaone',
   groq: 'openai/gpt-oss-120b', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 };
 export class AiFailure extends Error {

@@ -173,11 +173,11 @@ function renderContent(item) {
 }
 const integrationMeta = {
   openai: { title: 'OpenAI', group: 'site', description: '홍보 이미지 생성에 사용합니다. Gemini 사진 검수가 실패할 때의 예비 검수 API입니다. 연결 테스트는 이미지 한 장을 생성합니다.', fields: [{ name: 'apiKey', label: 'OpenAI API 키', type: 'password', placeholder: '저장한 키는 다시 표시되지 않습니다.' }] },
-  exaone: { title: 'EXAONE', group: 'site', description: '현재 자동 작성 경로에는 포함되지 않습니다. 웹페이지 원문을 별도 수집한 뒤 요약하는 보조 역할에 활용할 수 있습니다.', fields: [{name:'apiKey',label:'EXAONE API 키',type:'password',placeholder:'EXAONE에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'k-exaone_v2.5'}] },
-  gemini: { title: 'Google Gemini', group: 'site', description: '사진 검수 우선 모델로 사용합니다 (gemini-3.5-flash-lite).', fields: [{name:'apiKey',label:'Gemini API 키',type:'password',placeholder:'Google AI Studio에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'gemini-3.5-flash-lite'}] },
-  openrouter: { title: 'OpenRouter', group: 'site', description: '시사 소재 선별·안건/SNS 초안·네이버 블로그 편집의 1순위입니다. 고정 모델: nvidia/nemotron-3-ultra-550b-a55b:free.', fields: [{name:'apiKey',label:'OpenRouter API 키',type:'password',placeholder:'OpenRouter에서 발급한 키'}] },
-  groq: { title: 'Groq', group: 'site', description: 'OpenRouter 요청 실패 시 예비 텍스트 모델입니다. 고정 모델: openai/gpt-oss-120b.', fields: [{name:'apiKey',label:'Groq API 키',type:'password',placeholder:'Groq Console에서 발급한 키'}] },
-  cloudflare: { title: 'Cloudflare Workers AI', group: 'site', description: '연결 정보는 보관하지만 현재 운영 자동전환 경로에서는 사용하지 않습니다.', fields: [{name:'apiKey',label:'Cloudflare API 토큰',type:'password',placeholder:'Workers AI 사용 권한이 있는 토큰'},{name:'accountId',label:'Cloudflare Account ID',type:'text',placeholder:'32자리 Account ID'},{name:'model',label:'텍스트 모델 (선택)',type:'text',placeholder:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'}] },
+  exaone: { title: 'EXAONE', group: 'site', description: '현재 운영 자동 작성 경로에는 포함되지 않습니다. 공식 API 문서의 model ID는 k-exaone이며, 요금 조건은 EXAONE 계정에서 확인하세요.', fields: [{name:'apiKey',label:'EXAONE API 키',type:'password',placeholder:'EXAONE에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'k-exaone'}] },
+  gemini: { title: 'Google Gemini', group: 'site', description: '사진 검수 우선 모델로 사용합니다 (gemini-3.5-flash-lite). 무료 사용량은 제한되며, 무료 tier 요청은 제품 개선에 사용될 수 있습니다.', fields: [{name:'apiKey',label:'Gemini API 키',type:'password',placeholder:'Google AI Studio에서 발급한 키'},{name:'model',label:'모델 (선택)',type:'text',placeholder:'gemini-3.5-flash-lite'}] },
+  openrouter: { title: 'OpenRouter', group: 'site', description: '시사 소재 선별·안건/SNS 초안·네이버 블로그 편집의 1순위입니다. 고정 모델: nvidia/nemotron-3-ultra-550b-a55b:free. 무료 모델 한도와 입력 자료의 데이터 처리 조건을 확인하고 개인정보를 보내지 마세요.', fields: [{name:'apiKey',label:'OpenRouter API 키',type:'password',placeholder:'OpenRouter에서 발급한 키'}] },
+  groq: { title: 'Groq', group: 'site', description: 'OpenRouter 요청 실패 시 예비 텍스트 모델입니다. 고정 모델: openai/gpt-oss-120b. 토큰 사용량에 따라 비용이 발생합니다.', fields: [{name:'apiKey',label:'Groq API 키',type:'password',placeholder:'Groq Console에서 발급한 키'}] },
+  cloudflare: { title: 'Cloudflare Workers AI', group: 'site', description: '연결 정보는 보관하지만 현재 운영 자동전환 경로에서는 사용하지 않습니다. 시험 사용 시 토큰별 요금이 적용됩니다.', fields: [{name:'apiKey',label:'Cloudflare API 토큰',type:'password',placeholder:'Workers AI 사용 권한이 있는 토큰'},{name:'accountId',label:'Cloudflare Account ID',type:'text',placeholder:'32자리 Account ID'},{name:'model',label:'텍스트 모델 (선택)',type:'text',placeholder:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'}] },
   instagram: { title: 'Instagram', group: 'marketing', description: '비즈니스/크리에이터 계정의 게시 권한 토큰과 계정 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 액세스 토큰' }, { name: 'accountId', label: 'Instagram 계정 ID', type: 'text', placeholder: 'Instagram professional account ID' }] },
   facebook: { title: 'Facebook 페이지', group: 'marketing', description: '게시 권한이 있는 Facebook 페이지 토큰과 페이지 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '페이지 액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 페이지 액세스 토큰' }, { name: 'accountId', label: 'Facebook 페이지 ID', type: 'text', placeholder: 'Facebook Page ID' }] }
 };
@@ -203,7 +203,7 @@ async function renderApiSettings() {
       return `<article class="integration-card"><div class="integration-card-head"><div>${connectionLight(row?.status)}<h3>${esc(meta.title)}</h3></div><span class="integration-state ${active ? 'active' : 'inactive'}">${stateLabel}</span></div><p>${esc(meta.description)}</p>${active ? `<small class="integration-account">연결 계정 · ${esc(row.account_label || '연결됨')} · ${tested}</small>` : `<small class="integration-account">${tested}</small>`}${error}<div class="integration-actions"><button type="button" class="table-action" data-integration-action="test" data-provider="${provider}">저장된 정보 테스트</button>${row ? `<button type="button" class="table-action" data-integration-action="disconnect" data-provider="${provider}">연결 해제</button>` : ''}</div><p class="admin-footnote" data-integration-message="${provider}" aria-live="polite"></p><details data-integration-edit="${provider}"${expandedProviders.has(provider) ? ' open' : ''}><summary>${row ? '연결 설정 수정' : '연결 설정'}</summary><form data-integration-form="${provider}">${fields}<div class="integration-actions"><button class="primary-button" type="submit">저장하고 연결 테스트</button></div></form></details></article>`;
     };
     const summary = (providers) => `${providers.filter(provider => statusMap.get(provider)?.status === 'connected').length}/${providers.length} 연결`;
-    const aiProviders = ['exaone', 'groq', 'openai', 'openrouter', 'cloudflare', 'gemini'];
+    const aiProviders = ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'];
     const socialProviders = ['facebook', 'instagram'];
     target.innerHTML = `
       <section class="integration-group">
@@ -216,7 +216,7 @@ async function renderApiSettings() {
           <p><strong>시사 소재·안건/SNS 초안·네이버 블로그 편집</strong> · OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free) → Groq (openai/gpt-oss-120b)</p>
           <p><strong>이미지 생성</strong> · OpenAI API 고정</p>
           <p><strong>사진 검수</strong> · Gemini (gemini-3.5-flash-lite) → OpenAI (gpt-6-luna)</p>
-          <p>자동 전환 경로 테스트는 텍스트 경로의 OpenRouter → Groq 순서로 호출합니다.</p>
+          <p>자동 전환 경로 테스트는 텍스트 경로의 OpenRouter → Groq 순서로 실제 호출합니다. Groq 호출은 사용량에 따라 유료입니다. OpenAI 연결 테스트는 이미지를 생성합니다.</p>
           <div class="integration-actions"><button type="button" class="table-action" data-integration-action="fallback-test">자동 전환 경로 테스트</button></div>
           <p id="aiFallbackTestResult" aria-live="polite"></p>
         </div>
