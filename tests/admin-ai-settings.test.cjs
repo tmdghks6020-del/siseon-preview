@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const source = (file) => readFileSync(path.resolve(__dirname, '..', file), 'utf8');
 const automation = source('content-automation.js');
@@ -9,6 +10,7 @@ const router = source('supabase/functions/_shared/ai-router.ts');
 const contentAdmin = source('supabase/functions/content-admin/index.ts');
 const betaRunner = source('supabase/functions/beta-bot-runner/index.ts');
 const testPage = source('ai-api-test.html');
+const routerRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-router.ts')).href);
 
 test('API settings show every provider and the actual production routes', () => {
   assert.match(automation, /const aiProviders = \['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'\]/);
@@ -38,4 +40,33 @@ test('Gemini image review connection test and production review share one model 
   assert.match(contentAdmin, /const IMAGE_REVIEW_GEMINI_MODEL = 'gemini-3\.5-flash-lite'/);
   assert.match(contentAdmin, /const model = IMAGE_REVIEW_GEMINI_MODEL;/);
   assert.match(contentAdmin, /provider:'gemini',model:IMAGE_REVIEW_GEMINI_MODEL/);
+});
+
+test('AI router falls back from OpenRouter to Groq using only the injected mock transport', async () => {
+  const { routeAi } = await routerRuntime;
+  const requests = [];
+  const recorded = [];
+  const result = await routeAi({ prompt: 'synthetic fixture', maxTokens: 30 }, {
+    order: ['openrouter', 'groq'],
+    load: async (provider) => ({ credentials: {
+      apiKey: `${provider}-test-key`,
+      model: provider === 'openrouter' ? 'nvidia/nemotron-3-ultra-550b-a55b:free' : 'openai/gpt-oss-120b'
+    } }),
+    record: async (provider, error, model) => recorded.push({ provider, failed: Boolean(error), model }),
+    fetcher: async (endpoint, init) => {
+      requests.push({ endpoint, body: JSON.parse(init.body) });
+      if (endpoint.includes('openrouter.ai')) {
+        return new Response(JSON.stringify({ error: { message: 'fixture failure' } }), { status: 429, headers: { 'retry-after': '30' } });
+      }
+      return new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }] }), { status: 200 });
+    },
+    validate: (value) => { if (value.ok !== true) throw new Error('fixture schema mismatch'); }
+  });
+
+  assert.deepEqual(requests.map(({ endpoint }) => new URL(endpoint).hostname), ['openrouter.ai', 'api.groq.com']);
+  assert.deepEqual(result.attempts.map(({ provider, status }) => [provider, status]), [['openrouter', '실패'], ['groq', '성공']]);
+  assert.equal(result.provider, 'groq');
+  assert.deepEqual(recorded.map(({ provider, failed }) => [provider, failed]), [['openrouter', true], ['groq', false]]);
+  assert.equal(requests[0].body.model, 'nvidia/nemotron-3-ultra-550b-a55b:free');
+  assert.equal(requests[1].body.model, 'openai/gpt-oss-120b');
 });
