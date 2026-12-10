@@ -1,7 +1,7 @@
 # 시선 관리자·AI 운영 코드 점검
 
 점검일: 2026-12-10
-대상 기준: 로컬·원격 `main` 커밋 `632864d` (`Align admin operations and project guidance`). GitHub Pages의 공개 라이브 관리자 화면에서 `admin-operations.js?v=admin-save-20261210`, `app.js?v=admin-ops-audit-20261210b`, `content-automation.js?v=admin-ops-audit-20261210b`가 연결된 문서와 일치하고, 운영자 안내 문구가 `Supabase 관리자 권한 확인 완료 · 각 메뉴의 저장 결과 확인`으로 노출됨을 확인했다. 대시보드가 Supabase 운영 데이터를 표시하는 것도 읽기 전용으로 확인했다. GitHub Actions 실행 상세, 배포된 Edge Function, Supabase 설정·마이그레이션 적용 여부는 확인하지 못했다. API 비밀값과 운영 DB 자료는 조회·출력하지 않았다. 라이브 관리자 대시보드의 화면 렌더링만 확인했으며, 이 문서는 전체 런타임 기능 검증이 아닌 소스 근거 기반 점검이다.
+대상 기준: 로컬·원격 `main` 커밋 `7e842c1` (`Document admin audit and moderation RPC draft`). GitHub Actions의 `Deploy GitHub Pages` run `48464842778`이 해당 SHA에서 `success`로 끝났음을 확인했다. GitHub Pages의 공개 라이브 관리자 화면에서 `admin-operations.js?v=admin-save-20261210`, `app.js?v=admin-ops-audit-20261210b`, `content-automation.js?v=admin-ops-audit-20261210b`가 연결된 문서와 일치하고, 운영자 안내 문구가 `Supabase 관리자 권한 확인 완료 · 각 메뉴의 저장 결과 확인`으로 노출됨을 확인했다. 대시보드가 Supabase 운영 데이터를 표시하는 것도 읽기 전용으로 확인했다. API 비밀값과 운영 DB 자료는 조회·출력하지 않았다. 라이브 관리자 대시보드의 화면 렌더링만 확인했으며, 이 문서는 전체 런타임 기능 검증이 아닌 소스 근거 기반 점검이다.
 
 ## 요약
 
@@ -121,8 +121,8 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - `node --check app.js`, `node --check content-automation.js`, `node --check admin-operations.js`: 통과.
 - `git diff --check`: 통과.
 - 브라우저 관리자 쓰기 동작, API 호출, Supabase 런타임/RLS, Edge Function 빌드·배포는 검증하지 않았다.
-- GitHub Actions 실행 상세는 `gh` CLI가 설치되지 않아 확인하지 못했다. 실서비스에서 변경된 캐시 버전의 두 JS 파일이 내려오는 것으로 Pages 반영을 확인했다.
-- 이번 회차 커밋 `632864d`가 `origin/main`과 일치하고 작업 트리가 기존의 미추적 `LAUNCH-REVIEW.md`, `supabase/.temp/` 외에는 깨끗함을 확인했다. 라이브 화면에서 세 최신 스크립트 URL과 관리자 안내 문구, Supabase 운영 지표 렌더링을 확인했다. 관리자 메뉴의 쓰기 버튼·실제 API 호출·모바일 레이아웃을 실행하거나 변경하지 않았다.
+- GitHub Actions run `48464842778` for `7e842c1` completed successfully (2026-12-10 03:30 UTC); the preceding app change run `48464031058` for `632864d` also succeeded. Live site reload served the three current JS cache URLs and the updated admin guidance; dashboard rendering was checked read-only. Admin mutation controls, actual API calls, and mobile viewport were not exercised.
+- `origin/main` is at `7e842c1`. The working tree contains only pre-existing untracked `LAUNCH-REVIEW.md` and `supabase/.temp/`, which were not staged or modified.
 - 공개 운영 로그에 2026-12-07 출시 점검/정리 작업 문구와 테스트 대상 ID가 들어간 이전 기록이 노출되는 것을 조회 중 확인했다. 이번 점검에서 해당 변경을 만들거나 조치하지 않았다. 실제 데이터 변경 기록인지, 테스트 표식이 붙은 로그 데이터인지는 증거만으로 구분할 수 없어 운영자가 출처·대상 레코드와 승인 기록을 대조해야 한다.
 - Supabase Edge Function 소스의 EXAONE 모델 ID 정정은 GitHub에 반영했지만, 별도 함수 배포는 실행하지 않았다. 새 함수 버전 적용에는 Supabase 함수 배포 승인이 필요하다.
 
@@ -137,7 +137,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 
 ## 현재 미검증
 
-- GitHub Actions 실행 상세와 Deno Edge Functions의 실제 배포 버전.
+- Deno Edge Functions의 실제 배포 버전. GitHub Pages Action is verified; it does not deploy Supabase Edge Functions.
 - Supabase production migration history/RLS 실제 적용·시크릿 존재 여부·integration_connections의 상태값. 비밀값은 확인하지 않음.
 - 실제 역할별 API 호출의 품질/응답시간/무료 quota·요금, 이미지 품질 비교. 실제 호출 승인 전까지 미실행.
 - 관리자 로그인 세션, 실제 메뉴의 live data/모바일 반응형, 비관리자 거부, 실제 RLS 오류 동작.
