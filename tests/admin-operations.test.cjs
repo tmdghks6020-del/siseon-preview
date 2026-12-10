@@ -41,6 +41,11 @@ test('admin inbox and proposal writes request a saved row before local commit', 
   assert.match(app, /topic_suggestions'\)\.update\(\{status:'rejected',review_note:[\s\S]{0,150}?\.select\('id'\)\.single\(\)/);
 });
 
+test('admin inbox never substitutes a made-up demo message when the saved body is missing', () => {
+  assert.match(app, /escapeAdminHtml\(item\.message\s*\|\|\s*'상세 내용이 저장되지 않은 문의입니다\. 추가 확인이 필요합니다\.'\)/);
+  assert.doesNotMatch(app, /기존 시연 문의의 상세 본문입니다\./);
+});
+
 test('discussion management awaits Supabase before changing local status', () => {
   const issueWrite = app.indexOf("const update=await memberAuth.from('issue_posts')");
   const issueLocalCommit = app.indexOf('adminOperations.hiddenDiscussionPosts =', issueWrite);
