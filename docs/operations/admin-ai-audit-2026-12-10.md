@@ -168,3 +168,11 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 실제 회원 1,000명 기준 AI 봇 중단 설정, cron의 마지막 실행 로그와 자동 승인된 후보의 실제 현황.
 - 2026-12-07 출시 점검·정리 운영 기록이 실제 조치와 어떻게 대응되는지, 테스트 표시가 필요한지.
 - `README`와 `CONTENT_GOVERNANCE.md`의 과거 데모 인증·브라우저 저장 설명을 현재 Supabase 코드 경로와 운영 환경 미확인 범위로 정정했다. 초기 주제 편성 예시와 실제 공개 안건 데이터도 분리해 설명한다.
+
+## 후속 점검 — 2026-12-10
+
+- 관리자 문의 화면은 저장된 본문이 없는 행에 `기존 시연 문의의 상세 본문입니다.`를 표시하고 있었다. 이는 실제 문의 본문으로 오인될 수 있어 `상세 내용이 저장되지 않은 문의입니다. 추가 확인이 필요합니다.`로 변경했다. 누락 메시지가 임의의 시연 데이터로 대체되지 않는 회귀 테스트를 추가했다.
+- 커밋 `590545e`를 `main`에 push했으며 GitHub Actions run `48466673488` (`Deploy GitHub Pages`)가 `completed / success`로 종료됐다. `https://siseontalk.com/app.js`는 HTTP 200을 반환했고, 새 안내 문구 포함 및 이전 시연 문구 부재를 확인했다.
+- 읽기 전용으로 라이브 관리자 대시보드에 접근해 Supabase 관리자 권한 확인 표시와 메뉴별 데이터 연결 상태를 확인했다. 개인별 운영 기록은 더 열람하거나 복사하지 않았다. 이는 관리자 로그인·대시보드 일부의 현재 상태만 증명하며 모든 메뉴의 CRUD/RLS 동작을 검증한 것은 아니다.
+- `node --test tests/admin-operations.test.cjs tests/admin-ai-settings.test.cjs`: 9/9 통과. `node --check` 3개 JS 파일과 `git diff --check` 통과.
+- 작업 브랜치는 `main`과 `origin/main`이 일치한다. 기존 미추적 `LAUNCH-REVIEW.md`, `supabase/.temp/`는 변경하지 않았다.
