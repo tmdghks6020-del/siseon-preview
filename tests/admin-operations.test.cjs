@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
 const { persistBeforeCommit } = require('../admin-operations.js');
+const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 
 test('failed server save leaves local state and audit untouched', async () => {
   const calls = [];
@@ -30,4 +33,29 @@ test('Supabase error result blocks local state and audit', async () => {
     audit: () => calls.push('audit')
   }), /policy denied/);
   assert.deepEqual(calls, []);
+});
+
+test('admin inbox and proposal writes request a saved row before local commit', () => {
+  assert.match(app, /persistBeforeCommit\([\s\S]{0,300}?memberAuth\.from\(table\)\.update\([\s\S]{0,180}?\.select\('id'\)\.single\(\)/);
+  assert.match(app, /topic_suggestions'\)\.update\(\{status:'approved'\}\)[\s\S]{0,120}?\.select\('id'\)\.single\(\)/);
+  assert.match(app, /topic_suggestions'\)\.update\(\{status:'rejected',review_note:[\s\S]{0,150}?\.select\('id'\)\.single\(\)/);
+});
+
+test('discussion management awaits Supabase before changing local status', () => {
+  const issueWrite = app.indexOf("const update=await memberAuth.from('issue_posts')");
+  const issueLocalCommit = app.indexOf('adminOperations.hiddenDiscussionPosts =', issueWrite);
+  const talkWrite = app.indexOf("memberAuth.from('open_talk_posts').update({status:hidden?'hidden':'published'})");
+  const talkLocalCommit = app.indexOf("post.status = hidden ? '숨김' : '공개'", talkWrite);
+  assert.ok(issueWrite >= 0 && issueLocalCommit > issueWrite, 'issue post state commits after its awaited Supabase update');
+  assert.match(app.slice(issueWrite, issueLocalCommit), /if\(update\.error\)[\s\S]{0,100}?return/);
+  assert.ok(talkWrite >= 0 && talkLocalCommit > talkWrite, 'open talk state commits after its awaited Supabase update');
+  assert.match(app.slice(talkWrite, talkLocalCommit), /if\(error\)[\s\S]{0,100}?return/);
+});
+
+test('member moderation and role changes verify a returned row', () => {
+  assert.equal((app.match(/\.select\('user_id'\)\.single\(\)/g) || []).length, 3);
+  assert.match(app, /member_profiles'\)\.select\('user_id,nickname,status,trust_level,created_at',\{count:'exact'\}\)/);
+  assert.match(app, /memberTotalCount=queries\[0\]\.count \?\? members\.length/);
+  assert.match(app, /id="memberStatusFilter"><option>전체<\/option><option>정상<\/option><option>주의<\/option><option>7일 정지<\/option><option>탈퇴<\/option>/);
+  assert.match(app, /\['주의','7일 정지'\]\.includes\(m\.status\)/);
 });

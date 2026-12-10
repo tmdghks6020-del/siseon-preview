@@ -38,31 +38,32 @@
 **Interfaces:**
 - Produces: `window.SISEON_ADMIN_OPERATIONS.persistBeforeCommit({persist, commit, audit})`, 실패를 호출자에 전달하고 서버 저장 확인 후 commit/audit를 실행.
 
-- [ ] 실패 경로 회귀 테스트를 먼저 작성하고 실패 확인.
-- [ ] 저장 거부 시 `commit`과 `audit`이 호출되지 않는지 검사.
-- [ ] 성공 시 `persist` 완료 후 `commit`, `audit` 순서를 검사.
-- [ ] 문의·제휴·제안 업데이트를 저장 우선으로 변경하고 오류 토스트를 표시.
-- [ ] discussion management 실패 시 보고서/로컬 상태를 건드리지 않는지 검증.
-- [ ] node built-in tests와 JS syntax 검사 실행.
+- [x] 실패 경로 회귀 테스트를 먼저 작성하고 실패 확인.
+- [x] 저장 거부 시 `commit`과 `audit`이 호출되지 않는지 검사.
+- [x] 성공 시 `persist` 완료 후 `commit`, `audit` 순서를 검사.
+- [x] 문의·제휴·제안 업데이트를 저장 우선으로 변경하고 오류 토스트를 표시.
+- [x] discussion management 실패 시 보고서/로컬 상태를 건드리지 않음을 코드 경로 테스트로 확인.
+- [x] 회원 상태·역할 업데이트에서 서버 반환 행을 확인하고 대시보드 회원 총계를 exact count로 바꿈.
+- [x] node built-in tests와 JS syntax 검사 실행: 현재 8/8 테스트 통과.
 
 ### Task 2: AI와 관리자 점검 결과 문서화
 
 **Files:**
 - Create: `docs/operations/admin-ai-audit-2026-12-10.md`
 
-- [ ] 모든 관리자 메뉴·핵심 동작·Supabase 테이블/RPC·권한 근거를 상태와 심각도로 정리.
-- [ ] AI 요청 경로별 공급자/모델/실행 조건/비용·무료 위험/외부 전송/대체 동작을 정리.
-- [ ] 공개 공급자 사양 출처와 확인 날짜를 기록하고, 성능 결론과 사양상 추론을 분리.
-- [ ] 오프라인 고정 사례용 채점 기준을 제시하고 실모델 API 호출은 승인 대기로 표시.
-- [ ] GitHub/Supabase 런타임 미확인 범위와 운영 절차·정책 결정 대상을 명시.
+- [x] 모든 관리자 메뉴·핵심 동작·Supabase 테이블/RPC·권한 근거를 상태와 심각도로 정리.
+- [x] AI 요청 경로별 공급자/모델/실행 조건/비용·무료 위험/외부 전송/대체 동작을 정리.
+- [x] 공개 공급자 사양 출처와 확인 날짜를 기록하고, 성능 결론과 사양상 추론을 분리.
+- [x] 오프라인 고정 사례용 채점 기준을 제시하고 실모델 API 호출은 승인 대기로 표시.
+- [x] GitHub/Supabase 런타임 미확인 범위와 운영 절차·정책 결정 대상을 명시.
 
 ### Task 3: 배포 전후 안전 검증
 
 **Files:**
 - Modify only if needed: findings from Tasks 1–2.
 
-- [ ] 변경된 파일 및 검증 결과를 재확인.
-- [ ] GitHub 원격과 Pages workflow 상태를 확인; 네트워크가 복구되지 않으면 push/deploy를 완료로 주장하지 않고 필요한 절차를 보고.
-- [ ] 배포 가능하면 승인된 client changes만 배포; Supabase migration/function deploy는 승인 전 실행하지 않음.
-- [ ] 실제 운영 데이터 쓰기·실제 AI 호출 없이 배포 화면 및 읽기 동작을 검증.
-- [ ] 남은 원자 DB 변경/모델 벤치마크/정책 결정 작업을 별도 승인 대기 목록으로 보고.
+- [x] 변경 파일, 코드 경로 테스트와 정적 검증을 재확인.
+- [x] Pages 변경이 라이브 사이트에 반영된 것을 공개 JS 캐시 버전으로 확인; GitHub Actions run 상세는 CLI 미설치로 미확인.
+- [ ] 이번 회차 client changes를 push하고 재배포 화면 확인; Supabase migration/function deploy는 승인 전 실행하지 않음.
+- [ ] 실제 운영 데이터 쓰기·실제 AI 호출 없이 새 변경의 배포 화면 및 읽기 동작을 검증.
+- [x] 원자 DB 변경/모델 벤치마크/자동 공개 정책을 승인 대기 목록으로 보고.
