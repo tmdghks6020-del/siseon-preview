@@ -1,7 +1,7 @@
 # 시선 관리자·AI 운영 코드 점검
 
 점검일: 2026-12-10
-대상 기준: 로컬·원격 `main` 커밋 `7e842c1` (`Document admin audit and moderation RPC draft`). GitHub Actions의 `Deploy GitHub Pages` run `48464842778`이 해당 SHA에서 `success`로 끝났음을 확인했다. GitHub Pages의 공개 라이브 관리자 화면에서 `admin-operations.js?v=admin-save-20261210`, `app.js?v=admin-ops-audit-20261210b`, `content-automation.js?v=admin-ops-audit-20261210b`가 연결된 문서와 일치하고, 운영자 안내 문구가 `Supabase 관리자 권한 확인 완료 · 각 메뉴의 저장 결과 확인`으로 노출됨을 확인했다. 대시보드가 Supabase 운영 데이터를 표시하는 것도 읽기 전용으로 확인했다. API 비밀값과 운영 DB 자료는 조회·출력하지 않았다. 라이브 관리자 대시보드의 화면 렌더링만 확인했으며, 이 문서는 전체 런타임 기능 검증이 아닌 소스 근거 기반 점검이다.
+점검 기준 리비전: `e5fd792` (`Record admin mobile verification`). GitHub Actions의 Pages run `48465378385`가 해당 리비전에서 성공했다. GitHub Pages 라이브 관리자 화면에서 현재 JS 캐시 주소, 운영자 안내 문구, Supabase 대시보드 렌더링을 읽기 전용으로 확인했다. 이 탭에서 캡처된 브라우저 콘솔 오류는 0건이었다. 대시보드와 한 가지 모바일 크기만 직접 확인했으며, 관리자 전체 기능의 런타임 검증은 아니다. API 비밀값은 조회하지 않았고, 필요한 운영 데이터만 화면에서 열람했다.
 
 ## 요약
 
@@ -77,6 +77,12 @@
 | 제휴 문의 | 수정됨 | 최대 1,000건, 페이지 이동 없음. 내부 검토 메모/상태 서버 저장 오류 확인 추가. 실제 이메일 회신·CRM 연결은 없음 | 중 |
 | 운영 기록 | 수정 필요 | 최신 200 DB 행으로 제한. UI/CSV는 현재 브라우저가 불러온 기록만 내보냄; “전체” 내역이라는 보장 없음. 비동기 감사 로그 쓰기는 오류 시 콘솔 경고만 발생, 본 작업에서 원자 로그는 다루지 않음 | 높음 |
 
+### 권한 경계 코드 검토
+
+- 브라우저에서 `showAdminView()`는 `isVerifiedAdmin`이 아니면 로그인 대화상자만 열고 관리자 콘텐츠를 렌더링하지 않는다 (`app.js`).
+- 관리자 UI의 인증 이벤트는 `content-automation.js`가 `content-admin` Edge Function의 관리자 목록 요청이 성공한 뒤에만 dispatch한다. Edge Function `requireAdmin()`은 전달된 Supabase 사용자 토큰을 검증하고 `user_roles.role='admin'`을 확인한다.
+- 이는 현재 배포 소스의 코드 검토 결과다. 별도 비관리자 계정으로 라이브 화면을 실행하거나 RLS 우회를 시도하지 않았으므로 운영 프로젝트의 실제 권한·migration 적용 증거는 아니다.
+
 ### 메뉴별 데이터·권한 경로 (저장소 기준)
 
 앱 클라이언트는 Supabase Auth 세션을 사용하고, Edge Function 관리자 요청은 `user_roles.role='admin'`을 검사한다. 직접 테이블 쿼리의 RLS는 `is_siseon_admin()` 정책에 기대며 실제 운영 프로젝트에 migration이 적용됐는지는 별도 확인이 필요하다.
@@ -121,9 +127,10 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - `node --check app.js`, `node --check content-automation.js`, `node --check admin-operations.js`: 통과.
 - `git diff --check`: 통과.
 - 브라우저 관리자 쓰기 동작, API 호출, Supabase 런타임/RLS, Edge Function 빌드·배포는 검증하지 않았다.
-- GitHub Actions runs `48464842778` (`7e842c1`), `48464031058` (`632864d`), and `48465096508` (`c766a85`) all completed successfully. Live site reload served the three current JS cache URLs and updated admin guidance; dashboard rendering was checked read-only. Admin mutation controls and actual API calls were not exercised.
+- GitHub Actions runs `48464031058` (`632864d`), `48464842778` (`7e842c1`), `48465096508` (`c766a85`), and `48465378385` (`e5fd792`) all completed successfully. Live site reload served the three current JS cache URLs and updated admin guidance; dashboard rendering was checked read-only. Admin mutation controls and actual API calls were not exercised.
 - A 390×844 live admin dashboard viewport check found no document-level horizontal overflow; KPI cards reflow to two columns and the wide admin menu uses a horizontally scrollable strip. This checks the dashboard only; individual menu forms and narrow-device touch flows remain unverified. The temporary viewport override was reset.
-- `origin/main` is at `7e842c1`. The working tree contains only pre-existing untracked `LAUNCH-REVIEW.md` and `supabase/.temp/`, which were not staged or modified.
+- At this audit revision, `origin/main` is at `e5fd792`. The working tree contains only pre-existing untracked `LAUNCH-REVIEW.md` and `supabase/.temp/`, which were not staged or modified.
+- The live `content-admin` Edge Function endpoint returned HTTP 200 to an unauthenticated CORS `OPTIONS` preflight with no request body; response advertised `POST, OPTIONS` and `Access-Control-Allow-Origin: *`. This confirms a deployed endpoint is reachable, not the function revision, secret presence, database migration state, or authorization behavior. CORS is not an access control; server-side admin verification remains required. No operational rows or function actions were requested.
 - 공개 운영 로그에 2026-12-07 출시 점검/정리 작업 문구와 테스트 대상 ID가 들어간 이전 기록이 노출되는 것을 조회 중 확인했다. 이번 점검에서 해당 변경을 만들거나 조치하지 않았다. 실제 데이터 변경 기록인지, 테스트 표식이 붙은 로그 데이터인지는 증거만으로 구분할 수 없어 운영자가 출처·대상 레코드와 승인 기록을 대조해야 한다.
 - Supabase Edge Function 소스의 EXAONE 모델 ID 정정은 GitHub에 반영했지만, 별도 함수 배포는 실행하지 않았다. 새 함수 버전 적용에는 Supabase 함수 배포 승인이 필요하다.
 
@@ -138,7 +145,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 
 ## 현재 미검증
 
-- Deno Edge Functions의 실제 배포 버전. GitHub Pages Action is verified; it does not deploy Supabase Edge Functions.
+- Deno Edge Functions의 실제 배포 버전. `content-admin`의 public preflight responds, but its deployed revision and other Edge Function versions are unknown. GitHub Pages Action is separate and does not deploy Supabase Edge Functions.
 - Supabase production migration history/RLS 실제 적용·시크릿 존재 여부·integration_connections의 상태값. 비밀값은 확인하지 않음.
 - 실제 역할별 API 호출의 품질/응답시간/무료 quota·요금, 이미지 품질 비교. 실제 호출 승인 전까지 미실행.
 - 관리자 로그인 세션, 실제 메뉴의 live data/모바일 반응형, 비관리자 거부, 실제 RLS 오류 동작.
