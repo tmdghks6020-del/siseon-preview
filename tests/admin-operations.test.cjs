@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { persistBeforeCommit, normalizeAdminComments } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
+const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 
 test('failed server save leaves local state and audit untouched', async () => {
   const calls = [];
@@ -43,6 +44,11 @@ test('admin comment query errors remain distinguishable from a legitimately empt
   assert.match(app, /const commentsAvailable = Array\.isArray\(item\.comments\)/);
   assert.match(app, /댓글 확인 불가/);
   assert.match(app, /댓글을 불러오지 못했습니다\. 새로고침 후 다시 확인해 주세요\./);
+});
+
+test('admin script changes use fresh browser cache keys', () => {
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-comments-20261210/);
+  assert.match(indexHtml, /app\.js\?v=admin-comments-20261210/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {

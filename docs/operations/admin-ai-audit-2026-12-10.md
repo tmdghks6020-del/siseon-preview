@@ -178,6 +178,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 작업 브랜치는 `main`과 `origin/main`이 일치한다. 기존 미추적 `LAUNCH-REVIEW.md`, `supabase/.temp/`는 변경하지 않았다.
 - 라우팅 소스를 대조해 콘텐츠 자동화와 베타 봇 양쪽이 OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Groq `openai/gpt-oss-120b` 순서를 명시하는 것을 확인했다. 관리자 UI의 경로 안내와 Edge Function 상수의 일치를 회귀 테스트에 추가했다.
 - Gemini 이미지 검수 연결 확인과 운영 검수는 같은 `gemini-3.5-flash-lite` 모델 ID를 쓰지만, 연결 확인에 리터럴이 중복돼 있었다. 연결 확인도 `IMAGE_REVIEW_GEMINI_MODEL` 상수를 사용하도록 정리하고, 양 경로가 같은 모델을 사용하는지 테스트했다. 모델 동작은 바꾸지 않았다.
-- 후속 테스트 결과: `node --test tests/admin-operations.test.cjs tests/admin-ai-settings.test.cjs` 13/13 통과. mock `fetcher`로 OpenRouter 429 실패 뒤 Groq 성공, 모델 ID, 시도 이력 저장을 실행 검증했다. 외부 요청은 발생시키지 않았다. `node --check` 3개 JS 파일 및 `git diff --check` 통과. 이 환경에 Deno CLI가 없어 Edge Function TypeScript 컴파일은 확인하지 못했다.
+- 후속 테스트 결과: `node --test tests/admin-operations.test.cjs tests/admin-ai-settings.test.cjs` 14/14 통과. mock `fetcher`로 OpenRouter 429 실패 뒤 Groq 성공, 모델 ID, 시도 이력 저장을 실행 검증했다. 외부 요청은 발생시키지 않았다. `node --check` 3개 JS 파일 및 `git diff --check` 통과. 이 환경에 Deno CLI가 없어 Edge Function TypeScript 컴파일은 확인하지 못했다.
 - 이 변경은 Edge Function 소스의 동일 모델 상수화와 테스트만 포함해 Supabase 함수 재배포를 하지 않았다. 실제 배포 버전·API 연결 상태·벤치마크는 여전히 미확인이고, 외부 모델 호출도 실행하지 않았다.
 - `refreshAdminOperations()`의 자유게시판 댓글 조회는 응답 오류를 무시해 실패를 “댓글 없음”으로 표시할 수 있었다. 실패를 `comments=null` 상태로 분리하고, 관리자 화면에는 “댓글 확인 불가”와 다시 확인 안내를 보여주도록 변경했다. 실제 빈 배열은 계속 “등록된 댓글이 없습니다.”로 표시한다. 세 경우(조회 실패/정상 빈 목록/댓글 존재)의 회귀 테스트를 추가했다.
+- 자유게시판 댓글 상태 변경 뒤 브라우저 캐시가 이전 관리자 스크립트를 재사용하지 않도록 `admin-operations.js`와 `app.js` 버전 키를 `admin-comments-20261210`으로 갱신하고 이를 검사하는 회귀 테스트를 추가했다. 커밋 `1a450a8`의 Pages run `48468436568`는 성공했다.
