@@ -1,8 +1,8 @@
 # 시선 관리자·AI 운영 코드 점검
 
 점검일: 2026-12-10
-대상 기준: 로컬 저장소 `main`의 `ac40dc3` 및 이번 작업의 미커밋 수정
-실제 GitHub `main`, 배포된 Edge Function, Supabase 설정·마이그레이션 적용 여부는 네트워크/DNS 연결 실패로 확인하지 못했다. API 비밀값과 운영 DB 자료는 열거나 출력하지 않았다. 이 문서는 런타임 점검 결과가 아니라 소스 근거를 바탕으로 한 코드 점검이다.
+대상 기준: 로컬 `main` 기준 `ac40dc3`; 변경 커밋 `6b4ed3c`를 GitHub `main`에 푸시.
+라이브 사이트에서 새 캐시 버전의 `admin-operations.js`와 `app.js`가 제공되는 것을 확인했다. Actions 실행 상세와 배포된 Edge Function, Supabase 설정·마이그레이션 적용 여부는 확인하지 못했다. API 비밀값과 운영 DB 자료는 열거나 출력하지 않았다. 이 문서는 런타임 점검 결과가 아니라 소스 근거를 바탕으로 한 코드 점검이다.
 
 ## 요약
 
@@ -71,7 +71,7 @@
 - EXAONE 시험용 모델명을 공식 API 문서의 `k-exaone`으로 정정. 기본 router, 관리자 모델 비교 테이블, 역할 시험 선택을 같은 ID로 맞춤.
 - API 설정 목록 순서를 실제 텍스트/검수/이미지 경로에 맞추고, 무료 tier 제한·유료 fallback·개인정보 전송 위험과 시험 호출 비용을 화면에 표시.
 - `docs/superpowers/plans/...`에서 합의된 최소 수정만 수행. OpenRouter/Groq/Image 경로의 실제 모델은 변경하지 않음.
-- 이번 수정은 공개 저장소 배포 전 상태다. `git diff --check`, JavaScript 구문 검사, 오프라인 회귀 테스트 5개를 통과했다. `git ls-remote origin refs/heads/main`은 `github.com` DNS 조회 실패로 중단되어 원격 SHA 확인과 push/Pages 배포를 진행하지 못했다. Supabase 함수 배포/API 실제 호출은 하지 않았다.
+- `git diff --check`, JavaScript 구문 검사, 오프라인 회귀 테스트 5개를 통과한 뒤 `6b4ed3c`를 `main`에 푸시했다. 라이브 관리 경로를 새로고침해 변경된 캐시 버전 스크립트가 제공되고, 로그아웃 시 관리자 로그인 화면이 표시되는 것을 확인했다. Supabase 함수 배포/API 실제 호출은 하지 않았다.
 
 ## 검증 결과 및 배포 상태
 
@@ -80,7 +80,8 @@
 - `node --check app.js`, `node --check content-automation.js`, `node --check admin-operations.js`: 통과.
 - `git diff --check`: 통과.
 - 브라우저 관리자 쓰기 동작, API 호출, Supabase 런타임/RLS, Edge Function 빌드·배포는 검증하지 않았다.
-- 배포 대기: 원격 연결 복구 후 변경사항을 재검토하고, 승인된 Pages 코드만 GitHub에 push하여 Actions 결과와 실서비스 화면을 확인한다. Edge Function의 EXAONE 모델 ID 수정은 별도 Supabase 함수 배포 승인을 받은 뒤 적용해야 한다.
+- GitHub Actions 실행 상세는 `gh` CLI가 설치되지 않아 확인하지 못했다. 실서비스에서 변경된 캐시 버전의 두 JS 파일이 내려오는 것으로 Pages 반영을 확인했다.
+- Supabase Edge Function 소스의 EXAONE 모델 ID 정정은 GitHub에 반영했지만, 별도 함수 배포는 실행하지 않았다. 새 함수 버전 적용에는 Supabase 함수 배포 승인이 필요하다.
 
 ## 운영 준비도와 승인 필요
 
@@ -92,7 +93,7 @@
 
 ## 현재 미검증
 
-- GitHub 원격 최신 SHA 및 Actions 실행/Pages URL, Deno Edge Functions의 실제 배포 버전.
+- GitHub Actions 실행 상세와 Deno Edge Functions의 실제 배포 버전.
 - Supabase production migration history/RLS 실제 적용·시크릿 존재 여부·integration_connections의 상태값. 비밀값은 확인하지 않음.
 - 실제 역할별 API 호출의 품질/응답시간/무료 quota·요금, 이미지 품질 비교. 실제 호출 승인 전까지 미실행.
 - 관리자 로그인 세션, 실제 메뉴의 live data/모바일 반응형, 비관리자 거부, 실제 RLS 오류 동작.
