@@ -64,6 +64,6 @@
 
 - [x] 변경 파일, 코드 경로 테스트와 정적 검증을 재확인.
 - [x] Pages 변경이 라이브 사이트에 반영된 것을 공개 JS 캐시 버전으로 확인; GitHub Actions run 상세는 CLI 미설치로 미확인.
-- [ ] 이번 회차 client changes를 push하고 재배포 화면 확인; Supabase migration/function deploy는 승인 전 실행하지 않음.
-- [ ] 실제 운영 데이터 쓰기·실제 AI 호출 없이 새 변경의 배포 화면 및 읽기 동작을 검증.
+- [x] 이번 회차 client changes를 `632864d`로 push하고 라이브 관리자 화면에서 세 스크립트 cache URL과 배너를 확인; Supabase migration/function deploy는 실행하지 않음.
+- [x] 실제 운영 데이터 쓰기·실제 AI 호출 없이 배포 화면과 읽기 전용 대시보드 렌더링을 확인.
 - [x] 원자 DB 변경/모델 벤치마크/자동 공개 정책을 승인 대기 목록으로 보고.
