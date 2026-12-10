@@ -121,7 +121,8 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - `node --check app.js`, `node --check content-automation.js`, `node --check admin-operations.js`: 통과.
 - `git diff --check`: 통과.
 - 브라우저 관리자 쓰기 동작, API 호출, Supabase 런타임/RLS, Edge Function 빌드·배포는 검증하지 않았다.
-- GitHub Actions run `48464842778` for `7e842c1` completed successfully (2026-12-10 03:30 UTC); the preceding app change run `48464031058` for `632864d` also succeeded. Live site reload served the three current JS cache URLs and the updated admin guidance; dashboard rendering was checked read-only. Admin mutation controls, actual API calls, and mobile viewport were not exercised.
+- GitHub Actions runs `48464842778` (`7e842c1`), `48464031058` (`632864d`), and `48465096508` (`c766a85`) all completed successfully. Live site reload served the three current JS cache URLs and updated admin guidance; dashboard rendering was checked read-only. Admin mutation controls and actual API calls were not exercised.
+- A 390×844 live admin dashboard viewport check found no document-level horizontal overflow; KPI cards reflow to two columns and the wide admin menu uses a horizontally scrollable strip. This checks the dashboard only; individual menu forms and narrow-device touch flows remain unverified. The temporary viewport override was reset.
 - `origin/main` is at `7e842c1`. The working tree contains only pre-existing untracked `LAUNCH-REVIEW.md` and `supabase/.temp/`, which were not staged or modified.
 - 공개 운영 로그에 2026-12-07 출시 점검/정리 작업 문구와 테스트 대상 ID가 들어간 이전 기록이 노출되는 것을 조회 중 확인했다. 이번 점검에서 해당 변경을 만들거나 조치하지 않았다. 실제 데이터 변경 기록인지, 테스트 표식이 붙은 로그 데이터인지는 증거만으로 구분할 수 없어 운영자가 출처·대상 레코드와 승인 기록을 대조해야 한다.
 - Supabase Edge Function 소스의 EXAONE 모델 ID 정정은 GitHub에 반영했지만, 별도 함수 배포는 실행하지 않았다. 새 함수 버전 적용에는 Supabase 함수 배포 승인이 필요하다.
