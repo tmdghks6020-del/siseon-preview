@@ -205,7 +205,7 @@ async function checkIntegration(provider: string, credentials: {apiKey?:string;m
     return { accountLabel: `OpenAI 이미지 · ${payload.model}`, accountId: '' };
   }
   if (provider === 'gemini') {
-    const model = 'gemini-3.5-flash-lite';
+    const model = IMAGE_REVIEW_GEMINI_MODEL;
     if (!credentials.apiKey || !/^gemini-[a-z0-9.-]+$/.test(model)) throw new Error('Gemini API 키와 모델 ID를 확인해 주세요.');
     const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
       method:'POST', headers:{'content-type':'application/json','x-goog-api-key':credentials.apiKey},

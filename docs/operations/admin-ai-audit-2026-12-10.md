@@ -176,3 +176,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 읽기 전용으로 라이브 관리자 대시보드에 접근해 Supabase 관리자 권한 확인 표시와 메뉴별 데이터 연결 상태를 확인했다. 개인별 운영 기록은 더 열람하거나 복사하지 않았다. 이는 관리자 로그인·대시보드 일부의 현재 상태만 증명하며 모든 메뉴의 CRUD/RLS 동작을 검증한 것은 아니다.
 - `node --test tests/admin-operations.test.cjs tests/admin-ai-settings.test.cjs`: 9/9 통과. `node --check` 3개 JS 파일과 `git diff --check` 통과.
 - 작업 브랜치는 `main`과 `origin/main`이 일치한다. 기존 미추적 `LAUNCH-REVIEW.md`, `supabase/.temp/`는 변경하지 않았다.
+- 라우팅 소스를 대조해 콘텐츠 자동화와 베타 봇 양쪽이 OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Groq `openai/gpt-oss-120b` 순서를 명시하는 것을 확인했다. 관리자 UI의 경로 안내와 Edge Function 상수의 일치를 회귀 테스트에 추가했다.
+- Gemini 이미지 검수 연결 확인과 운영 검수는 같은 `gemini-3.5-flash-lite` 모델 ID를 쓰지만, 연결 확인에 리터럴이 중복돼 있었다. 연결 확인도 `IMAGE_REVIEW_GEMINI_MODEL` 상수를 사용하도록 정리하고, 양 경로가 같은 모델을 사용하는지 테스트했다. 모델 동작은 바꾸지 않았다.
+- 후속 테스트 결과: `node --test tests/admin-operations.test.cjs tests/admin-ai-settings.test.cjs` 11/11 통과. `node --check` 3개 JS 파일 및 `git diff --check` 통과. 이 환경에 Deno CLI가 없어 Edge Function TypeScript 컴파일은 확인하지 못했다.
+- 이 변경은 Edge Function 소스의 동일 모델 상수화와 테스트만 포함해 Supabase 함수 재배포를 하지 않았다. 실제 배포 버전·API 연결 상태·벤치마크는 여전히 미확인이고, 외부 모델 호출도 실행하지 않았다.
