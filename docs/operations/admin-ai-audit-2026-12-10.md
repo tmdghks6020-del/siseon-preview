@@ -360,3 +360,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 공식 문서 조회(2026-12-11): Groq `openai/gpt-oss-120b`의 공개 Developer 단가는 입력 $0.15/1M 토큰, 출력 $0.60/1M 토큰이며 Free tier에는 별도 제한이 있다. Cloudflare Workers AI는 하루 10,000 Neurons 무료 할당량, Paid 플랜에서 초과분 $0.011/1,000 Neurons로 안내한다. OpenRouter의 `:free` 모델은 계정 기준 분당 20회·일 50회 한도이며 실패 요청도 일일 한도에 포함된다. Google Gemini API 표준 무료 tier는 제공되지만 무료 요청 입력은 제품 개선에 사용될 수 있다고 표기한다.
 - 앱에 저장된 계정이 어느 요금제인지, 실제 과금/크레딧이 있었는지는 비밀값을 읽지 않고 앱만으로 확정할 수 없다. 현재 AI 로그의 비용 칸도 청구 원장과 대조되지 않은 추정치다. 이 차이를 관리 화면의 사용량 설명에 추가했다.
 - 참고: [Groq GPT-OSS 120B 가격](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Cloudflare Workers AI 가격](https://developers.cloudflare.com/workers-ai/platform/pricing/), [OpenRouter 가격·무료 호출 한도](https://openrouter.ai/pricing), [Gemini API 가격](https://ai.google.dev/gemini-api/docs/pricing).
+
+## 관리자 게시글 조치와 감사 기록 원자 처리 준비 — 2026-12-11
+
+- 관리자 메뉴의 신고함뿐 아니라 `이슈 토론 글`과 `자유게시판 관리`에도 별도 게시글 조치 경로가 있었다. 이 경로는 게시글 상태를 저장한 다음 별도 요청으로 감사 기록을 넣어, 감사 insert 실패 시 상태 변경과 기록이 어긋날 수 있었다. 또 신고가 미처리인 글을 신고함 밖에서 먼저 조치할 수도 있었다.
+- `admin_moderate_post` 로컬 migration 초안은 신고가 있는 조치의 게시글·선택 신고·감사 기록을 단일 트랜잭션으로 처리하고, 신고 없는 게시글 조치도 게시글과 감사 기록을 원자 처리하도록 확장했다. 관리자 메뉴의 이슈 글/자유게시판 버튼도 이 RPC를 사용하고, 미처리 신고가 있는 글은 신고함으로 이동하도록 바꿨다. 여러 신고가 같은 게시글을 가리키면 선택된 신고만 갱신하며 나머지는 미처리 상태로 남는다.
+- 정적 회귀 검사는 일반 게시글 메뉴의 직접 UPDATE가 다시 생기는 경우, RPC 응답 전에 화면 상태를 바꾸는 경우, 미처리 신고 연결이 빠지는 경우를 확인한다. 전체 `node --test tests/*.test.cjs` 53/53 및 세 브라우저 스크립트 구문 검사, `git diff --check` 통과.
+- 변경은 로컬 코드만이며 운영 DB migration 적용, GitHub 푸시, Pages 배포는 하지 않았다. DB 함수 ACL/RLS와 production 신고 target 값은 아직 읽기 전용 확인하지 못했다. 다음 절차의 개인정보 없는 조회 SQL은 [report-moderation-readonly-preflight-2026-12-11.sql](report-moderation-readonly-preflight-2026-12-11.sql)에 준비했다. 실행 결과와 별도 DB 적용 승인, 비운영 fixture 검증 뒤에만 클라이언트를 배포한다.

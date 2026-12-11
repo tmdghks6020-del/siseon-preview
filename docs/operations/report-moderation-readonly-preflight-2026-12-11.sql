@@ -81,7 +81,7 @@ select n.nspname as schema_name, p.proname as function_name,
 from pg_catalog.pg_proc p
 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'public'
-  and p.proname in ('is_siseon_admin', 'admin_moderate_report')
+  and p.proname in ('is_siseon_admin', 'admin_moderate_post')
 order by p.proname, arguments;
 
 -- 8) Check migration history table existence before querying versions.
