@@ -199,7 +199,9 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 
 ### 모델 비교 1회 호출 예산 (2026-12-11)
 
-`api-role-test`의 `topic_selection`에 동일한 합성 소재를 넣고 각 지원 공급자에 1회씩 보내면 5개 호출이다. 역할 테스트는 운영 route를 변경하거나 결과를 저장하지 않지만, 각 요청은 외부 공급자에 전송된다. 아래 상한 추산은 **요청당 입력 1,000 tokens + 출력 한도 1,000 tokens**를 적용하고, 무료 tier가 소진된 경우에도 유료 standard 요금으로 계산했다.
+`api-role-test`의 `topic_selection`에 동일한 합성 소재를 넣고 예산을 확인한 5개 공급자에 1회씩 보내는 비교를 제안한다. 역할 테스트는 운영 route를 변경하거나 결과를 저장하지 않지만, 각 요청은 외부 공급자에 전송된다. 아래 상한 추산은 **요청당 입력 1,000 tokens + 출력 한도 1,000 tokens**를 적용하고, 무료 tier가 소진된 경우에도 유료 standard 요금으로 계산했다.
+
+정정: 현재 `topic_selection` 역할 시험 코드에는 OpenAI `gpt-6-luna`, Gemini `gemini-3.5-flash`, EXAONE `k-exaone`, Groq `openai/gpt-oss-120b`, OpenRouter `nvidia/nemotron-3.5-lightning:free`, Cloudflare `@cf/meta/llama-3.3-70b-instruct-fp8-fast`의 **6개** 경로가 있다. 아래 5개 예산은 EXAONE 가격 미확인으로 이를 제외한 제안 비교 범위다. 이때 OpenRouter에서 시험하는 `nemotron-3.5-lightning:free`는 운영 안건 생성 기본값인 `nemotron-3-ultra-550b-a55b:free`와 다른 모델이므로, 그 시험 결과를 운영 모델의 품질 증거로 간주하면 안 된다. 공급자·모델 매핑은 `supabase/functions/content-admin/index.ts`의 `api-role-test`가 기준이다.
 
 | 공급자·역할 테스트 모델 | 1회 상한 추산 | 근거 |
 |---|---:|---|
