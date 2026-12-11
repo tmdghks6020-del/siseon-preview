@@ -22,6 +22,9 @@ alter table public.content_audit enable row level security;
 
 revoke all on public.content_audit from public, anon, authenticated;
 grant select on public.content_audit to authenticated;
+-- Existing production ACLs may predate this migration. Remove write and
+-- maintenance rights before restoring only the append/read permissions needed.
+revoke all on public.content_audit from service_role;
 grant insert, select on public.content_audit to service_role;
 
 -- Keep this restrictive gate additive: PostgreSQL combines permissive policies
