@@ -12,6 +12,13 @@ export class AiFailure extends Error {
     super(message); this.status=status; this.retryAfter=retryAfter; this.terminal=terminal;
   }
 }
+export function integrationFailureMessage(provider: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error || '연결 테스트에 실패했습니다.');
+  if (provider === 'openrouter' && message.includes('생성 결과 형식을 확인하지 못했습니다.')) {
+    return 'OpenRouter API 응답은 받았지만 JSON 형식 검증에 실패했습니다. 인증 또는 네트워크 연결 오류와 구분됩니다. 운영 생성에도 JSON 응답이 필요하므로 모델의 JSON 출력 지원을 확인해 주세요.';
+  }
+  return message;
+}
 export function parseObject(text: string) {
   // Models may add a Markdown fence or a short preamble around valid JSON.
   const source = String(text ?? '').trim().replace(/^\uFEFF/, '').replace(/<think>[\s\S]*?<\/think>/gi, '');
