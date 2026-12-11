@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { persistBeforeCommit, normalizeAdminComments, summarizePollIntro, fetchPagedRows } = require('../admin-operations.js');
+const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
@@ -36,6 +36,62 @@ test('Supabase error result blocks local state and audit', async () => {
     audit: () => calls.push('audit')
   }), /policy denied/);
   assert.deepEqual(calls, []);
+});
+
+test('failed audit insert reports an unconfirmed record and never marks it saved locally', async () => {
+  const events = [];
+  const failure = new Error('permission denied');
+  const saved = await persistAdminAuditAction({
+    persist: async () => ({ error: failure }),
+    onSaved: () => events.push('saved'),
+    onFailure: (error) => events.push(`failure:${error.message}`)
+  });
+  assert.equal(saved, false);
+  assert.deepEqual(events, ['failure:permission denied']);
+});
+
+test('successful audit insert marks the record saved only after persistence resolves', async () => {
+  const events = [];
+  const saved = await persistAdminAuditAction({
+    persist: async () => { events.push('persist'); return { error: null }; },
+    onSaved: () => events.push('saved'),
+    onFailure: () => events.push('failure')
+  });
+  assert.equal(saved, true);
+  assert.deepEqual(events, ['persist', 'saved']);
+});
+
+test('audit write warning survives page reload until an administrator acknowledges it', () => {
+  const values = new Map();
+  const sessionStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key)
+  };
+  setAuditWarning(sessionStorage, true);
+  assert.equal(hasAuditWarning(sessionStorage), true);
+  setAuditWarning(sessionStorage, false);
+  assert.equal(hasAuditWarning(sessionStorage), false);
+});
+
+test('admin audit failures are surfaced and every completed admin action awaits its log result', () => {
+  const logger = app.match(/async function logAdminAction\([\s\S]*?\n\}/)?.[0] || '';
+  assert.match(logger, /persistAdminAuditAction/);
+  assert.match(logger, /onFailure:[\s\S]*?showUserActionToast/);
+  assert.match(logger, /onSaved:[\s\S]*?adminOperations\.audit\.unshift/);
+  const calls = app.split(/\r?\n/).filter((line) => /logAdminAction\(/.test(line) && !/function logAdminAction/.test(line));
+  assert.ok(calls.length >= 10);
+  assert.ok(calls.every((line) => /await logAdminAction\(/.test(line)));
+  assert.match(app, /hasAuditWarning\(window\.sessionStorage\)/);
+  assert.match(app, /setAuditWarning\(window\.sessionStorage, true\)/);
+  assert.match(app, /id="acknowledgeAuditWriteError"/);
+  assert.match(app, /setAuditWarning\(window\.sessionStorage, false\)/);
+});
+
+test('announcement deletion does not replace an audit warning with a success toast', () => {
+  const actions = app.slice(app.indexOf("const announcementAction = event.target.closest('[data-announcement-action]')"), app.indexOf("const pageButton = event.target.closest('[data-admin-page]')"));
+  assert.match(actions, /auditSaved = await logAdminAction\('공지 삭제'/);
+  assert.match(actions, /if \(action === 'delete' && auditSaved\) showUserActionToast\('공지를 삭제했습니다\.'\)/);
 });
 
 test('admin comment query errors remain distinguishable from a legitimately empty comment list', () => {
@@ -106,8 +162,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-groq-free-tier-20261211/);
-  assert.match(indexHtml, /admin-operations\.js\?v=admin-paged-query-20261211/);
-  assert.match(indexHtml, /app\.js\?v=admin-paged-query-20261211/);
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-audit-write-status-20261211/);
+  assert.match(indexHtml, /app\.js\?v=admin-audit-write-status-20261211/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {

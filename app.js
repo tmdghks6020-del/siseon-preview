@@ -418,6 +418,7 @@ const seedAdminOperations = {
   partnerships: [],
   audit: [],
   auditError: null,
+  auditWriteError: null,
   hiddenDiscussionPosts: [],
   topicSuggestions: [],
   openTalkPosts: [],
@@ -436,6 +437,11 @@ function loadAdminOperations() {
   return empty;
 }
 const adminOperations = loadAdminOperations();
+try {
+  if (window.SISEON_ADMIN_OPERATIONS.hasAuditWarning(window.sessionStorage)) {
+    adminOperations.auditWriteError = '이번 관리자 세션에서 운영 기록 저장 여부가 확인되지 않은 작업이 있습니다. 이력을 확인한 뒤 확인 완료를 눌러 주세요.';
+  }
+} catch {}
 let editingAnnouncementId = null;
 const homeTalkExamples = [];
 const homeSuggestionExamples = [];
@@ -1111,10 +1117,23 @@ function saveAdminOperations() {
   // Operational records are now persisted by their typed Supabase table at the point of each action.
 }
 
-function logAdminAction(action, target, reason = '') {
-  adminOperations.audit.unshift({ action, target, reason, at: new Date().toISOString(), operator: '운영 관리자' });
-  if(isVerifiedAdmin&&memberSession?.user) memberAuth?.from('admin_audit_log').insert({actor_id:memberSession.user.id,action,target,reason}).then(({error})=>{if(error)console.warn('운영 로그 저장 실패:',error.message);});
-  saveAdminOperations();
+async function logAdminAction(action, target, reason = '') {
+  const entry = { action, target, reason, at: new Date().toISOString(), operator: '운영 관리자' };
+  return window.SISEON_ADMIN_OPERATIONS.persistAdminAuditAction({
+    persist: () => {
+      if (!isVerifiedAdmin || !memberSession?.user || !memberAuth) throw new Error('운영자 인증 상태를 확인할 수 없습니다.');
+      return memberAuth.from('admin_audit_log').insert({ actor_id: memberSession.user.id, action, target, reason });
+    },
+    onSaved: () => {
+      adminOperations.audit.unshift(entry);
+      saveAdminOperations();
+    },
+    onFailure: () => {
+      adminOperations.auditWriteError = '이번 관리자 세션에서 운영 기록 저장 여부가 확인되지 않은 작업이 있습니다. 이력을 확인한 뒤 확인 완료를 눌러 주세요.';
+      try { window.SISEON_ADMIN_OPERATIONS.setAuditWarning(window.sessionStorage, true); } catch {}
+      showUserActionToast('관리 작업은 반영됐을 수 있지만 운영 기록 저장 여부가 확인되지 않았습니다. 운영 기록을 확인해 주세요.');
+    }
+  });
 }
 
 async function refreshAnnouncementsFromSupabase(admin=false) {
@@ -2070,7 +2089,7 @@ async function managePollFromAdmin(issueId, managementAction, button) {
       editorialState.history.unshift({ status: '삭제', draftId: uuid || canonicalId, title: issue.title, category: issue.category, at: new Date().toISOString() });
     }
     saveEditorialState();
-    logAdminAction(isArchive ? '투표를 지난 보관함으로 이동' : '투표 삭제', issue.title, `투표 ID: ${uuid || issueId}`);
+    await logAdminAction(isArchive ? '투표를 지난 보관함으로 이동' : '투표 삭제', issue.title, `투표 ID: ${uuid || issueId}`);
     renderPollCards(); renderPollBoard(); renderEditorialArchives();
     renderAdminPage('polls');
     renderAdminDashboard();
@@ -2527,7 +2546,8 @@ function renderAdminPage(page = currentAdminPage) {
     }).join('') || '<div class="community-empty">아직 자유토론 글이 없습니다.</div>'}</div>`;
   } else {
     const auditEntries = adminOperations.audit;
-    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '최근 200건씩 불러온 회원·커뮤니티 및 안건 운영 기록입니다.')}<div class="audit-filters"><span>${adminOperations.auditError || `최근 ${auditEntries.length}건 · 최대 400건 표시`}</span><button id="exportAuditButton" ${adminOperations.auditError ? 'disabled' : ''}>기록 내려받기</button></div><div class="audit-list">${auditEntries.length ? auditRows(auditEntries) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : '운영 기록이 없습니다.'}</p>`}</div>`;
+    const auditWarnings = [adminOperations.auditWriteError, adminOperations.auditError].filter(Boolean).join(' · ');
+    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '최근 200건씩 불러온 회원·커뮤니티 및 안건 운영 기록입니다.')}<div class="audit-filters"><span>${auditWarnings || `최근 ${auditEntries.length}건 · 최대 400건 표시`}</span>${adminOperations.auditWriteError ? '<button id="acknowledgeAuditWriteError" type="button">운영 기록 확인 완료</button>' : ''}<button id="exportAuditButton" ${adminOperations.auditError || adminOperations.auditWriteError ? 'disabled' : ''}>기록 내려받기</button></div><div class="audit-list">${auditEntries.length ? auditRows(auditEntries) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : '운영 기록이 없습니다.'}</p>`}</div>`;
   }
   if(adminOperations.truncatedSources?.length){
     const warning=document.createElement('p');
@@ -2604,14 +2624,14 @@ async function handleAdminAction(action, id) {
     const {error} = await memberAuth.from('member_profiles').update({status:action==='warn-member'?'warned':'suspended'}).eq('user_id',member.id).select('user_id').single();
     if (error) { showUserActionToast(`회원 조치를 저장하지 못했습니다: ${error.message}`); return; }
     member.status = action === 'warn-member' ? '주의' : '7일 정지';
-    logAdminAction(action === 'warn-member' ? '회원 경고' : '회원 7일 정지', member.nickname, reason.trim());
+    await logAdminAction(action === 'warn-member' ? '회원 경고' : '회원 7일 정지', member.nickname, reason.trim());
   } else if (action === 'restore-member') {
     const member = adminOperations.members.find((item) => item.id === id);
     if (!member || !await requestAdminActionInput({title:'회원 이용 정지 해제',message:`${member.nickname} 회원의 이용 정지를 해제할까요?`,confirmOnly:true,confirmLabel:'정지 해제'})) return;
     const {error} = await memberAuth.from('member_profiles').update({status:'active'}).eq('user_id',member.id).select('user_id').single();
     if (error) { showUserActionToast(`회원 조치를 저장하지 못했습니다: ${error.message}`); return; }
     member.status = '정상';
-    logAdminAction('회원 정지 해제', member.nickname, '운영자 확인');
+    await logAdminAction('회원 정지 해제', member.nickname, '운영자 확인');
   } else if (['hide-post', 'delete-post', 'restore-post', 'dismiss-report'].includes(action)) {
     const report = adminOperations.reports.find((item) => item.id === id);
     if (!report) return;
@@ -2648,7 +2668,7 @@ async function handleAdminAction(action, id) {
       if (action === 'hide-post' || action === 'delete-post') adminOperations.hiddenDiscussionPosts.push(report.postId);
     }
     if (action === 'dismiss-report') report.status = '위반 아님';
-    logAdminAction(actionLabel, `${report.nickname} · ${report.area}`, reason.trim());
+    await logAdminAction(actionLabel, `${report.nickname} · ${report.area}`, reason.trim());
   } else if (action.startsWith('progress-') || action.startsWith('complete-') || action.startsWith('reply-') || action.startsWith('note-')) {
     const collection = action.endsWith('inquiries') ? adminOperations.inquiries : adminOperations.partnerships;
     const item = collection.find((entry) => entry.id === id);
@@ -2669,7 +2689,7 @@ async function handleAdminAction(action, id) {
           commit:()=>{item.reply=nextReply;item.status=action.startsWith('reply-')?'답변 중':'검토 중';}
         });
       } catch(error) { showUserActionToast(`저장하지 못했습니다. 운영 기록은 변경되지 않았습니다: ${error.message||'연결 오류'}`); return; }
-      logAdminAction(action.startsWith('reply-') ? '문의 답변 초안 저장' : '제휴 검토 메모 저장', item.title, `${item.sender} · ${item.id}`);
+      await logAdminAction(action.startsWith('reply-') ? '문의 답변 초안 저장' : '제휴 검토 메모 저장', item.title, `${item.sender} · ${item.id}`);
     } else {
       const nextStatus=action.startsWith('complete-') ? '완료' : (action.endsWith('inquiries') ? '답변 중' : '검토 중');
       const status=action.startsWith('complete-')?'closed':action.endsWith('inquiries')?(item.answeredAt?'answered':'pending'):'reviewing';
@@ -2679,7 +2699,7 @@ async function handleAdminAction(action, id) {
           commit:()=>{item.status=nextStatus;}
         });
       } catch(error) { showUserActionToast(`저장하지 못했습니다. 운영 기록은 변경되지 않았습니다: ${error.message||'연결 오류'}`); return; }
-      logAdminAction(action.startsWith('complete-') ? '문의 완료 처리' : '문의 검토 시작', item.title, `${item.sender} · ${item.id}`);
+      await logAdminAction(action.startsWith('complete-') ? '문의 완료 처리' : '문의 검토 시작', item.title, `${item.sender} · ${item.id}`);
     }
   }
   saveAdminOperations();
@@ -2691,6 +2711,12 @@ document.querySelector('.admin-sidebar').addEventListener('click', (event) => {
   if (button) { pushAppRoute('admin', { adminPage: button.dataset.adminPage }); renderAdminPage(button.dataset.adminPage); }
 });
 document.querySelector('#adminPageContent').addEventListener('click', async (event) => {
+  if (event.target.closest('#acknowledgeAuditWriteError')) {
+    try { window.SISEON_ADMIN_OPERATIONS.setAuditWarning(window.sessionStorage, false); } catch {}
+    adminOperations.auditWriteError = null;
+    renderAdminPage('audit');
+    return;
+  }
   const tallyButton = event.target.closest('[data-beta-tally]');
   if (tallyButton) {
     const target = tallyButton.nextElementSibling;
@@ -2779,7 +2805,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     if (hidden) adminOperations.hiddenDiscussionPosts.push(postId);
     if (!hidden) adminOperations.reports.filter((report) => report.issueId === discussionAction.dataset.issueId && report.postId === postId && report.postStatus !== '공개').forEach((report) => { report.postStatus = '공개'; report.status = '재검토 완료'; });
     post.status=hidden?'숨김':'공개';
-    logAdminAction(hidden ? '이슈 토론 글 숨김' : '이슈 토론 글 복구', post.title, reason.trim());
+    await logAdminAction(hidden ? '이슈 토론 글 숨김' : '이슈 토론 글 복구', post.title, reason.trim());
     saveAdminOperations(); renderAdminPage('discussion-management'); return;
   }
   const topicAction = event.target.closest('[data-topic-action]');
@@ -2792,7 +2818,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
       if(error){showUserActionToast(`제안을 편집 검토로 전달하지 못했습니다: ${error.message}`);return;}
       if (!editorialState.pending.some((item) => item.id === draft.id)) editorialState.pending.unshift(draft);
       suggestion.status = '편집 검토 중'; activeDraftId = draft.id; saveEditorialState();
-      logAdminAction('이용자 제안을 편집 검토로 전달', suggestion.title, `관심 ${suggestion.interestCount}명 · 수동 사실 확인 필요`);
+      await logAdminAction('이용자 제안을 편집 검토로 전달', suggestion.title, `관심 ${suggestion.interestCount}명 · 수동 사실 확인 필요`);
       saveAdminOperations(); renderHomeCommunityBoard(); renderAdminPage('reviews'); return;
     }
     const reason = await requestAdminActionInput({title:'제안 반려',message:'반려 사유를 운영 기록에 남겨 주세요.',confirmLabel:'반려 처리'});
@@ -2800,7 +2826,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     const {error}=await memberAuth.from('topic_suggestions').update({status:'rejected',review_note:reason.trim()}).eq('id',suggestion.id).select('id').single();
     if(error){showUserActionToast(`제안을 반려 처리하지 못했습니다: ${error.message}`);return;}
     suggestion.status = '반려'; suggestion.reviewNote = reason.trim();
-    logAdminAction('이용자 주제 제안 반려', suggestion.title, reason.trim()); saveAdminOperations(); renderHomeCommunityBoard(); renderAdminPage('topic-suggestions'); return;
+    await logAdminAction('이용자 주제 제안 반려', suggestion.title, reason.trim()); saveAdminOperations(); renderHomeCommunityBoard(); renderAdminPage('topic-suggestions'); return;
   }
   const talkAction = event.target.closest('[data-open-talk-action]');
   if (talkAction) {
@@ -2813,7 +2839,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     if(error){showUserActionToast(`게시글 상태를 저장하지 못했습니다: ${error.message}`);return;}
     post.status = hidden ? '숨김' : '공개';
     if (!hidden) adminOperations.reports.filter((report) => report.issueId === 'open-talk' && report.postId === post.id && report.postStatus !== '공개').forEach((report) => { report.postStatus = '공개'; report.status = '재검토 완료'; });
-    logAdminAction(hidden ? '자유게시판 게시글 숨김' : '자유게시판 게시글 복구', post.title, reason.trim());
+    await logAdminAction(hidden ? '자유게시판 게시글 숨김' : '자유게시판 게시글 복구', post.title, reason.trim());
     saveAdminOperations(); renderAdminPage('open-talk'); renderOpenTalkList(); renderHomeCommunityBoard(); return;
   }
   const announcementAction = event.target.closest('[data-announcement-action]');
@@ -2836,18 +2862,19 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
       const change = action === 'delete' ? query.delete() : query.update(fields);
       const {error} = await change.eq('id',item.id).select('id').single();
       if (error) throw error;
+      let auditSaved = true;
       if (action === 'delete') {
         adminOperations.announcements = adminOperations.announcements.filter(entry => entry.id !== item.id);
         if (editingAnnouncementId === item.id) editingAnnouncementId = null;
-        logAdminAction('공지 삭제',item.title);
+        auditSaved = await logAdminAction('공지 삭제',item.title);
       } else {
         Object.assign(item,fields);
-        logAdminAction(action === 'toggle-publish' ? (item.published ? '공지 게시' : '공지 게시 내림') : (item.pinned ? '공지 상단 고정' : '공지 고정 해제'),item.title);
+        auditSaved = await logAdminAction(action === 'toggle-publish' ? (item.published ? '공지 게시' : '공지 게시 내림') : (item.pinned ? '공지 상단 고정' : '공지 고정 해제'),item.title);
       }
       renderAnnouncementTicker();
       renderAnnouncementList();
       if (currentAdminPage === 'announcements') renderAdminPage('announcements');
-      if (action === 'delete') showUserActionToast('공지를 삭제했습니다.');
+      if (action === 'delete' && auditSaved) showUserActionToast('공지를 삭제했습니다.');
     } catch (error) {
       showUserActionToast('공지를 변경하지 못했습니다: ' + error.message);
     } finally {
@@ -2896,7 +2923,7 @@ document.querySelector('#adminPageContent').addEventListener('submit', async (ev
   }
   const item={id:result.data.id,...payload,createdAt:result.data.created_at};
   if (existing) Object.assign(existing,item); else adminOperations.announcements.unshift(item);
-  logAdminAction(existing ? '공지 수정' : '공지 작성·게시', item.title);
+  await logAdminAction(existing ? '공지 수정' : '공지 작성·게시', item.title);
   editingAnnouncementId = null; renderAnnouncementTicker(); renderAnnouncementList();
   if (currentAdminPage === 'announcements') renderAdminPage('announcements');
 });
@@ -2924,7 +2951,7 @@ document.querySelector('#adminPageContent').addEventListener('change', async (ev
     member.role = event.target.value;
     const {error}=await memberAuth.from('member_profiles').update({trust_level:member.role==='신뢰 회원'?'trusted':'member'}).eq('user_id',member.id).select('user_id').single();
     if(error){member.role=previousRole;showUserActionToast(`회원 권한을 저장하지 못했습니다: ${error.message}`);renderAdminPage('members');return;}
-    logAdminAction('회원 권한 변경', member.nickname, `${previousRole} → ${member.role}`);
+    await logAdminAction('회원 권한 변경', member.nickname, `${previousRole} → ${member.role}`);
     renderAdminPage('members');
   }
   if (event.target.id === 'inboxStatusFilter') {

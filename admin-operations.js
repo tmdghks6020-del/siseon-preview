@@ -7,6 +7,37 @@
     return result;
   }
 
+  async function persistAdminAuditAction({ persist, onSaved, onFailure }) {
+    let result;
+    try {
+      result = await persist();
+      if (result && result.error) throw result.error;
+    } catch (error) {
+      if (typeof onFailure === 'function') onFailure(error);
+      return false;
+    }
+    if (typeof onSaved === 'function') onSaved(result);
+    return true;
+  }
+
+  function setAuditWarning(storage, active) {
+    try {
+      if (active) storage.setItem('siseon-admin-audit-write-unconfirmed', '1');
+      else storage.removeItem('siseon-admin-audit-write-unconfirmed');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function hasAuditWarning(storage) {
+    try {
+      return storage.getItem('siseon-admin-audit-write-unconfirmed') === '1';
+    } catch {
+      return false;
+    }
+  }
+
   function normalizeAdminComments(result) {
     if (result?.error) return null;
     return Array.isArray(result?.data) ? result.data : [];
@@ -45,7 +76,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
