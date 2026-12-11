@@ -186,7 +186,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-runtime-state-20261211/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /app\.js\?v=admin-badge-a11y-20261211/);
+  assert.match(indexHtml, /app\.js\?v=audit-log-cap-20261211/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -233,12 +233,15 @@ test('editorial queue history is not shadow-saved as operational state', () => {
 });
 
 test('audit view queries both server audit sources and keeps errors separate from empty results', () => {
-  assert.match(app, /memberAuth\.from\('admin_audit_log'\)\.select\('action,target,reason,created_at'\)/);
-  assert.match(app, /memberAuth\.from\('content_audit'\)/);
+  const refresh = app.match(/async function refreshAdminOperations\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(refresh, /paged\(\(\)=>memberAuth\.from\('admin_audit_log'\)\.select\('action,target,reason,created_at'\)\.order\('created_at',\{ascending:false\}\),1000\)/);
+  assert.match(refresh, /paged\(\(\)=>memberAuth\.from\('content_audit'\)\.select\('action,content_id,actor,details,created_at'\)\.order\('created_at',\{ascending:false\}\),1000\)/);
   assert.match(app, /adminOperations\.auditError/);
   assert.match(app, /운영 기록을 불러오지 못했습니다/);
   assert.match(app, /운영 기록이 없습니다/);
-  assert.match(app, /최근 200건/);
+  assert.match(app, /회원·커뮤니티 및 안건 운영 기록을 원천별 최대 1,000건까지 표시합니다/);
+  assert.match(app, /최대 2,000건 표시/);
+  assert.match(app, /일부 목록은 안전 조회 한도에 따라 오래된 항목이 생략됐을 수 있습니다/);
 });
 
 test('audit source failure does not fail unrelated admin operations refresh', () => {
