@@ -185,7 +185,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /admin-operations\.js\?v=admin-badge-a11y-20261211/);
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
   assert.match(indexHtml, /app\.js\?v=admin-badge-a11y-20261211/);
 });
 
