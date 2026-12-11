@@ -42,6 +42,15 @@ test('Gemini image review connection test and production review share one model 
   assert.match(contentAdmin, /provider:'gemini',model:IMAGE_REVIEW_GEMINI_MODEL/);
 });
 
+test('OpenRouter JSON format failures are distinguished from API connectivity failures', async () => {
+  const { AiFailure, integrationFailureMessage } = await routerRuntime;
+  const message = integrationFailureMessage('openrouter', new AiFailure('openrouter: 생성 결과 형식을 확인하지 못했습니다.', 502));
+  assert.match(message, /API 응답은 받았지만 JSON 형식 검증에 실패했습니다/);
+  assert.match(message, /인증 또는 네트워크 연결 오류와 구분됩니다/);
+  assert.match(message, /운영 생성에도 JSON 응답이 필요하므로/);
+  assert.equal(integrationFailureMessage('openrouter', new AiFailure('openrouter: 키·권한 확인 필요 (HTTP 401)', 401)), 'openrouter: 키·권한 확인 필요 (HTTP 401)');
+});
+
 test('AI router falls back from OpenRouter to Groq using only the injected mock transport', async () => {
   const { routeAi } = await routerRuntime;
   const requests = [];

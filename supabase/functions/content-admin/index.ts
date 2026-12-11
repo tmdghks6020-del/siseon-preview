@@ -6,7 +6,7 @@ function readImageKeywords(value: unknown): string[] {
 import { discoveryQueries, needsHumanReview, topicModes, validateVoteOptions } from '../_shared/topic-discovery.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { TOPIC_GUIDELINES, TOPIC_GUIDELINES_VERSION } from '../_shared/topic-guidelines.ts';
-import { AI_ORDER, DEFAULT_MODELS, requestAi, routeAi, type Provider } from '../_shared/ai-router.ts';
+import { AI_ORDER, DEFAULT_MODELS, integrationFailureMessage, requestAi, routeAi, type Provider } from '../_shared/ai-router.ts';
 
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
@@ -1335,7 +1335,7 @@ async function handle(request: Request) {
         await service.from('content_audit').insert({ action: 'integration_connected', actor: actor.id, details: { provider, account_label: checked.accountLabel } });
         return respond({ ok: true, provider, accountLabel: checked.accountLabel, status: 'connected' });
       } catch (error) {
-        const message = clean((error as Error).message, 500);
+        const message = clean(integrationFailureMessage(provider, error), 500);
         await service.rpc('admin_record_integration_test', { p_actor: actor.id, p_provider: provider, p_ok: false, p_account_label: null, p_error: message });
         return fail(`저장된 연동 정보를 확인하지 못했습니다: ${message}`, 422);
       }
