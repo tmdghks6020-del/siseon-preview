@@ -83,6 +83,20 @@ test('topic scheduler can generate candidates but never approves one without a h
   assert.doesNotMatch(scheduler, /\.eq\('status', 'pending'\)[\s\S]*?approveScheduledTopic/);
 });
 
+test('AI review instructions match the deployed human approval policy', () => {
+  assert.match(indexHtml, /후보는 운영자가 검토하고 승인해야 공개됩니다/);
+  assert.match(indexHtml, /자동 승인과 무인 공개는 비활성화되어 있습니다/);
+  assert.doesNotMatch(indexHtml, /자동 승인될 수 있습니다|자동 승인 안내:|자동 승인 대상에서 제외/);
+});
+
+test('admin navigation does not present hard-coded counts before Supabase data loads', () => {
+  assert.match(indexHtml, /id="navTopicSuggestionCount" aria-label="불러오는 중">—</);
+  assert.match(indexHtml, /id="navOpenTalkCount" aria-label="불러오는 중">—</);
+  assert.match(indexHtml, /class="nav-alert" aria-label="불러오는 중">—</);
+  assert.match(indexHtml, /data-admin-page="inquiries"[\s\S]{0,100}<b aria-label="불러오는 중">—<\/b>/);
+  assert.match(indexHtml, /data-admin-page="partnerships"[\s\S]{0,100}<b aria-label="불러오는 중">—<\/b>/);
+});
+
 test('AI comparison UI labels the exact models sent by the Edge Function', () => {
   assert.match(contentAdmin, /openrouter: 'nvidia\/nemotron-3\.5-lightning:free'/);
   assert.match(testPage, /openrouter:'nvidia\/nemotron-3\.5-lightning:free'/);
