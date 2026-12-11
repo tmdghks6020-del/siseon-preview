@@ -340,3 +340,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 공급자 카드는 실행 스위치를 `운영 설정 ON/OFF/확인 필요`로, 최근 연결 시험은 `연결 테스트 성공/실패/전`으로 분리한다. 요약도 `운영 설정 ON` 개수와 `연결 테스트 통과` 개수를 따로 보여준다. 테스트 버튼이나 외부 API 요청은 실행하지 않았다.
 - 운영 설정 ON은 DB 스위치 값만 뜻한다. 실제 공급자 키/요금제/한도는 별도이며, 비밀값은 화면에 노출하지 않는다. 30일 사용량 요약은 과거 호출도 포함하므로 이번에 읽은 실패율을 현재 단일 설정 상태로 해석하지 않는다.
 - mock 기반 상태 조합(openrouter enabled+error, groq enabled+connected, openai disabled+connected, 미등록 공급자)을 추가해 분리 집계를 검증했다. 전체 `node --test tests/*.test.cjs` 51/51, `node --check app.js admin-operations.js content-automation.js`, `git diff --check` 통과. Pages 자동 배포 후 관리자 API 설정 화면에서 두 라벨이 실제로 구분되는지 확인해야 한다.
+
+## AI 설정 화면의 캐시 버전 누락 — 2026-12-11
+
+- 배포된 이전 관리자 세션에서 API 설정 메뉴를 열어 읽기 전용으로 확인했을 때 `summarizeIntegrationStates is not a function` 렌더 오류가 발생했다. 원인은 새 `content-automation.js`가 새 helper를 호출하지만, `index.html`의 `admin-operations.js` URL 버전은 이전 배지 접근성 값으로 남아 브라우저가 helper가 없는 구 스크립트를 재사용할 수 있었던 것이다.
+- 배포된 Supabase `content-admin` 코드 화면은 별도로 읽기 전용 확인했다. 함수 요약에 `automaticApprovalDisabled = true`가 있고 `topic_auto_approved` 문자열은 없었다. 유일한 `Math.random()` 사용은 후보 선정 각도의 Fisher–Yates 섞기다. 운영 대시보드의 자동 승인 기록은 2026-12-11 00:01로 표시됐고 함수 화면은 “4시간 전 배포”였으므로 기록은 이번 배포보다 앞선 것으로 판단된다. 다음 정기 scheduler 실행 후에도 자동 승인 기록이 추가되지 않는지 확인은 아직 남아 있다.
+- 캐시 재사용을 막도록 `admin-operations.js` 버전도 AI runtime 상태 버전으로 갱신하고 회귀 테스트를 먼저 추가했다. 테스트는 수정 전 실패, 수정 후 통과했다. 현재 이 변경은 로컬 검증 단계이며 Pages 자동 배포와 인증된 API 설정 화면에서의 재확인이 필요하다.

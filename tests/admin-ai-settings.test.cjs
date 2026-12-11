@@ -53,6 +53,10 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(testPage, /외부 AI 업체에 전송/);
 });
 
+test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
+});
+
 test('integration cards label saved AI account labels as test records, not active routing', () => {
   assert.match(automation, /integrationIdentityLabel\(provider\)/);
   const definition = automation.match(/function integrationIdentityLabel\(provider\) \{[\s\S]*?\n\}/)?.[0];
