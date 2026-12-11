@@ -45,6 +45,21 @@
     element.setAttribute('aria-label', `${value}건`);
   }
 
+  function integrationRuntimeState(row) {
+    return row?.enabled === true ? 'enabled' : row?.enabled === false ? 'disabled' : 'unknown';
+  }
+
+  function summarizeIntegrationStates(rows = [], providers = []) {
+    const byProvider = new Map(rows.map((row) => [row.provider, row]));
+    return providers.reduce((summary, provider) => {
+      const row = byProvider.get(provider);
+      const runtime = integrationRuntimeState(row);
+      summary[runtime]++;
+      if (row?.status === 'connected') summary.connected++;
+      return summary;
+    }, { enabled: 0, disabled: 0, unknown: 0, connected: 0, total: providers.length });
+  }
+
   function normalizeAdminComments(result) {
     if (result?.error) return null;
     return Array.isArray(result?.data) ? result.data : [];
@@ -83,7 +98,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, integrationRuntimeState, summarizeIntegrationStates, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

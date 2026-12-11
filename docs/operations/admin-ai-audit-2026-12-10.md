@@ -333,3 +333,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 운영자 기존 탭에서 최신 HTML 캐시를 다시 읽고 Supabase 관리자 권한을 확인했다. 관리자 15개 메뉴가 렌더링되고, 새 배포의 AI 안건 검토 문구는 “후보는 운영자가 검토하고 승인해야 공개됩니다”로 표시됐다. 세부 안내도 자동 승인·무인 공개 비활성화, 운영자 검토·승인 후 공개로 일치한다. 생성·승인 버튼이나 운영 데이터 쓰기는 실행하지 않았다.
 - 조회 후 메뉴 배지 숫자는 실제 값으로 바뀌었지만 HTML 초기 `aria-label="불러오는 중"`가 그대로 남는 접근성 불일치를 발견했다. 공통 `setAdminBadgeCount`가 텍스트와 `aria-label`을 함께 `N건`으로 갱신하도록 수정하고 7개 관리자 카운트 배지에 연결했다.
 - 재현 테스트를 먼저 실행해 헬퍼 부재로 실패함을 확인한 뒤 구현했다. 전체 `node --test tests/*.test.cjs` 50/50, `node --check app.js admin-operations.js content-automation.js`, `git diff --check` 통과. 다음 단계는 Pages 배포 후 인증된 화면에서 숫자와 접근성 이름이 함께 갱신되는지 확인하는 것이다.
+
+## AI 운영 스위치와 연결 검사 상태 분리 — 2026-12-11
+
+- 관리자 API 화면을 읽기 전용 확인한 결과, 공급자 카드의 기존 “연결됨/연결 오류”와 상단 연결 개수는 `integration_connections.status`만 반영했다. 반면 `content-admin`과 `beta-bot-runner`는 실제 자동 실행 전에 `enabled` 값을 별도로 확인해 OFF 공급자를 건너뛴다. 연결 오류가 나도 `enabled`는 별도 상태로 남을 수 있으므로, 기존 화면은 현재 실행 스위치를 증명하지 못하고 있었다.
+- 공급자 카드는 실행 스위치를 `운영 설정 ON/OFF/확인 필요`로, 최근 연결 시험은 `연결 테스트 성공/실패/전`으로 분리한다. 요약도 `운영 설정 ON` 개수와 `연결 테스트 통과` 개수를 따로 보여준다. 테스트 버튼이나 외부 API 요청은 실행하지 않았다.
+- 운영 설정 ON은 DB 스위치 값만 뜻한다. 실제 공급자 키/요금제/한도는 별도이며, 비밀값은 화면에 노출하지 않는다. 30일 사용량 요약은 과거 호출도 포함하므로 이번에 읽은 실패율을 현재 단일 설정 상태로 해석하지 않는다.
+- mock 기반 상태 조합(openrouter enabled+error, groq enabled+connected, openai disabled+connected, 미등록 공급자)을 추가해 분리 집계를 검증했다. 전체 `node --test tests/*.test.cjs` 51/51, `node --check app.js admin-operations.js content-automation.js`, `git diff --check` 통과. Pages 자동 배포 후 관리자 API 설정 화면에서 두 라벨이 실제로 구분되는지 확인해야 한다.

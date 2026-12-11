@@ -45,7 +45,10 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(automation, /사진 검수[\s\S]{0,120}Gemini/);
   assert.match(automation, /Free tier는 제공 한도 내 무과금이며 한도를 넘으면 요청이 거부됩니다/);
   assert.match(automation, /Developer tier는 모델별 토큰 단가로 청구됩니다/);
-  assert.match(automation, /Groq Free tier 한도 초과 시 요청은 거부.*Developer tier는 토큰 사용량에 따라 과금/);
+  assert.match(automation, /Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다/);
+  assert.match(automation, /운영 설정 ON\/OFF와 연결 테스트 결과를 따로 표시합니다/);
+  assert.match(automation, /OFF 공급자는 서버 실행 순서에서 건너뜁니다/);
+  assert.match(automation, /summarizeIntegrationStates/);
   assert.match(testPage, /실제 API 요청이며 유료 사용량/);
   assert.match(testPage, /외부 AI 업체에 전송/);
 });
@@ -338,9 +341,11 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /<option value="90">최근 90일<\/option>/);
   assert.match(apiSettings, /실제 호출 시도별/);
   assert.match(apiSettings, /마지막 확인/);
+  assert.match(apiSettings, /운영 설정 ON/);
+  assert.match(apiSettings, /연결 테스트 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=admin-ai-groq-free-tier-20261211/);
+  assert.match(indexHtml, /content-automation\.js\?v=admin-ai-runtime-state-20261211/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {
