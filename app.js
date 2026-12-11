@@ -1165,8 +1165,8 @@ async function refreshAdminOperations() {
     paged(()=>memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}))
   ]);
   const auditQueries=await Promise.all([
-    paged(()=>memberAuth.from('admin_audit_log').select('action,target,reason,created_at').order('created_at',{ascending:false}),200),
-    paged(()=>memberAuth.from('content_audit').select('action,content_id,actor,details,created_at').order('created_at',{ascending:false}),200)
+    paged(()=>memberAuth.from('admin_audit_log').select('action,target,reason,created_at').order('created_at',{ascending:false}),1000),
+    paged(()=>memberAuth.from('content_audit').select('action,content_id,actor,details,created_at').order('created_at',{ascending:false}),1000)
   ]);
   const failed=queries.slice(0,8).find(x=>x.error);if(failed)throw failed.error;
   const [members,reports,inquiries,partners,notices,talk,suggestions,posts]=queries.map(x=>x.data||[]);
@@ -2547,13 +2547,13 @@ function renderAdminPage(page = currentAdminPage) {
   } else {
     const auditEntries = adminOperations.audit;
     const auditWarnings = [adminOperations.auditWriteError, adminOperations.auditError].filter(Boolean).join(' · ');
-    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '최근 200건씩 불러온 회원·커뮤니티 및 안건 운영 기록입니다.')}<div class="audit-filters"><span>${auditWarnings || `최근 ${auditEntries.length}건 · 최대 400건 표시`}</span>${adminOperations.auditWriteError ? '<button id="acknowledgeAuditWriteError" type="button">운영 기록 확인 완료</button>' : ''}<button id="exportAuditButton" ${adminOperations.auditError || adminOperations.auditWriteError ? 'disabled' : ''}>기록 내려받기</button></div><div class="audit-list">${auditEntries.length ? auditRows(auditEntries) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : '운영 기록이 없습니다.'}</p>`}</div>`;
+    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '회원·커뮤니티 및 안건 운영 기록을 원천별 최대 1,000건까지 표시합니다.')}<div class="audit-filters"><span>${auditWarnings || `최근 ${auditEntries.length}건 · 최대 2,000건 표시`}</span>${adminOperations.auditWriteError ? '<button id="acknowledgeAuditWriteError" type="button">운영 기록 확인 완료</button>' : ''}<button id="exportAuditButton" ${adminOperations.auditError || adminOperations.auditWriteError ? 'disabled' : ''}>기록 내려받기</button></div><div class="audit-list">${auditEntries.length ? auditRows(auditEntries) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : '운영 기록이 없습니다.'}</p>`}</div>`;
   }
   if(adminOperations.truncatedSources?.length){
     const warning=document.createElement('p');
     warning.className='admin-data-warning';
     warning.setAttribute('role','status');
-    warning.textContent=`일부 목록이 안전 조회 한도에 도달했습니다: ${adminOperations.truncatedSources.join(', ')}. 표시 건수와 기간을 확인해 주세요.`;
+    warning.textContent=`일부 목록은 안전 조회 한도에 따라 오래된 항목이 생략됐을 수 있습니다: ${adminOperations.truncatedSources.join(', ')}.`;
     content.prepend(warning);
   }
 }
