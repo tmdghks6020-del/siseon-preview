@@ -421,6 +421,7 @@ const seedAdminOperations = {
   hiddenDiscussionPosts: [],
   topicSuggestions: [],
   openTalkPosts: [],
+  truncatedSources: [],
   announcements: [
     { id: 'notice-respect', category: '운영 원칙', title: '시선은 사람보다 주장에 집중합니다', summary: '근거를 나누고 서로 다른 관점을 존중하는 대화를 지향합니다.', body: '시선은 찬반 의견을 같은 기준으로 소개하고, 참여자가 근거를 살펴볼 수 있도록 운영합니다.\n\n비판은 주장·자료·정책을 대상으로 해 주세요. 의견이 다르다는 이유만으로 상대를 공격하거나 조롱하지 말고, 사실과 해석을 구분해 주세요. 운영진은 양측 의견의 분량과 순서를 균형 있게 관리하고, 오류가 확인되면 정정 내역을 안내합니다.', createdAt: '2026-11-21T09:00:00.000Z', published: true, pinned: true },
     { id: 'notice-sanctions', category: '신고와 제재', title: '신고 접수와 단계별 조치 기준을 안내합니다', summary: '신고 내용을 검토한 뒤 위반 정도와 반복 여부에 따라 조치합니다.', body: '문제가 있는 게시글의 신고하기를 눌러 사유와 필요한 설명을 보내 주세요. 신고자 정보는 신고 대상 회원에게 공개하지 않습니다. 신고만으로 자동 제재하지 않고, 게시글과 앞뒤 대화의 맥락을 운영자가 확인합니다.\n\n조치는 위반 아님 처리, 안내 또는 경고, 게시글 숨김·삭제, 반복적이거나 중대한 위반에 대한 일시 이용 정지 순으로 검토합니다. 협박, 개인정보 노출, 혐오·차별 등 피해가 큰 사안은 즉시 임시 제한할 수 있습니다. 조치 사유는 기록하며, 회원 문의를 통해 재검토를 요청할 수 있습니다.', createdAt: '2026-11-19T09:00:00.000Z', published: true, pinned: false },
@@ -1132,32 +1133,41 @@ async function refreshAdminOperations() {
   if(!memberAuth)throw new Error('Supabase 설정이 없습니다.');
   if(!memberSession?.user){const {data}=await memberAuth.auth.getSession();memberSession=data?.session||null;}
   if(!memberSession?.user)throw new Error('운영자 인증 세션이 없습니다. 다시 로그인해 주세요.');
+  const fetchPagedRows=window.SISEON_ADMIN_OPERATIONS.fetchPagedRows;
+  const paged=(buildQuery,maxRows=1000)=>fetchPagedRows((from,to)=>buildQuery().range(from,to),{pageSize:100,maxRows});
   const queries=await Promise.all([
-    memberAuth.from('member_profiles').select('user_id,nickname,status,trust_level,created_at',{count:'exact'}).order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('user_reports').select('*').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('user_inquiries').select('*').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('partnership_inquiries').select('*').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at').order('created_at',{ascending:false}),
-    memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}).limit(1000),
-    memberAuth.from('admin_audit_log').select('action,target,reason,created_at').order('created_at',{ascending:false}).limit(200),
-    memberAuth.from('content_audit').select('action,content_id,actor,details,created_at').order('created_at',{ascending:false}).limit(200)
+    paged(()=>memberAuth.from('member_profiles').select('user_id,nickname,status,trust_level,created_at',{count:'exact'}).order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('user_reports').select('*').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('user_inquiries').select('*').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('partnership_inquiries').select('*').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}))
+  ]);
+  const auditQueries=await Promise.all([
+    paged(()=>memberAuth.from('admin_audit_log').select('action,target,reason,created_at').order('created_at',{ascending:false}),200),
+    paged(()=>memberAuth.from('content_audit').select('action,content_id,actor,details,created_at').order('created_at',{ascending:false}),200)
   ]);
   const failed=queries.slice(0,8).find(x=>x.error);if(failed)throw failed.error;
-  const [members,reports,inquiries,partners,notices,talk,suggestions,posts,audit,contentAudit]=queries.map(x=>x.data||[]);
+  const [members,reports,inquiries,partners,notices,talk,suggestions,posts]=queries.map(x=>x.data||[]);
+  const [audit,contentAudit]=auditQueries.map(x=>x.data||[]);
+  adminOperations.truncatedSources=queries.map((result,index)=>result.truncated?['회원','신고','문의','제휴','공지','자유게시판','주제 제안','이슈 토론 글'][index]:null).filter(Boolean);
+  if(auditQueries.some(result=>result.truncated))adminOperations.truncatedSources.push('운영 기록');
   const suggestionMemberCounts=new Map();
   let suggestionMemberCountsAvailable=suggestions.length===0;
   if(suggestions.length){
     const [{data:eligibleMembers,error:memberError},{data:interestRows,error:interestError}]=await Promise.all([
-      memberAuth.from('member_profiles').select('user_id').in('status',['active','warned']).limit(10000),
-      memberAuth.from('topic_suggestion_interests').select('suggestion_id,user_id').in('suggestion_id',suggestions.map(x=>x.id)).limit(10000)
+      paged(()=>memberAuth.from('member_profiles').select('user_id').in('status',['active','warned']),10000),
+      paged(()=>memberAuth.from('topic_suggestion_interests').select('suggestion_id,user_id').in('suggestion_id',suggestions.map(x=>x.id)),10000)
     ]);
-    if(memberError||interestError) console.warn('제안 실제 회원 반응 집계 실패:',memberError?.message||interestError?.message);
+    if(eligibleMembers.error||interestRows.error) console.warn('제안 실제 회원 반응 집계 실패:',eligibleMembers.error?.message||interestRows.error?.message);
     else {
       suggestionMemberCountsAvailable=true;
-      const eligibleIds=new Set((eligibleMembers||[]).map(x=>x.user_id));
-      for(const row of interestRows||[]) if(eligibleIds.has(row.user_id)) suggestionMemberCounts.set(row.suggestion_id,(suggestionMemberCounts.get(row.suggestion_id)||0)+1);
+      const eligibleIds=new Set((eligibleMembers.data||[]).map(x=>x.user_id));
+      for(const row of interestRows.data||[]) if(eligibleIds.has(row.user_id)) suggestionMemberCounts.set(row.suggestion_id,(suggestionMemberCounts.get(row.suggestion_id)||0)+1);
+      if(eligibleMembers.truncated)adminOperations.truncatedSources.push('활동 회원 반응 집계');
+      if(interestRows.truncated)adminOperations.truncatedSources.push('주제 제안 반응 집계');
     }
   }
   memberTotalCount=queries[0].count ?? members.length;
@@ -1170,12 +1180,14 @@ async function refreshAdminOperations() {
   adminOperations.openTalkPosts=talk.map(x=>({id:x.id,category:x.category,title:x.title,body:x.body,author:x.author_nickname,memberRef:x.author_id,status:({published:'공개',hidden:'숨김',removed:'삭제됨'})[x.status],createdAt:x.created_at,comments:[]}));
   adminOperations.topicSuggestions=suggestions.map(x=>({id:x.id,category:x.category,title:x.title,rationale:x.rationale,forText:x.for_text,againstText:x.against_text,sender:x.author_nickname || '참여자',memberRef:x.author_id,interestCount:suggestionMemberCountsAvailable?(suggestionMemberCounts.get(x.id)||0):null,status:x.status==='pending'?(x.qualified_at?'후보 등록됨':'반응 모집 중'):x.status==='approved'?'투표 등록됨':x.status==='rejected'?(x.review_note==='기간 만료 · 목표 미달'?x.review_note:'반려'):x.status==='withdrawn'?'철회':x.status,createdAt:x.created_at,reviewNote:x.review_note,qualifiedAt:x.qualified_at,candidateId:x.candidate_id}));
   adminDiscussionPosts=posts.map(x=>({id:x.id,issueId:`topic-${x.topic_id}`,stance:x.stance,kind:x.kind,title:x.title,content:x.body,author:x.author_nickname,createdAt:x.created_at,status:x.status==='published'?'공개':x.status==='hidden'?'숨김':'삭제됨'}));
-  const {data:talkComments,error:talkCommentsError}=await memberAuth.from('open_talk_comments').select('id,post_id,author_nickname,body,created_at').order('created_at');
+  const talkCommentsResult=await paged(()=>memberAuth.from('open_talk_comments').select('id,post_id,author_nickname,body,created_at').order('created_at'),10000);
+  const {data:talkComments,error:talkCommentsError}=talkCommentsResult;
   const loadedTalkComments=window.SISEON_ADMIN_OPERATIONS.normalizeAdminComments({data:talkComments,error:talkCommentsError});
   if(talkCommentsError) console.warn('자유토론 댓글을 불러오지 못했습니다:',talkCommentsError.message);
+  if(talkCommentsResult.truncated)adminOperations.truncatedSources.push('자유게시판 댓글');
   if(loadedTalkComments===null) adminOperations.openTalkPosts.forEach(post=>{post.comments=null;});
   else for(const row of loadedTalkComments){const post=adminOperations.openTalkPosts.find(x=>x.id===row.post_id);if(post)post.comments.push({id:row.id,author:row.author_nickname,text:row.body,createdAt:row.created_at});}
-  const auditError=queries[8].error || queries[9].error;
+  const auditError=auditQueries[0].error || auditQueries[1].error;
   adminOperations.auditError=auditError ? '일부 운영 기록을 불러오지 못했습니다. 권한 또는 데이터베이스 구성을 확인해 주세요.' : null;
   adminOperations.audit=[
     ...audit.map(x=>({action:x.action,target:x.target,reason:x.reason,at:x.created_at,operator:'운영 관리자'})),
@@ -2516,6 +2528,13 @@ function renderAdminPage(page = currentAdminPage) {
   } else {
     const auditEntries = adminOperations.audit;
     content.innerHTML = `${header('AUDIT LOG', '운영 기록', '최근 200건씩 불러온 회원·커뮤니티 및 안건 운영 기록입니다.')}<div class="audit-filters"><span>${adminOperations.auditError || `최근 ${auditEntries.length}건 · 최대 400건 표시`}</span><button id="exportAuditButton" ${adminOperations.auditError ? 'disabled' : ''}>기록 내려받기</button></div><div class="audit-list">${auditEntries.length ? auditRows(auditEntries) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : '운영 기록이 없습니다.'}</p>`}</div>`;
+  }
+  if(adminOperations.truncatedSources?.length){
+    const warning=document.createElement('p');
+    warning.className='admin-data-warning';
+    warning.setAttribute('role','status');
+    warning.textContent=`일부 목록이 안전 조회 한도에 도달했습니다: ${adminOperations.truncatedSources.join(', ')}. 표시 건수와 기간을 확인해 주세요.`;
+    content.prepend(warning);
   }
 }
 

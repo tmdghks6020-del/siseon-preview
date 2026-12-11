@@ -17,6 +17,23 @@ const telemetryMigration = existsSync(telemetryMigrationPath) ? readFileSync(tel
 const telemetryModulePath = path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-telemetry.ts');
 const telemetryRuntime = existsSync(telemetryModulePath) ? import(pathToFileURL(telemetryModulePath).href) : Promise.resolve({});
 const routerRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-router.ts')).href);
+const betaContentPolicy = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/beta-content-policy.ts')).href);
+
+test('beta content policy rejects AI-authored first-person experience claims', async () => {
+  const { containsUnattributedPersonalExperience } = await betaContentPolicy;
+  assert.equal(containsUnattributedPersonalExperience('제가 최근 실업급여를 신청하려다 서류를 준비했던 경험을 나누고 싶습니다.'), true);
+  assert.equal(containsUnattributedPersonalExperience('나는 실제로 주식에 투자해 본 경험이 있습니다.'), true);
+  assert.equal(containsUnattributedPersonalExperience('제가 최근 이사했을 때 겪은 일이 있습니다.'), true);
+  assert.equal(containsUnattributedPersonalExperience('실업급여 신청 경험이 있다면 어떤 서류가 필요했는지 공유해 주세요.'), false);
+  assert.equal(containsUnattributedPersonalExperience('두 선택의 장단점을 함께 비교해 볼 필요가 있습니다.'), false);
+});
+
+test('beta bot validates generated text with the personal-experience policy', () => {
+  const betaBot = readFileSync(path.resolve(__dirname, '..', 'supabase/functions/beta-bot-runner/index.ts'), 'utf8');
+  assert.match(betaBot, /import \{ containsUnattributedPersonalExperience \} from '\.\.\/\_shared\/beta-content-policy\.ts'/);
+  assert.match(betaBot, /if\(containsUnattributedPersonalExperience\(v\)\)throw new Error/);
+  assert.match(betaBot, /AI 닉네임을 제목이나 본문에 넣지 않습니다[\s\S]*?사람인 것처럼 자신이 직접 겪거나/);
+});
 
 test('API settings show every provider and the actual production routes', () => {
   assert.match(automation, /const aiProviders = \['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'\]/);

@@ -12,6 +12,29 @@
     return Array.isArray(result?.data) ? result.data : [];
   }
 
+  async function fetchPagedRows(fetchPage, { pageSize = 100, maxRows = 1000 } = {}) {
+    if (typeof fetchPage !== 'function' || !Number.isInteger(pageSize) || pageSize < 1 || !Number.isInteger(maxRows) || maxRows < 1) {
+      throw new TypeError('페이지 조회 함수와 양의 정수 pageSize/maxRows가 필요합니다.');
+    }
+    const data = [];
+    let count = null;
+    while (data.length < maxRows) {
+      const from = data.length;
+      const to = Math.min(from + pageSize, maxRows) - 1;
+      const result = await fetchPage(from, to);
+      if (result?.error) return { data: null, error: result.error, count, truncated: false };
+      if (count === null && Number.isFinite(result?.count)) count = result.count;
+      const page = Array.isArray(result?.data) ? result.data : [];
+      if (!page.length) return { data, error: null, count, truncated: false };
+      data.push(...page);
+      if (count !== null && data.length >= count) return { data, error: null, count, truncated: false };
+    }
+    if (count !== null) return { data, error: null, count, truncated: count > data.length };
+    const probe = await fetchPage(data.length, data.length + pageSize - 1);
+    if (probe?.error) return { data, error: null, count, truncated: true };
+    return { data, error: null, count, truncated: Array.isArray(probe?.data) && probe.data.length > 0 };
+  }
+
   function summarizePollIntro(value) {
     const paragraph = String(value ?? '').replace(/\r/g, '').split(/\n+/).map((part) => part.trim()).find(Boolean) || '';
     const firstSentence = paragraph.split(/(?<=[.!?。！？])\s+/u).find(Boolean)?.trim() || paragraph;
@@ -22,7 +45,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, normalizeAdminComments, summarizePollIntro };
+  const api = { persistBeforeCommit, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
