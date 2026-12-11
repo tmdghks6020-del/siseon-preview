@@ -345,4 +345,4 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 - 배포된 이전 관리자 세션에서 API 설정 메뉴를 열어 읽기 전용으로 확인했을 때 `summarizeIntegrationStates is not a function` 렌더 오류가 발생했다. 원인은 새 `content-automation.js`가 새 helper를 호출하지만, `index.html`의 `admin-operations.js` URL 버전은 이전 배지 접근성 값으로 남아 브라우저가 helper가 없는 구 스크립트를 재사용할 수 있었던 것이다.
 - 배포된 Supabase `content-admin` 코드 화면은 별도로 읽기 전용 확인했다. 함수 요약에 `automaticApprovalDisabled = true`가 있고 `topic_auto_approved` 문자열은 없었다. 유일한 `Math.random()` 사용은 후보 선정 각도의 Fisher–Yates 섞기다. 운영 대시보드의 자동 승인 기록은 2026-12-11 00:01로 표시됐고 함수 화면은 “4시간 전 배포”였으므로 기록은 이번 배포보다 앞선 것으로 판단된다. 다음 정기 scheduler 실행 후에도 자동 승인 기록이 추가되지 않는지 확인은 아직 남아 있다.
-- 캐시 재사용을 막도록 `admin-operations.js` 버전도 AI runtime 상태 버전으로 갱신하고 회귀 테스트를 먼저 추가했다. 테스트는 수정 전 실패, 수정 후 통과했다. 현재 이 변경은 로컬 검증 단계이며 Pages 자동 배포와 인증된 API 설정 화면에서의 재확인이 필요하다.
+- 캐시 재사용을 막도록 `admin-operations.js` 버전도 AI runtime 상태 버전으로 갱신하고 회귀 테스트를 먼저 추가했다. 테스트는 수정 전 실패, 수정 후 통과했다. 전체 회귀 검사 52/52 및 세 브라우저 스크립트 구문 검사, `git diff --check`를 통과했다. commit `1afb57e`의 Pages run #614가 성공했다. 새 배포 URL은 운영자 재로그인을 요구해 인증된 최신 API 화면 렌더 결과는 미검증으로 남았다. 이전 세션을 새로고침하면 인증 토큰이 풀릴 수 있어 로그인 직후 현재 탭에서 확인해야 한다.
