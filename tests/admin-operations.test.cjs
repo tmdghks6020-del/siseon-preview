@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { persistBeforeCommit, normalizeAdminComments, summarizePollIntro } = require('../admin-operations.js');
+const { persistBeforeCommit, normalizeAdminComments, summarizePollIntro, fetchPagedRows } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
@@ -48,6 +48,53 @@ test('admin comment query errors remain distinguishable from a legitimately empt
   assert.match(app, /댓글을 불러오지 못했습니다\. 새로고침 후 다시 확인해 주세요\./);
 });
 
+test('admin list queries continue across Supabase response page limits and retain exact totals', async () => {
+  const rows = Array.from({ length: 137 }, (_, index) => ({ id: index + 1 }));
+  const ranges = [];
+  const result = await fetchPagedRows(async (from, to) => {
+    ranges.push([from, to]);
+    return { data: rows.slice(from, to + 1), error: null, count: rows.length };
+  }, { pageSize: 100, maxRows: 1000 });
+  assert.equal(result.error, null);
+  assert.equal(result.data.length, 137);
+  assert.equal(result.count, 137);
+  assert.deepEqual(ranges, [[0, 99], [100, 199]]);
+});
+
+test('admin list query page failures do not return a misleading partial result', async () => {
+  let calls = 0;
+  const result = await fetchPagedRows(async () => {
+    calls++;
+    return calls === 1
+      ? { data: Array.from({ length: 100 }, (_, index) => ({ id: index })), error: null, count: 137 }
+      : { data: null, error: new Error('page unavailable'), count: null };
+  }, { pageSize: 100, maxRows: 1000 });
+  assert.match(result.error.message, /page unavailable/);
+  assert.equal(result.data, null);
+});
+
+test('admin list query reports when the safety row cap hides older entries', async () => {
+  const result = await fetchPagedRows(async (from, to) => ({
+    data: Array.from({ length: Math.min(to - from + 1, 100) }, (_, index) => ({ id: from + index })),
+    error: null,
+    count: 137
+  }), { pageSize: 100, maxRows: 100 });
+  assert.equal(result.data.length, 100);
+  assert.equal(result.count, 137);
+  assert.equal(result.truncated, true);
+});
+
+test('admin operational tables use the shared paged reader', () => {
+  const refresh = app.match(/async function refreshAdminOperations\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(refresh, /fetchPagedRows/);
+  assert.match(refresh, /open_talk_posts/);
+  assert.match(refresh, /user_reports/);
+  assert.match(refresh, /issue_posts/);
+  assert.match(refresh, /paged\(\(\)=>memberAuth\.from\('admin_audit_log'\)/);
+  assert.match(refresh, /paged\(\(\)=>memberAuth\.from\('content_audit'\)/);
+  assert.match(refresh, /adminOperations\.openTalkPosts=talk\.map/);
+});
+
 test('poll summary keeps decimal percentages intact and ends with a visible ellipsis when shortened', () => {
   const source = '두경부암 환자를 대상으로 한 임상시험에서 병용 요법이 29.3%의 병리학적 반응을 보였다. 전문가들은 표준 치료를 대체하려면 더 많은 근거가 필요하다고 설명했다.';
   assert.equal(summarizePollIntro(source), '두경부암 환자를 대상으로 한 임상시험에서 병용 요법이 29.3%의 병리학적 반응을 보였다.');
@@ -59,8 +106,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-usage-20261211/);
-  assert.match(indexHtml, /admin-operations\.js\?v=admin-summary-decimal-20261211/);
-  assert.match(indexHtml, /app\.js\?v=admin-poll-summary-decimal-20261211/);
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-paged-query-20261211/);
+  assert.match(indexHtml, /app\.js\?v=admin-paged-query-20261211/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -118,7 +165,7 @@ test('audit view queries both server audit sources and keeps errors separate fro
 test('audit source failure does not fail unrelated admin operations refresh', () => {
   const refresh = app.match(/async function refreshAdminOperations\(\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(refresh, /queries\.slice\(0,8\)\.find\(x=>x\.error\)/);
-  assert.match(refresh, /const auditError=queries\[8\]\.error \|\| queries\[9\]\.error/);
+  assert.match(refresh, /const auditError=auditQueries\[0\]\.error \|\| auditQueries\[1\]\.error/);
   assert.match(refresh, /adminOperations\.auditError=auditError/);
   assert.match(refresh, /adminOperations\.audit=\[/);
   assert.doesNotMatch(refresh, /from\('admin_site_state'\)/);
