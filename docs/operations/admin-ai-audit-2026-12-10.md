@@ -209,7 +209,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 | Gemini `gemini-3.5-flash` | `$0.01050` | 표준 입력 `$1.50/M`, 출력 `$9/M`; 무료 tier는 무료지만 입력이 제품 개선에 쓰일 수 있음. [Gemini 공식 요금표](https://ai.google.dev/gemini-api/docs/pricing) |
 | Groq `openai/gpt-oss-120b` | `$0.00075` | 입력 `$0.15/M`, 출력 `$0.60/M`; [Groq 공식 모델 요금](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
 | Cloudflare Llama 3.3 70B | `$0.002546` | 입력 `$0.293/M`, 출력 `$2.253/M`; [Cloudflare 공식 모델 요금](https://developers.cloudflare.com/ai/models/%40cf/meta/llama-3.3-70b-instruct-fp8-fast/) |
-| OpenRouter Nemotron Ultra `:free` | `$0` 모델 단가 | 모델 요금 `$0`; `:free`는 20 req/min·50 req/day이고 실패도 일일 quota에 계산. [OpenRouter 무료 모델 안내](https://openrouter.ai/collections/free-models) |
+| OpenRouter Nemotron 3.5 Lightning `:free` | `$0` 모델 단가 | 역할 시험에서 쓰는 정확한 모델은 `nvidia/nemotron-3.5-lightning:free`. `:free`는 모델 토큰 요금 `$0`, 기본 20 req/min·50 req/day이며 실패도 일일 quota에 계산된다. 이 모델은 `response_format` JSON 강제를 지원하지 않아 파서 검증에 의존한다. OpenRouter 안내는 이 무료 endpoint에 개인정보·기밀자료를 올리지 말라고 명시한다. [모델 문서](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free), [무료 모델 한도](https://openrouter.ai/collections/free-models) |
 | EXAONE `k-exaone` | 산정 불가 | 공식 모델 문서에서 공개 가격을 확인하지 못해 이번 상한 계산에서 제외. [EXAONE API 모델 문서](https://docs.exaone.ai/en/docs/k-exaone) |
 
 다섯 공급자에 1회씩 보낸다고 가정한 보수적 총 상한은 약 `$0.0141`이다. 이는 provider tokenizer와 실제 사용량에 따른 확정 청구액이 아니며, 플랫폼 세금·계정별 과금 조건은 포함하지 않는다. 아래 가상 입력만 사용하고, 회원·운영 자료는 전송하지 않는다.
