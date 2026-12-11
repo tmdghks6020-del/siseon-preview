@@ -292,3 +292,22 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 **권고:** 현재 운영 라우팅을 유지한다. 한 번의 호출만으로 모델 품질·안정성을 일반화할 수 없다. 특히 Groq 응답은 근거에 없는 세부사항을 덧붙였으므로 승인 없는 자동 게시에 사용하면 안 된다. Gemini와 OpenRouter는 이번 시험에서 포맷/완료 조건을 통과하지 못했다. Cloudflare는 추가 검증 후보로만 볼 수 있고, 충분한 설명과 사실성 기준을 다시 통과하기 전에는 운영 기본 모델로 승격하지 않는다. OpenAI는 이번 결과로 모델 품질을 판단할 수 없고 관리자 키/권한 설정을 별도 점검해야 한다.
 
 DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계와 운영 cron은 정상이다. 사용량 이벤트에는 프롬프트/응답 본문이 저장되지 않았다. 호출은 각 모델 한 번으로 제한했으며 반복 벤치마크는 하지 않았다.
+
+## 현재 결과와 미완료 검증 요약 — 2026-12-11
+
+이 요약은 앞선 날짜별 점검의 당시 상태를 대체하는 것이 아니라, 아래 항목을 사후 확인해 현재 상태를 갱신한다.
+
+- 운영 DB에 승인된 telemetry/content-audit migration 두 개가 적용됐으며 migration history, RLS, grants, 관리자 접근 정책, 90일 cleanup cron을 확인했다. 비관리자 `authenticated` 역할을 흉내 낸 `SET LOCAL ROLE` 트랜잭션에서는 보호된 신고·문의·파트너 문의·운영 감사·콘텐츠 감사·AI 계측 데이터가 모두 0건으로 보였고, `is_siseon_admin()`은 false였다. 이 모의 검증은 실제 비관리자 계정/브라우저 세션 권한 테스트를 대신하지 않는다.
+- 관리자로 15개 메뉴를 읽기 전용 확인했고 데스크톱/390px 모바일에서 viewport overflow는 없었다. 저장/삭제/신고 처리/회원 조치, 각 작업 후 감사 기록 쓰기, 비관리자의 UI/RPC 권한 거부를 운영 데이터로 실행하지 않았다.
+- `content-admin`은 production ACTIVE version 108로 배포 확인됐다. GitHub Pages 문서 배포 run #605 (`2b6884e`)는 성공했다. 인증 없는 함수 경계는 이전 점검에서 401/403으로 확인했지만, 인증된 관리자 각 action의 동작 검증은 별도다.
+- AI 자동 승인/예약 공개 경로는 이전 승인 후 중지되어 후보 생성 단계로 제한했다. 승인 없는 자동 공개를 재활성화하지 않는다.
+- 이번 1회씩 합성 벤치마크에서는 OpenAI 인증 401, Gemini 출력 포맷 미달, Groq 근거 외 정보 추가, OpenRouter 토큰 잘림, Cloudflare의 선택지 이유 부족을 확인했다. 현재 운영 라우팅은 그대로 유지한다. 관리자 OpenAI 키/권한은 사용자가 별도 확인해야 한다.
+- 검증 시 `node --test tests/*.test.cjs` 42/42 통과, `node --check app.js admin-operations.js content-automation.js`, `git diff --check` 통과를 확인했다. Deno가 없어 Supabase Edge Function의 Deno 컴파일은 확인할 수 없었다.
+
+### 아직 완료로 볼 수 없는 항목
+
+1. 관리자 변경 저장과 `admin_audit_log` 삽입은 별도 요청이다. `logAdminAction()`이 UI 기록을 먼저 추가하고 DB insert를 기다리지 않으며, 실패를 console warning으로만 남긴다. 실패 표시 보강(A) 또는 DB RPC로 저장·감사를 원자 처리(B)하는 방향을 선택해야 한다.
+2. 관리자 모든 메뉴의 실제 쓰기 성공/실패, 취소/재시도, 비관리자 계정 권한, 저장 후 화면 재조회와 감사 기록 연결을 테스트하지 않았다. 임의 운영 데이터를 바꾸지 않는 fixture 또는 별도 staging 검증 경로가 필요하다.
+3. 최근/회원 목록 1,000행 및 문의·운영 로그 원천별 200행 제한 등 관리자 목록의 pagination/filter 범위는 계속 평가해야 한다.
+4. OpenAI credential/권한 오류와 추정비용 대 실제 청구서 일치는 코드만으로 해결할 수 없다. 운영 키 상태와 공급자 청구내역 확인이 필요하다.
+5. Deno 기반 함수 컴파일/통합 검증은 로컬 Deno 도구 부재로 미완료다.

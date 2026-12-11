@@ -44,3 +44,11 @@ AI 사용량 UI는 적용 후 다시 열어 확인했다. 기간 선택기와 �
 ## 남은 별도 의사결정
 
 남은 작업은 과거 migration history 불일치의 별도 조사다. 이를 정리하려면 각 버전의 실제 schema 영향과 이력을 대조해야 하므로 전체 `db push`나 일괄 repair를 실행하지 않았다. 두 migration 적용은 완료됐으며 다른 pending migration, secret, 사용자 콘텐츠는 변경하지 않았다.
+
+## 추가 사후 검증 — 2026-12-11
+
+마이그레이션 이후 승인된 합성 모델 비교를 한 차례 실행해 `ai_usage_events`에 provider별 5행이 생성되는 것을 확인했다. AI 사용량 관리 화면의 집계 호출·행 표시가 연결되고, SQL 집계와 provider/outcome/latency/tokens/cost 값이 일치했다. 다섯 행 모두 prompt/response body 없이 메타데이터만 저장됐다. 비용 추정 성공 합계는 $0.00163659로 사전 승인 상한 내였으며 공급자 invoice는 확인하지 않았다. benchmark 결과·품질 한계는 [admin-ai-audit-2026-12-10.md](admin-ai-audit-2026-12-10.md)의 추가 요약을 참조한다.
+
+권한을 낮춘 SQL 모의 세션(`authenticated`, `is_siseon_admin() = false`)에서는 신고, 문의, 제휴 문의, `admin_audit_log`, `content_audit`, `ai_usage_events`의 읽기가 모두 0행으로 제한됐다. 트랜잭션은 ROLLBACK했다. 실제 비관리자 계정 로그인 검증은 아니다.
+
+관리자 쓰기 및 실제 감사 insert는 실행하지 않았다. UI의 일부 변경 경로는 변경과 감사 로그 insert를 별도 요청으로 수행하며 로그 insert 실패를 기다리지 않고 console warning으로만 기록한다. 이 원자성/실패 표시 방향은 별도 선택 대기 중이다.
