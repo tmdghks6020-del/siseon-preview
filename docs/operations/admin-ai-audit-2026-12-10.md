@@ -29,11 +29,11 @@
 | 제공자·모델 | 공개 요금/제약 | 시선 기능에 대한 판단 |
 |---|---|---|
 | OpenRouter Nemotron 3 Ultra `:free` | 공개 가격 0달러지만 free 모델은 기본 계정당 50 요청/일, 20 요청/분 한도(실패도 일일 한도에 반영). 무료 사용 데이터 처리 정책상 기밀·개인정보를 보내지 말라는 경고가 모델 페이지에 표시됨. 해당 무료 모델은 `response_format`을 지원하지 않아 앱은 JSON 파싱 검증에 의존 | 공개·비민감 기사 자료 기반의 값싼 초안 후보에는 적합할 수 있으나, 외부 댓글 원문에 개인정보가 있을 수 있는 경로에는 그대로 사용하지 말아야 함. 안정성/품질은 실제 비교 전 확정 불가. [OpenRouter 무료 한도](https://openrouter.ai/collections/free-models/), [Nemotron 모델 안내](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free) |
-| Groq GPT-OSS 120B | 입력 `$0.15/M`, 출력 `$0.60/M`; 131K context. 실제 운영 fallback 비용 발생. [Groq 공식 모델 요금·한도](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
+| Groq GPT-OSS 120B | 2026-12-11 공식 페이지 재확인: 입력 `$0.33/M`, 출력 `$0.71/M`; 131K context. 실제 운영 fallback 비용 발생. 이전 문서의 `$0.15/M`, `$0.60/M`은 현재 가격이 아니므로 계측 요율을 갱신함. [Groq 공식 모델 요금·한도](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
 | Gemini 3.5 Flash-Lite | Free tier 일부 사용 무료지만 제한; paid tier 입력 `$0.30/M`, 출력 `$2.50/M`. Free tier 입력은 제품 개선에 사용될 수 있음. [Google Gemini 요금](https://ai.google.dev/gemini-api/docs/pricing) |
 | Cloudflare Llama 3.3 70B | 입력 `$0.293/M`, 출력 `$2.253/M`; 24K context. 공짜가 아님. [Cloudflare 모델·요금](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) |
 | EXAONE API / K-EXAONE | 현 공개 API 문서는 `model: "k-exaone"`, text-only, 1,048,576 context. 공개 페이지에서 요금을 확인하지 못해 무료로 분류할 근거가 없음. 코드의 `k-exaone_v2.5`는 현재 문서에 나온 ID와 다르며 실호출 미검증. [EXAONE API 모델 문서](https://docs.exaone.ai/en/docs/k-exaone) |
-| OpenAI 텍스트 | router의 기본 `gpt-6.2-astra`는 공식 표준 요금표상 입력 `$8/M`, 출력 `$40/M`(요금표 모드·할인 등 조건에 따라 달라질 수 있음). 일반 운영 텍스트 순서에서는 제외되어 있음. [OpenAI 요금](https://developers.openai.com/api/docs/pricing) |
+| OpenAI 텍스트 | 2026-12-11 공식 표준 요금 재확인: `gpt-6-luna` 입력 `$0.10/M`, 출력 `$0.50/M`; `gpt-6.2-astra` 입력 `$8/M`, 출력 `$40/M`(캐시/배치/Fast 등은 별도). 일반 운영 텍스트 순서에서는 제외되어 있음. [GPT-6 Luna 모델 요금](https://developers.openai.com/api/docs/models/gpt-6-luna), [OpenAI 가격](https://developers.openai.com/api/docs/pricing) |
 | OpenAI 이미지 | 이미지 생성은 별도 이미지 토큰 요금이 적용되므로 일반 텍스트 1회 가격으로 산정할 수 없음. 사전 호출 없이 고정 비용을 주장하지 않음. [OpenAI 이미지 가격표](https://developers.openai.com/api/docs/pricing) |
 
 **추천 결론:** 현재 시안/운영 코드의 공정한 한국어 품질·JSON 준수·사실성·균형성을 실제 같은 입력으로 비교하지 못했으므로 운영 모델 교체를 추천하지 않는다. 안전한 공개·익명 입력 평가집으로 형식 통과율, 근거 외 주장 수, 양측 길이 균형, 응답시간을 먼저 비교할 것. 그때까지는 무료 모델을 “항상 무료”로 취급하지 않고 Groq/Cloudflare 사용량을 유료로 예산 잡는다. OpenRouter free 또는 Gemini free를 쓸 때 개인정보가 들어갈 수 있는 외부 댓글/운영자료 입력을 차단·비식별화하는 서버 측 경계가 선행돼야 한다.
@@ -63,8 +63,8 @@
 | 대시보드 | 일부 수정·확장 필요 | 회원 총계는 exact count로 수정; 회원 목록은 최근 1,000행만 내려받음. 방문자 지표는 RPC 조회 실패 표시가 있으나 활동/업무 카운트는 각 화면 조회 제한 범위에 의존 | 중 |
 | 공지사항 | 대체로 정상 | Supabase 쓰기 후 오류 검사와 삭제 확인 존재. 수정 이력/버전 기능은 없음. `admin_audit_log` 기록은 비동기 별도 전송 | 낮음~중 |
 | 투표 관리 | 수정 필요 | 안건 관리 RPC와 결과 집계 경로가 있음. 위험한 보관/삭제는 별도 확인. 실제 버튼·RPC는 실행하지 않음. 게시/마감 상태 상한·빈 오류 UX 전수 런타임 검증 미완료 | 중 |
-| AI 안건 검토 | 운영 정책 결정 필요 | `topics-list`는 대기 100개 제한, 예약 100개 제한. 일부 편집 상태는 `admin_site_state`와 브라우저 저장소를 같이 사용. 사람이 선택하지 않은 일부 안전 분류 뉴스 후보를 자정에 무작위 승인·예약하는 cron 코드가 있음. 운영 기본원칙의 사전 편집자 검토와 충돌 소지 | **높음** |
-| API 설정/역할 테스트 | 수정됨/운영 계측 필요 | 공급자 키는 서버 Vault RPC에서 관리. 연결 상태만으로 실사용/요금/성능을 알 수 없음. 실행 전 실제 API 호출·유료 사용 가능성·외부 전송 경고를 보강하고, 역할 목록을 운영 경로 순서로 정렬함. 사용량·성공률·실제 공급자 계측은 여전히 없음 | 중~높음 |
+| AI 안건 검토 | 일부 로컬 개선 / 배포 대기 | `topics-list`는 대기 100개 제한, 예약 100개 제한. 검토 대기·승인 이력 shadow state를 클라이언트 저장 및 `admin_site_state`에서 읽고 쓰던 코드 경로를 제거하고, 서버 `topic_candidates`와 공개/감사 데이터에 역할을 분리함. 승인된 정책에 따라 자동 후보 생성은 유지하고 자정 무작위 승인·예약 경로를 로컬 코드에서 제거함. 운영 배포·브라우저/DB 런타임 검증은 미완료 | **높음** |
+| API 설정/역할 테스트 | 로컬 변경 준비 / 운영 미검증 | 공급자 키는 서버 Vault RPC에서 관리. 로컬 코드에 사용량 요약 패널/API와 공급자별 시도 계측 초안을 추가했으나 migration·함수는 미배포라 운영 화면에서 동작하지 않음. 실제 호출·요금·성능·RLS는 미검증 | 중~높음 |
 | 홍보 콘텐츠/예약 발행 | 부분 정상 | 초안은 검토 상태, 발행 예약 및 실패 재시도 경로 존재. 마지막 100개 콘텐츠와 작업만 조회. 외부 게시/삭제 기능은 코드에 있으나 실제 상태·Meta 권한은 미검증 | 높음 |
 | 지난 투표 보관함 | 수정 필요 | 앱의 기존 공개 보관 목록을 복제해 표시, 별도 검색/페이지 이동 없는 목록. 실제 결과·읽기전용 권한은 런타임 미검증 | 중 |
 | 이용자 주제 제안 | 수정됨/확인 필요 | Supabase 제안 조회, 반응 수 계산은 회원·반응 각각 최대 10,000행으로 상한. 이전엔 승인/반려 실패를 성공 처리할 수 있어 응답 검사·사유 저장을 수정함. 양쪽 문안에 개인정보가 섞일 때 외부 AI 전송 경계 불명확 | 중~높음 |
@@ -75,7 +75,7 @@
 | 신고·게시글 | 수정 필요 | 신고 최대 1,000행, 페이지/중복 신고 집계 없음. 신고 원문이 실제 DB에서 표시되는데 과거 안내가 “시연/실제 회원 글 없음”이라 잘못되어 수정함. 게시글 변경과 신고 상태 변경은 별도 두 요청이라 두 번째 요청 실패 시 부분 반영 가능(보고 후 재시도 안내). DB 원자성은 운영 마이그레이션 승인 필요 | **높음** |
 | 문의 접수 | 수정됨/정책 대기 | 최대 1,000건, 페이지 이동 없음. 상태/메모 저장 실패 후 성공 표시를 막도록 수정. 로그인 계정과 연결되지 않은 문의는 마이페이지로 답변 전달 불가 안내. 현재 답변은 이메일 발송이 아니라 회원 마이페이지 저장 | 중 |
 | 제휴 문의 | 수정됨 | 최대 1,000건, 페이지 이동 없음. 내부 검토 메모/상태 서버 저장 오류 확인 추가. 실제 이메일 회신·CRM 연결은 없음 | 중 |
-| 운영 기록 | 수정 필요 | 최신 200 DB 행으로 제한. UI/CSV는 현재 브라우저가 불러온 기록만 내보냄; “전체” 내역이라는 보장 없음. 비동기 감사 로그 쓰기는 오류 시 콘솔 경고만 발생, 본 작업에서 원자 로그는 다루지 않음 | 높음 |
+| 운영 기록 | 수정됨 / 운영 미검증 | `admin_audit_log`와 안건·콘텐츠 작업의 `content_audit`를 각 최신 200건씩 함께 조회해 최대 400건을 시간순 표시·내보내도록 로컬 수정. 어느 한 원천 조회가 실패하면 빈 기록으로 오인하지 않도록 오류 상태를 표시하고 내보내기를 막음. `content_audit` 테이블/RLS 생성 migration은 저장소에서 확인되지 않아 런타임 조회는 미검증. 비동기 감사 로그 쓰기의 원자성·실패 알림도 미해결 | 높음 |
 
 ### 권한 경계 코드 검토
 
@@ -89,7 +89,7 @@
 
 | 메뉴 | 주 데이터·API 경로 |
 |---|---|
-| 대시보드 | `member_profiles`, `user_reports`, `user_inquiries`, `partnership_inquiries`, `announcements`, `open_talk_posts`, `topic_suggestions`, `issue_posts`, `admin_audit_log`, `admin_site_state`, RPC `admin_today_site_visits` |
+| 대시보드 | `member_profiles`, `user_reports`, `user_inquiries`, `partnership_inquiries`, `announcements`, `open_talk_posts`, `topic_suggestions`, `issue_posts`, `admin_audit_log`, `content_audit`, RPC `admin_today_site_visits` |
 | 공지사항 | `announcements`, `admin_audit_log` |
 | 투표 관리 | `topic_candidates`, Edge Function `topics-list`·approve/archive/delete actions, RPC `admin_beta_poll_breakdown` |
 | AI 안건 검토 | Edge Function `topics-list`, `topic_candidates`, `topic_schedule_runs`, `content_audit`, `admin_site_state`; 일정 실행 action `topic-scheduler-tick` |
@@ -104,7 +104,7 @@
 | 신고·게시글 | `user_reports`와 대상 `open_talk_posts` 또는 `issue_posts` |
 | 문의 접수 | `user_inquiries`; 회원 개인 문의 목록은 `get_my_siseon_inquiries` |
 | 제휴 문의 | `partnership_inquiries` |
-| 운영 기록 | `admin_audit_log`; 편집 상태·일부 이력은 `admin_site_state` |
+| 운영 기록 | `admin_audit_log`, `content_audit` (로컬 조회 경로 추가; 테이블/RLS와 운영 데이터 존재 여부 미검증) |
 
 RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 migrations에 있다. 이 경로표는 실제 운영 DB policy, migration history, Edge Function 배포의 증거는 아니다.
 
@@ -152,8 +152,8 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 
 ## 운영 준비도와 승인 필요
 
-1. **즉시 운영 정책 결정:** AI 후보의 자동 승인·예약 공개를 계속 허용할지. 권장: 게시될 안건은 사람이 자료·사실·양쪽 논리를 보고 승인하도록 하고, 자동 작업은 후보 생성/알림까지만 수행. 코드상 자정의 무작위 승인·예약은 운영 기본원칙과 충돌 소지가 있다. 기존 동작 변경은 정책 선택 후 가능.
-2. **DB 변경 승인:** 신고 글 상태+신고 상태를 원자 처리하는 검토용 SQL·롤백 초안을 [`draft-report-moderation-rpc.md`](draft-report-moderation-rpc.md)에 작성했다. 적용 전 target_type/target_id 실제 스키마 확인, RLS 검토, 스테이징 fixture와 백업 복구 검증이 필요하며 이번에는 적용하지 않았다. 편집 초안+제안 상태, 편집 상태+감사 로그의 원자 처리는 별도 설계가 필요하다.
+1. **AI 후보 공개 정책:** 사람의 사전 검토와 승인만 허용하기로 결정됐다. 자정 무작위 자동 승인 코드를 로컬에서 제거했고, 배포 후 scheduler 동작 및 서버 데이터 상태를 확인해야 한다.
+2. **DB 변경 승인:** 신고 글 상태+신고 상태를 원자 처리하는 검토용 SQL·롤백 초안을 [`draft-report-moderation-rpc.md`](draft-report-moderation-rpc.md)에 작성했다. 적용 전 target_type/target_id 실제 스키마 확인, RLS 검토, 스테이징 fixture와 백업 복구 검증이 필요하며 이번에는 적용하지 않았다. telemetry/content-audit 초안도 운영 schema 및 cron 읽기 전용 확인 후 적용 승인 대기다. 편집 초안+제안 상태, 편집 상태+감사 로그의 원자 처리는 별도 설계가 필요하다.
 3. **운영 정책 결정:** 탈퇴 사유 보존 목적·보존 기간, 신고 원문 접근 최소화·이의신청 절차, 운영자 역할 분리/감사 변경 이력, 백업 복구 주기와 장애 알림 수신 담당자.
 4. **AI 프라이버시:** 공개 댓글 원문을 OpenRouter/Groq에 보내기 전 연락처·실명 등 PII를 제거하거나 AI 요약을 비활성화할지 승인 필요. 무료 tier의 데이터 처리 조건도 약관과 안내문에 반영해야 함.
 5. **운영량 확장:** 관리자 목록의 하드코딩 행 제한, 서버 pagination/exact counts, 신고 중복 수/감사로그 pagination을 적용할 DB/API 설계 필요.
@@ -205,15 +205,44 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 
 | 공급자·역할 테스트 모델 | 1회 상한 추산 | 근거 |
 |---|---:|---|
-| OpenAI `gpt-6-luna` | `$0.00030` | 입력 `$0.05/M`, 출력 `$0.25/M`; [OpenAI 공식 요금표](https://developers.openai.com/api/docs/pricing) |
+| OpenAI `gpt-6-luna` | `$0.00060` | 입력 1,000 + 출력 1,000 tokens 상한, 표준 입력 `$0.10/M`, 출력 `$0.50/M`; [GPT-6 Luna 공식 모델 요금](https://developers.openai.com/api/docs/models/gpt-6-luna) |
 | Gemini `gemini-3.5-flash` | `$0.01050` | 표준 입력 `$1.50/M`, 출력 `$9/M`; 무료 tier는 무료지만 입력이 제품 개선에 쓰일 수 있음. [Gemini 공식 요금표](https://ai.google.dev/gemini-api/docs/pricing) |
-| Groq `openai/gpt-oss-120b` | `$0.00075` | 입력 `$0.15/M`, 출력 `$0.60/M`; [Groq 공식 모델 요금](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
+| Groq `openai/gpt-oss-120b` | `$0.00104` | 입력 1,000 + 출력 1,000 tokens 상한, 2026-12-11 공식 가격 입력 `$0.33/M`, 출력 `$0.71/M`; [Groq 공식 모델 요금](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
 | Cloudflare Llama 3.3 70B | `$0.002546` | 입력 `$0.293/M`, 출력 `$2.253/M`; [Cloudflare 공식 모델 요금](https://developers.cloudflare.com/ai/models/%40cf/meta/llama-3.3-70b-instruct-fp8-fast/) |
 | OpenRouter Nemotron 3.5 Lightning `:free` | `$0` 모델 단가 | 역할 시험에서 쓰는 정확한 모델은 `nvidia/nemotron-3.5-lightning:free`. `:free`는 모델 토큰 요금 `$0`, 기본 20 req/min·50 req/day이며 실패도 일일 quota에 계산된다. 이 모델은 `response_format` JSON 강제를 지원하지 않아 파서 검증에 의존한다. OpenRouter 안내는 이 무료 endpoint에 개인정보·기밀자료를 올리지 말라고 명시한다. [모델 문서](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free), [무료 모델 한도](https://openrouter.ai/collections/free-models) |
 | EXAONE `k-exaone` | 산정 불가 | 공식 모델 문서에서 공개 가격을 확인하지 못해 이번 상한 계산에서 제외. [EXAONE API 모델 문서](https://docs.exaone.ai/en/docs/k-exaone) |
 
-다섯 공급자에 1회씩 보낸다고 가정한 보수적 총 상한은 약 `$0.0141`이다. 이는 provider tokenizer와 실제 사용량에 따른 확정 청구액이 아니며, 플랫폼 세금·계정별 과금 조건은 포함하지 않는다. 아래 가상 입력만 사용하고, 회원·운영 자료는 전송하지 않는다.
+다섯 공급자에 1회씩 보낸다고 가정한 보수적 총 상한은 약 `$0.014686`이다. 각 공급자 호출당 1,000 input + 최대 1,000 output tokens를 가정하고 무료 tier 잔량을 비용에서 빼지 않았다. 이는 확정 청구액이 아니며 플랫폼 세금·계정별 과금 조건은 포함하지 않는다. 아래 가상 입력만 사용하고 회원·운영 자료는 전송하지 않는다. 공개 요금은 2026-12-11에 다시 확인했다.
 
 > 퇴근 시간 이후 상사가 메신저로 업무 요청을 보냈다는 직장인 경험담이 논의되고 있습니다. 다음 날 답해도 되는지, 즉시 응답해야 하는지 의견이 나뉩니다.
 
 이번 비교 요청은 사용자 승인을 기다리는 중이며 어떤 공급자에도 요청을 보내지 않았다.
+
+### 관리자 AI 사용량 계측 — 2026-12-11 로컬 구현
+
+- 승인된 설계에 따라 로컬에 `ai_usage_events` migration 초안, Edge Function 계측, `ai-usage-summary` 관리자 집계 action과 API 설정 화면의 사용 현황 표를 추가했다. 공급자가 주지 않는 사용량과 알려지지 않은 비용은 NULL/산정 불가로 표시하고, 프롬프트·결과·원본 오류·사용자 식별자는 저장하지 않도록 했다.
+- 운영 실행에서 `integration_connections.last_tested_at`/모델 라벨이 연결 테스트처럼 덮이는 동작을 막고 cooldown만 갱신하도록 했다. 최근 테스트 메타데이터와 런타임 사용 요약은 화면에서 구분된다.
+- 비용 이벤트는 제한된 날짜 버전의 텍스트 요금표 기준 추정치다. 실제 청구액이 아니며 이미지 가격 및 요금표에 없는 모델은 산정하지 않는다. 고정 `:free` 모델 단가만 사용량 여부와 무관하게 0으로 표시하고, 유료 텍스트 모델은 입력·출력 토큰이 모두 제공될 때 계산한다. 요금표 갱신 전 비용 열을 실제 청구액으로 해석하지 않는다.
+- 로컬 검증 업데이트 (2026-12-11): `node --test tests/*.test.cjs` 34/34 통과, `node --check content-automation.js`, `admin-operations.js`, `app.js` 통과, `git diff --check` 통과. PostgreSQL/Deno CLI 부재로 migration 컴파일/RLS 및 Edge Function 컴파일은 확인 불가. 운영 DB 적용, Supabase 함수 배포, 유료 외부 AI 비교는 별도 승인을 받기 전 하지 않는다.
+- 사용자가 승인한 90일 보존을 반영해 telemetry migration 초안에 매일 `pg_cron` 정리 job을 추가했다. 적용 시 90일 초과 telemetry 행은 영구 삭제된다. 운영 migration은 미적용이므로 실제 보존 동작은 미검증이며, production의 동일 이름 job, 초과 행 수, cron/runtime와 권한 확인 및 적용 승인이 남아 있다.
+
+| API 설정/역할 테스트 | 로컬 코드 준비 | `ai-usage-summary`는 `requireAdmin()` 다음에만 실행되며 7/30/90일만 허용. 화면은 실제 호출 이벤트를 기능·공급자·모델별 집계하도록 준비됨. 운영 migration/Edge Function 배포 전에는 운영에서 보이지 않거나 조회 오류 상태임 | 코드상 중 / 운영 동작 미검증 |
+
+해당 메뉴에 추가된 Node 회귀 테스트는 UI 렌더링 계약·권한 코드 순서·허용 기간·개인정보 최소 이벤트 모델을 확인한다. 실제 비관리자 세션, DB RLS, SQL 실행 결과, 대시보드 렌더링은 확인하지 않았으므로 `정상` 또는 배포 완료로 분류하지 않는다.
+
+### AI 안건 검토 상태 중복 저장 경로 — 로컬 수정
+
+- 로컬 코드에서 운영 검토 대기열의 주 저장소는 이미 `topic_candidates`였지만, `editorialState.pending/history/approved/archived` 전체를 브라우저 저장소와 `admin_site_state`에 다시 저장하고 관리자 새로고침 때 다시 덮어썼다. 일부 메뉴 변경은 이 비동기 저장을 기다리지 않았다.
+- 이 중복 저장/읽기 경로를 제거했다. 서버 후보 목록은 `siseon-topic-candidates-loaded`로 화면에 반영되고, 공개/보관 상태는 공개 안건 조회·관리 action에서 가져온다. 브라우저에는 사용자별 화면 선호 `activeIssueIds`만 남긴다. 기존 브라우저 캐시의 큐/이력 복사본은 시작 시 제거된다. 상태 변경 감사 기록은 `content_audit`에 승인(`topic_admin_approved`), 반려(`topic_rejected`), 즉시 게시(`topic_published_immediately`), 보관/삭제 action이 코드상 각각 쓰며, 감사 이력의 런타임 연동 여부는 미검증이다.
+- 회귀 검사는 기존 중복 저장 코드가 남아 있을 때 실패하고 수정 뒤 통과했다. 이는 코드 구조 검증이다. 실제 로그인 상태, 새로고침 후 후보·공개 기록, 여러 관리자 간 동기화는 라이브에서 확인하지 않았다.
+- 운영 기록 메뉴는 서버 원천 두 곳을 합쳐 표시하며, 불러오기 실패를 정상적인 빈 상태와 분리하도록 로컬 수정했다. 중복 `admin_site_state` 큐 조회를 제거했다. 저장소 migration에는 `content_audit` 테이블/RLS 정의가 없어 실제 운영 연결은 확인되지 않았고, 테스트와 사용자 영향 없는 읽기 전용 실서비스 검증을 별도로 해야 한다.
+- 라이브 홈페이지 모바일 화면을 읽기 전용으로 확인했을 때 투표 카드 한 건의 소개 문장이 `…병용이 29.`에서 끊겨 노출됐다. 원인은 카드 첫 문장 분리식의 `\s*`가 0자 공백도 허용해 소수점 `29.3%`의 마침표 뒤에서 분리한 것. 로컬에서 분리 조건을 실제 공백으로 바꾸고, 긴 문장은 단어 경계에서 말줄임표로 끝내도록 공통 요약 함수를 추가했다. 소수점 비율 및 긴 문장 회귀 테스트를 추가했으나, 정적 사이트 배포 전이라 라이브 수정 여부는 아직 확인하지 않았다.
+
+### 승인 후 진행 — 2026-12-11
+
+- 운영자가 AI 후보를 승인 전에 검토해야 한다는 정책이 승인됐다. `content-admin.runTopicSchedule()`에서 자정 무작위 pending 후보 선택·자동 승인·예약 경로를 제거했다. 매일 후보 생성, 만료 처리, 사람 승인으로 예약된 안건의 07:00 공개는 유지한다. cron 요약은 `automaticApprovalDisabled: true`를 보고한다. 로컬 회귀 검사에서 자동 승인 호출 경로가 없고 후보 생성 경로는 유지되는 것을 확인했다.
+- 사용자가 합성 기본 소재로 모델별 한 번의 실제 API 요청을 승인해 운영 사이트 관리자 역할 테스트에서 실행했다. 결과는 [`ai-model-comparison-2026-12-11.md`](ai-model-comparison-2026-12-11.md)에 기록했다. Gemini 3/5 성공이었고 OpenAI 401, OpenRouter token-limit 실패였다. 비교 테스트 UI의 OpenRouter 모델 표기가 실제 요청 모델과 달랐으므로 로컬 `ai-api-test.html`을 `nvidia/nemotron-3.5-lightning:free`로 맞췄다. 비용·quota의 실제 청구 상태는 공급자 콘솔이 없어 확인하지 못했다.
+- 전체 회귀 테스트 `node --test tests/*.test.cjs`: 36/36 통과. 변경 JS 세 파일 `node --check`, `git diff --check`도 통과했다. 저장소에 `npm test` script가 없어 그 명령은 실패했지만, 프로젝트에 포함된 Node 테스트 러너를 직접 호출해 전체 테스트를 실행했다. Node는 `.ts` 모듈을 읽는 테스트에서 `MODULE_TYPELESS_PACKAGE_JSON` 성능 경고를 출력했으며 테스트 실패는 아니다.
+- Supabase 대시보드는 현재 로그인 화면이다. 세션이 없어 production schema, grants/RLS, migration history, `pg_cron` 상태는 아직 확인하지 못했다. 직접 로그인 안내를 사용자에게 보냈다. 스키마 점검 승인 범위는 읽기 전용이며 migration 적용은 포함되지 않는다. 90일 초과 telemetry 삭제가 시작되는 migration 적용 승인은 점검 후에도 별도 필요하다.
+- 원격 GitHub 점검은 `Could not resolve host: github.com`으로 실패했고 `git status`는 `main...origin/main [ahead 3]`이다. 자동 승인 중지와 UI 모델 표시 수정은 현재 로컬에만 있고 Pages 또는 Supabase function에 배포되지 않았다. 기존 미커밋 변경과 `LAUNCH-REVIEW.md`, `supabase/.temp/`도 포함한 상태여서 이 점검 중 staging·commit·push를 하지 않았다.
+- 자동 승인 수정은 운영 정책 승인, 단일 합성 모델 비교는 외부 호출 승인에 따라 구현/실행했다. 남은 production Supabase schema/RLS/cron 확인, migration 별도 승인, GitHub Pages 및 Supabase function 배포·실환경 검증, 관리자 메뉴의 CRUD/RLS·모바일 전수 검증은 미완료다.

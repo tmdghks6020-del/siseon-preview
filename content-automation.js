@@ -191,6 +191,36 @@ async function getIntegrations() {
   const { integrations = [] } = await call('integrations-list');
   return integrations;
 }
+const aiUsageTaskLabels = {
+  topic_news_screen:'뉴스 소재 검수',community_comment_review:'공개 댓글 관점 검수',topic_generation:'안건 후보 생성',
+  topic_rewrite:'안건 문안 재작성',social_draft:'홍보 초안 생성',blog_edit:'네이버 블로그 편집',
+  image_generation:'이미지 생성',image_review:'이미지 검수',beta_bot_content:'베타 커뮤니티 콘텐츠',connection_test:'연결 테스트',
+  role_topic_selection:'역할 시험 · 안건 선별',role_social_draft:'역할 시험 · SNS 문안',role_naver_edit:'역할 시험 · 블로그 편집',
+  role_image_generate:'역할 시험 · 이미지 생성',role_image_review:'역할 시험 · 이미지 검수'
+};
+function renderAiUsageSummaryRow(row) {
+  const count = (value) => value == null || !Number.isFinite(Number(value)) ? '미제공' : new Intl.NumberFormat('ko-KR').format(Number(value));
+  const latency = (value) => value == null || !Number.isFinite(Number(value)) ? '—' : `${Math.round(Number(value))} ms`;
+  const cost = row.estimated_cost_usd == null || !Number.isFinite(Number(row.estimated_cost_usd)) ? '산정 불가' : `$${Number(row.estimated_cost_usd).toFixed(6)}`;
+  const rate = row.success_rate == null || !Number.isFinite(Number(row.success_rate)) ? '—' : `${Number(row.success_rate)}%`;
+  const taskLabel = aiUsageTaskLabels[row.task] || '기타';
+  return `<tr><td>${esc(taskLabel)}</td><td>${esc(row.provider)}</td><td>${esc(row.model)}</td><td>${count(row.attempts)}</td><td>${rate}</td><td>${latency(row.p50_latency_ms)} / ${latency(row.p95_latency_ms)}</td><td>${count(row.input_tokens)}</td><td>${count(row.output_tokens)}</td><td>${cost}</td></tr>`;
+}
+async function loadAiUsageSummary(days=30) {
+  const target = document.querySelector('#aiUsageSummaryRows');
+  const status = document.querySelector('#aiUsageSummaryStatus');
+  if (!target || !status || !isAdmin) return;
+  status.textContent = 'AI 사용 현황을 불러오는 중입니다.';
+  target.innerHTML = '<tr><td colspan="9">조회 중…</td></tr>';
+  try {
+    const { rows = [] } = await call('ai-usage-summary',{days:Number(days)});
+    target.innerHTML = rows.length ? rows.map(renderAiUsageSummaryRow).join('') : '<tr><td colspan="9">선택한 기간의 AI 호출 기록이 없습니다.</td></tr>';
+    status.textContent = '공급자가 제공한 사용량만 합산합니다. 토큰·요금 정보가 없는 모델은 산정 불가로 표시됩니다.';
+  } catch (error) {
+    target.innerHTML = '<tr><td colspan="9">사용 현황을 불러오지 못했습니다.</td></tr>';
+    status.textContent = error.message || '권한 또는 데이터베이스 상태를 확인해 주세요.';
+  }
+}
 async function renderApiSettings() {
   const target = document.querySelector('#apiSettingsRoot'); if (!target) return;
   if (!isAdmin) { target.innerHTML = '<div class="content-auth-panel"><h2>운영자 로그인 필요</h2><p>API 연결 정보는 운영자만 확인하고 변경할 수 있습니다.</p></div>'; return; }
@@ -227,11 +257,18 @@ async function renderApiSettings() {
         </div>
         <div class="integration-grid">${aiProviders.map(card).join('')}</div>
       </section>
+      <section class="integration-group" aria-labelledby="aiUsageHeading">
+        <div class="integration-group-heading"><div><h2 id="aiUsageHeading">AI 사용 현황</h2><p>실제 호출 시도별 공급자·모델 사용량과 응답 결과입니다. 프롬프트와 생성 문장은 저장하지 않습니다.</p></div><label>조회 기간 <select data-ai-usage-days><option value="7">최근 7일</option><option value="30" selected>최근 30일</option><option value="90">최근 90일</option></select></label></div>
+        <p id="aiUsageSummaryStatus" class="admin-footnote" aria-live="polite">조회 중…</p>
+        <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>기능</th><th>공급자</th><th>모델</th><th>호출</th><th>성공률</th><th>응답시간 p50/p95</th><th>입력 토큰</th><th>출력 토큰</th><th>추정 비용(USD)</th></tr></thead><tbody id="aiUsageSummaryRows"><tr><td colspan="9">조회 중…</td></tr></tbody></table></div>
+      </section>
       <section class="integration-group">
         <div class="integration-group-heading"><div><h2>마케팅·광고 채널</h2><p>연결된 채널만 투표 관리의 홍보 초안 생성에서 선택할 수 있습니다.</p></div><span class="integration-summary">${summary(socialProviders)}</span></div>
         <div class="integration-grid">${socialProviders.map(card).join('')}<article class="integration-card integration-manual"><div class="integration-card-head"><div><span class="connection-light is-manual"></span><h3>네이버 블로그</h3></div><span class="integration-state manual">수동 게시</span></div><p>네이버 공식 블로그 글쓰기 API는 종료되어 직접 자동 게시 연결을 제공할 수 없습니다.</p><small class="integration-account">콘텐츠 자동화에서 원고를 복사해 블로그에 직접 게시할 수 있습니다.</small></article></div>
       </section>
       <details><summary>연결 테스트 및 키 보관 안내</summary><p class="integration-security-note">API 키와 액세스 토큰은 Supabase Vault에 암호화해 저장합니다. 이 화면은 저장된 비밀값을 다시 표시하지 않습니다. AI 연결 테스트는 짧은 실제 생성 요청이며 사용량이 소모될 수 있습니다. 초록색은 마지막 테스트 성공을 뜻하며 무료 한도나 잔액을 보장하지 않습니다. 마케팅 채널 테스트는 계정 접근만 확인합니다.</p></details>`;
+    target.querySelector('[data-ai-usage-days]')?.addEventListener('change',(event)=>loadAiUsageSummary(event.target.value));
+    void loadAiUsageSummary(30);
   } catch (error) { target.innerHTML = `<div class="moderation-guidance"><strong>연결 확인 실패</strong><span>${esc(error.message)}. 새 API 설정 데이터베이스 구조가 아직 배포되지 않았는지 확인해 주세요.</span></div>`; }
 }
 async function loadContents() {
