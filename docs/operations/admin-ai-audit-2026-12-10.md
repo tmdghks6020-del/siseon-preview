@@ -266,3 +266,11 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 최신 `content-admin` 배포 뒤 라이브 API 설정을 다시 열어 AI 사용량 요청이 서버 action까지 연결되는 것을 확인했다. 이전의 HTTP 400 `지원하지 않는 요청`은 배포 전 응답이었고, 현재는 migration 미적용을 설명하는 HTTP 500으로 바뀌었다. production 카탈로그 read-only 조회에서 `ai_usage_events`는 없고, `content_audit`은 RLS enabled / policy 0개 / `service_role`에 DELETE·INSERT·REFERENCES·SELECT·TRIGGER·TRUNCATE·UPDATE 권한으로 확인했다. 해당 migration은 이 권한을 INSERT·SELECT로 제한하고 authenticated SELECT는 관리자 정책으로 보호한다. `content_audit.id`는 identity ALWAYS primary key로 실제 확인되어 기존 행 생성 방식과 맞는다.
 - `supabase db push --remote --dry-run`은 production migration history에 저장됐지만 체크아웃에서 찾을 수 없는 14개 원격 버전 때문에 `DbPushMissingLocalError`로 중단됐다. migration list에는 로컬에만 있는 과거 migration도 여러 개 있다. 따라서 이 시점에서 일반 `db push`, `--include-all`, CLI 자동 제안의 원격 migration repair를 실행하면 안 된다. 정확한 후속 경로와 승인 대기 지점은 `admin-ai-migrations-2026-12-11.md`에 준비했다. 실제 schema migration과 migration history 변경은 아직 실행하지 않았다.
 - 현재 운영에서 남은 계측 이슈는 `ai_usage_events` 테이블 부재에 따른 HTTP 500과 `content_audit` policy/권한 미적용으로 기록 메뉴가 새 source를 읽지 못하는 것이다. 관리자 CRUD/RLS 역할별 검증과 모든 쓰기 경로의 저장 결과는 미완료로 남는다.
+
+## 2026-12-11 사후 적용 및 재검증
+
+- 사용자가 승인한 두 migration `202612110001` (AI usage telemetry)과 `202612110002` (content audit 읽기/권한)을 각각 Supabase SQL Editor에서 적용했다. migration history에는 이 두 버전만 `applied`로 기록하고 CLI 목록에서 확인했다. 기존 원격/로컬 migration 불일치는 건드리지 않았다. 실행 상세는 [admin-ai-migrations-2026-12-11.md](admin-ai-migrations-2026-12-11.md)에 있다.
+- 사후 catalog 조회에서 AI telemetry table/RLS/admin policy, `admin_ai_usage_summary`, 매일 04:27 UTC cleanup cron(active), `content_audit`의 관리자 전용 읽기 gate, service_role INSERT/SELECT grants를 확인했다. 관리자 role simulation은 읽기 권한을 통과했고 SQL 트랜잭션은 ROLLBACK했다.
+- 라이브 관리자 화면에서 AI 사용량은 오류 대신 “선택한 기간의 AI 호출 기록이 없습니다” 상태로 표시됐다. 아직 계측 행이 없으며 실제 모델 호출로 표본을 만들지 않았다. 운영 기록은 재진입 후 새 `content_audit` source를 포함해 표시되고 다운로드가 활성화되어 있었다. 초기 화면에서 보였던 권한 오류 문구는 재현되지 않았다.
+- 운영 기록 화면의 안내는 실패 메시지가 아니라 한 source의 조회 상한(최근 source별 최대 200건)에 도달했음을 나타낸다. 현재 목록은 216건이며 화면이 최대 400건으로 표시한다고 알린다. 이 상한은 로그 일부가 보이지 않을 수 있음을 의미하므로 기간 필터/페이지 이동은 후속 사용성 개선 후보로 남는다.
+- 현재 검증은 schema/RLS, 관리자 읽기, AI 계측 빈 상태와 로그 조회 UI까지다. AI 사용량 기록을 실제 호출로 생성하는 동작, 운영 관리자 외 역할의 차단, 관리자 CRUD 전수와 데이터 변경 후 감사 쓰기는 검증하지 않았다. 외부 AI 호출이나 운영 콘텐츠/회원/투표/신고 데이터 변경은 하지 않았다.
