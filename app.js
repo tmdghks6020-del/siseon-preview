@@ -2462,18 +2462,18 @@ function renderAdminPage(page = currentAdminPage) {
   currentAdminPage = page;
   document.querySelectorAll('.admin-nav').forEach((button) => button.classList.toggle('active', button.dataset.adminPage === page));
   const pollNavCount = document.querySelector('#navPollCount');
-  if (pollNavCount) pollNavCount.textContent = String(activeIssueIds.length);
-  document.querySelector('#navPendingCount').textContent = String(editorialState.pending.length);
+  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(pollNavCount, activeIssueIds.length);
+  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(document.querySelector('#navPendingCount'), editorialState.pending.length);
   const reportNav = document.querySelector('[data-admin-page="reports"] .nav-alert');
-  if (reportNav) reportNav.textContent = String(adminOperations.reports.filter((item) => item.status === '미검토').length);
+  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(reportNav, adminOperations.reports.filter((item) => item.status === '미검토').length);
   const inquiryNav = document.querySelector('[data-admin-page="inquiries"] b');
-  if (inquiryNav) inquiryNav.textContent = String(adminOperations.inquiries.filter((item) => item.status !== '완료').length);
+  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(inquiryNav, adminOperations.inquiries.filter((item) => item.status !== '완료').length);
   const partnerNav = document.querySelector('[data-admin-page="partnerships"] b');
-  if (partnerNav) partnerNav.textContent = String(adminOperations.partnerships.filter((item) => item.status !== '완료').length);
+  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(partnerNav, adminOperations.partnerships.filter((item) => item.status !== '완료').length);
   const topicNav = document.querySelector('#navTopicSuggestionCount');
-  if (topicNav) topicNav.textContent = String(adminOperations.topicSuggestions.filter((item) => item.status === '후보 등록됨').length);
+  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(topicNav, adminOperations.topicSuggestions.filter((item) => item.status === '후보 등록됨').length);
   const talkNav = document.querySelector('#navOpenTalkCount');
-  if (talkNav) talkNav.textContent = String(adminOperations.openTalkPosts.filter((item) => item.status === '공개').length);
+  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(talkNav, adminOperations.openTalkPosts.filter((item) => item.status === '공개').length);
   const content = document.querySelector('#adminPageContent');
   if (page === 'reviews') { renderReviewQueue(); return; }
   document.querySelector('#adminReviewWorkflow').classList.add('hidden');

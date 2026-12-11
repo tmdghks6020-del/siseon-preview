@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows } = require('../admin-operations.js');
+const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
@@ -72,6 +72,16 @@ test('audit write warning survives page reload until an administrator acknowledg
   assert.equal(hasAuditWarning(sessionStorage), true);
   setAuditWarning(sessionStorage, false);
   assert.equal(hasAuditWarning(sessionStorage), false);
+});
+
+test('admin count badges update their accessible label with the rendered count', () => {
+  const attributes = new Map([['aria-label', '불러오는 중']]);
+  const badge = { textContent: '—', setAttribute: (name, value) => attributes.set(name, value) };
+  setAdminBadgeCount(badge, 12);
+  assert.equal(badge.textContent, '12');
+  assert.equal(attributes.get('aria-label'), '12건');
+  assert.doesNotThrow(() => setAdminBadgeCount(null, 0));
+  assert.equal((app.match(/setAdminBadgeCount\(/g) || []).length, 7);
 });
 
 test('admin audit failures are surfaced and every completed admin action awaits its log result', () => {
@@ -162,8 +172,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-groq-free-tier-20261211/);
-  assert.match(indexHtml, /admin-operations\.js\?v=admin-policy-live-badges-20261211/);
-  assert.match(indexHtml, /app\.js\?v=admin-policy-live-badges-20261211/);
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-badge-a11y-20261211/);
+  assert.match(indexHtml, /app\.js\?v=admin-badge-a11y-20261211/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
