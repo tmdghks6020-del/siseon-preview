@@ -1,7 +1,7 @@
 # 운영 AI 계측·감사 migration 적용 준비
 
-점검일: 2026-12-11  
-대상: Supabase production project `wzcjftejiqtmennivtkn` (`siseon`)  
+점검일: 2026-12-11
+대상: Supabase production project `wzcjftejiqtmennivtkn` (`siseon`)
 상태: 초안 검토 및 적용 절차 준비 완료. 운영 DB migration과 migration history 변경은 미실행.
 
 ## 확인된 현재 상태
