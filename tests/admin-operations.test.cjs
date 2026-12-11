@@ -47,6 +47,7 @@ test('admin comment query errors remain distinguishable from a legitimately empt
 });
 
 test('admin script changes use fresh browser cache keys', () => {
+  assert.match(indexHtml, /content-automation\.js\?v=admin-settings-label-20261211/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-comments-20261210/);
   assert.match(indexHtml, /app\.js\?v=admin-comments-20261210/);
 });

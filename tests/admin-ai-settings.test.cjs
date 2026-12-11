@@ -22,6 +22,16 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(testPage, /외부 AI 업체에 전송/);
 });
 
+test('integration cards label saved AI account labels as test records, not active routing', () => {
+  assert.match(automation, /integrationIdentityLabel\(provider\)/);
+  const definition = automation.match(/function integrationIdentityLabel\(provider\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(definition, 'integration identity label helper exists');
+  const label = new Function(`${definition}; return integrationIdentityLabel;`)();
+  assert.equal(label('gemini'), '최근 테스트 모델');
+  assert.equal(label('openrouter'), '최근 테스트 모델');
+  assert.equal(label('facebook'), '연결 계정');
+});
+
 test('EXAONE test model uses the provider documented model ID', () => {
   assert.match(router, /exaone:\s*'k-exaone'/);
   assert.match(testPage, /exaone:'k-exaone'/);
