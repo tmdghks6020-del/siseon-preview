@@ -196,3 +196,22 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 운영자 세션의 라이브 관리자 메뉴 15개를 하나씩 열어 페이지 제목·선택 상태를 확인했다. 데스크톱 1280px와 모바일 390×844에서 각 메뉴의 document/body 폭이 viewport보다 커지지 않았다. 폼 저장·버튼 쓰기 기능은 누르지 않았다. API 설정은 AI 5/6, 마케팅 채널 2/2 연결로 표시됐으며 OpenRouter는 JSON 응답 형식 오류였다. Gemini의 현재 운영 검수 모델은 3.5 Flash-Lite인데 카드에는 11월의 테스트 기록 모델 3.1 Flash-Lite가 “연결 계정”처럼 표시되어 이를 “최근 테스트 모델”로 명확히 바꾸는 UI 개선을 추가했다. 실제 키·토큰과 사용자 식별 정보는 열람하지 않았다.
 - 관리자 API 카드 표기 개선의 회귀 테스트는 처음 코드 변경 전에 실패했고, 구현 후 전체 모의 테스트 16/16 통과, 브라우저 JS 3개 `node --check`와 `git diff --check` 통과. 커밋 `b456b11`의 GitHub Pages run `48690877007`은 `completed / success`였고, 캐시 갱신 후 라이브 API 설정에서 Gemini 행이 `최근 테스트 모델 · Gemini · gemini-3.1-flash-lite`로 표시되는 것을 확인했다. 운영 검수 경로 `gemini-3.5-flash-lite` 설명과 과거 테스트 기록이 구분됐다. 테스트 버튼은 누르지 않았다.
 - 실제 연결 오류 문구를 확인하려면 관리자 인증 후 `저장된 정보 테스트`를 실행해야 하지만 실제 OpenRouter 요청이 발생하므로 비용·한도 사용 승인 전에는 실행하지 않았다. 모델 벤치마크, 모든 관리자 메뉴의 쓰기/권한/반응형 런타임 점검은 계속 미완료다.
+
+### 모델 비교 1회 호출 예산 (2026-12-11)
+
+`api-role-test`의 `topic_selection`에 동일한 합성 소재를 넣고 각 지원 공급자에 1회씩 보내면 5개 호출이다. 역할 테스트는 운영 route를 변경하거나 결과를 저장하지 않지만, 각 요청은 외부 공급자에 전송된다. 아래 상한 추산은 **요청당 입력 1,000 tokens + 출력 한도 1,000 tokens**를 적용하고, 무료 tier가 소진된 경우에도 유료 standard 요금으로 계산했다.
+
+| 공급자·역할 테스트 모델 | 1회 상한 추산 | 근거 |
+|---|---:|---|
+| OpenAI `gpt-6-luna` | `$0.00030` | 입력 `$0.05/M`, 출력 `$0.25/M`; [OpenAI 공식 요금표](https://developers.openai.com/api/docs/pricing) |
+| Gemini `gemini-3.5-flash` | `$0.01050` | 표준 입력 `$1.50/M`, 출력 `$9/M`; 무료 tier는 무료지만 입력이 제품 개선에 쓰일 수 있음. [Gemini 공식 요금표](https://ai.google.dev/gemini-api/docs/pricing) |
+| Groq `openai/gpt-oss-120b` | `$0.00075` | 입력 `$0.15/M`, 출력 `$0.60/M`; [Groq 공식 모델 요금](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
+| Cloudflare Llama 3.3 70B | `$0.002546` | 입력 `$0.293/M`, 출력 `$2.253/M`; [Cloudflare 공식 모델 요금](https://developers.cloudflare.com/ai/models/%40cf/meta/llama-3.3-70b-instruct-fp8-fast/) |
+| OpenRouter Nemotron Ultra `:free` | `$0` 모델 단가 | 모델 요금 `$0`; `:free`는 20 req/min·50 req/day이고 실패도 일일 quota에 계산. [OpenRouter 무료 모델 안내](https://openrouter.ai/collections/free-models) |
+| EXAONE `k-exaone` | 산정 불가 | 공식 모델 문서에서 공개 가격을 확인하지 못해 이번 상한 계산에서 제외. [EXAONE API 모델 문서](https://docs.exaone.ai/en/docs/k-exaone) |
+
+다섯 공급자에 1회씩 보낸다고 가정한 보수적 총 상한은 약 `$0.0141`이다. 이는 provider tokenizer와 실제 사용량에 따른 확정 청구액이 아니며, 플랫폼 세금·계정별 과금 조건은 포함하지 않는다. 아래 가상 입력만 사용하고, 회원·운영 자료는 전송하지 않는다.
+
+> 퇴근 시간 이후 상사가 메신저로 업무 요청을 보냈다는 직장인 경험담이 논의되고 있습니다. 다음 날 답해도 되는지, 즉시 응답해야 하는지 의견이 나뉩니다.
+
+이번 비교 요청은 사용자 승인을 기다리는 중이며 어떤 공급자에도 요청을 보내지 않았다.
