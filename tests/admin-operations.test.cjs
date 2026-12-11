@@ -2,9 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { persistBeforeCommit, normalizeAdminComments } = require('../admin-operations.js');
+const { persistBeforeCommit, normalizeAdminComments, summarizePollIntro } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
+const contentAuditMigration = require('node:fs').existsSync(contentAuditMigrationPath) ? readFileSync(contentAuditMigrationPath, 'utf8') : '';
 
 test('failed server save leaves local state and audit untouched', async () => {
   const calls = [];
@@ -46,10 +48,19 @@ test('admin comment query errors remain distinguishable from a legitimately empt
   assert.match(app, /댓글을 불러오지 못했습니다\. 새로고침 후 다시 확인해 주세요\./);
 });
 
+test('poll summary keeps decimal percentages intact and ends with a visible ellipsis when shortened', () => {
+  const source = '두경부암 환자를 대상으로 한 임상시험에서 병용 요법이 29.3%의 병리학적 반응을 보였다. 전문가들은 표준 치료를 대체하려면 더 많은 근거가 필요하다고 설명했다.';
+  assert.equal(summarizePollIntro(source), '두경부암 환자를 대상으로 한 임상시험에서 병용 요법이 29.3%의 병리학적 반응을 보였다.');
+  const longSource = `이 수치는 29.3%이며 ${'충분한 설명을 덧붙여 문장 길이를 늘립니다 '.repeat(12)}끝까지 확인해야 합니다.`;
+  const shortened = summarizePollIntro(longSource);
+  assert.ok(shortened.endsWith('…'));
+  assert.ok(!/\d\.$/.test(shortened));
+});
+
 test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=admin-settings-label-20261211/);
-  assert.match(indexHtml, /admin-operations\.js\?v=admin-comments-20261210/);
-  assert.match(indexHtml, /app\.js\?v=admin-comments-20261210/);
+  assert.match(indexHtml, /content-automation\.js\?v=admin-ai-usage-20261211/);
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-summary-decimal-20261211/);
+  assert.match(indexHtml, /app\.js\?v=admin-poll-summary-decimal-20261211/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -80,4 +91,53 @@ test('member moderation and role changes verify a returned row', () => {
   assert.match(app, /memberTotalCount=queries\[0\]\.count \?\? members\.length/);
   assert.match(app, /id="memberStatusFilter"><option>전체<\/option><option>정상<\/option><option>주의<\/option><option>7일 정지<\/option><option>탈퇴<\/option>/);
   assert.match(app, /\['주의','7일 정지'\]\.includes\(m\.status\)/);
+});
+
+test('editorial queue history is not shadow-saved as operational state', () => {
+  const save = app.match(/function saveEditorialState\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(save, 'editorial state save function exists');
+  assert.match(save, /localStorage\.setItem\(editorialStorageKey,\s*JSON\.stringify\(\{\s*activeIssueIds\s*\}\)\)/);
+  assert.doesNotMatch(save, /admin_site_state|memberAuth/);
+  assert.match(app, /editorialState\.pending = \[\];[\s\S]{0,100}editorialState\.history = \[\];[\s\S]{0,100}editorialState\.approved = \[\];[\s\S]{0,100}editorialState\.archived = \[\]/);
+  assert.doesNotMatch(app.slice(app.indexOf('async function refreshAdminOperations'), app.indexOf('function saveEditorialState')), /if\(siteState\?\.payload\)[\s\S]*?Object\.assign\(editorialState,siteState\.payload\)/);
+  assert.doesNotMatch(app.slice(app.indexOf('async function refreshAdminOperations'), app.indexOf('function saveEditorialState')), /from\('admin_site_state'\)/);
+  assert.match(app, /siseon-topic-candidates-loaded/);
+  assert.match(app, /adminOperations\.audit=\[[\s\S]*?contentAudit\.map/);
+  assert.match(app, /editorialState\.history/);
+});
+
+test('audit view queries both server audit sources and keeps errors separate from empty results', () => {
+  assert.match(app, /memberAuth\.from\('admin_audit_log'\)\.select\('action,target,reason,created_at'\)/);
+  assert.match(app, /memberAuth\.from\('content_audit'\)/);
+  assert.match(app, /adminOperations\.auditError/);
+  assert.match(app, /운영 기록을 불러오지 못했습니다/);
+  assert.match(app, /운영 기록이 없습니다/);
+  assert.match(app, /최근 200건/);
+});
+
+test('audit source failure does not fail unrelated admin operations refresh', () => {
+  const refresh = app.match(/async function refreshAdminOperations\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(refresh, /queries\.slice\(0,8\)\.find\(x=>x\.error\)/);
+  assert.match(refresh, /const auditError=queries\[8\]\.error \|\| queries\[9\]\.error/);
+  assert.match(refresh, /adminOperations\.auditError=auditError/);
+  assert.match(refresh, /adminOperations\.audit=\[/);
+  assert.doesNotMatch(refresh, /from\('admin_site_state'\)/);
+});
+
+test('content audit schema migration creates service writes and admin-only reads', () => {
+  assert.match(contentAuditMigration, /create table if not exists public\.content_audit/i);
+  assert.match(contentAuditMigration, /action text not null/i);
+  assert.match(contentAuditMigration, /content_id uuid/i);
+  assert.match(contentAuditMigration, /actor uuid/i);
+  assert.match(contentAuditMigration, /details jsonb/i);
+  assert.match(contentAuditMigration, /created_at timestamptz/i);
+  assert.match(contentAuditMigration, /enable row level security/i);
+  assert.match(contentAuditMigration, /create policy content_audit_select_grant[\s\S]*using \(true\)/i);
+  assert.match(contentAuditMigration, /create policy content_audit_admin_read_gate[\s\S]*as restrictive[\s\S]*is_siseon_admin\(\)/i);
+  assert.match(contentAuditMigration, /drop policy if exists content_audit_select_grant/i);
+  assert.match(contentAuditMigration, /drop policy if exists content_audit_admin_read_gate/i);
+  assert.doesNotMatch(contentAuditMigration, /for existing_policy in[\s\S]*drop policy/i);
+  assert.match(contentAuditMigration, /grant select on public\.content_audit to authenticated/i);
+  assert.match(contentAuditMigration, /grant insert, select on public\.content_audit to service_role/i);
+  assert.match(contentAuditMigration, /revoke all on public\.content_audit from public, anon, authenticated/i);
 });

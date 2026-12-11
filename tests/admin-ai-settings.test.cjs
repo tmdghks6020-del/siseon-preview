@@ -1,15 +1,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const source = (file) => readFileSync(path.resolve(__dirname, '..', file), 'utf8');
 const automation = source('content-automation.js');
+const indexHtml = source('index.html');
 const router = source('supabase/functions/_shared/ai-router.ts');
 const contentAdmin = source('supabase/functions/content-admin/index.ts');
 const betaRunner = source('supabase/functions/beta-bot-runner/index.ts');
 const testPage = source('ai-api-test.html');
+const telemetryMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110001_ai_usage_events.sql');
+const telemetryMigration = existsSync(telemetryMigrationPath) ? readFileSync(telemetryMigrationPath, 'utf8') : '';
+const telemetryModulePath = path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-telemetry.ts');
+const telemetryRuntime = existsSync(telemetryModulePath) ? import(pathToFileURL(telemetryModulePath).href) : Promise.resolve({});
 const routerRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-router.ts')).href);
 
 test('API settings show every provider and the actual production routes', () => {
@@ -44,6 +50,23 @@ test('admin and beta text generation explicitly use the documented OpenRouter to
   assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['openrouter','groq'\]/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*openrouter:'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:'openai\/gpt-oss-120b'/);
   assert.match(betaRunner, /order:BETA_TEXT_ORDER/);
+});
+
+test('topic scheduler can generate candidates but never approves one without a human', () => {
+  const scheduler = contentAdmin.match(/async function runTopicSchedule\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(scheduler, 'topic scheduler exists');
+  assert.match(scheduler, /generatedCandidates/);
+  assert.match(scheduler, /automaticApprovalDisabled/);
+  assert.doesNotMatch(scheduler, /approveScheduledTopic\([^\n]*true\)/);
+  assert.doesNotMatch(scheduler, /\.eq\('status', 'pending'\)[\s\S]*?approveScheduledTopic/);
+});
+
+test('AI comparison UI labels the exact models sent by the Edge Function', () => {
+  assert.match(contentAdmin, /openrouter: 'nvidia\/nemotron-3\.5-lightning:free'/);
+  assert.match(testPage, /openrouter:'nvidia\/nemotron-3\.5-lightning:free'/);
+  assert.doesNotMatch(testPage, /nvidia\/nemotron-3-ultra-550b-a55b:free/);
+  assert.match(testPage, /gemini:'gemini-3\.5-flash'/);
+  assert.match(testPage, /cloudflare:'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
 });
 
 test('Gemini image review connection test and production review share one model constant', () => {
@@ -88,4 +111,226 @@ test('AI router falls back from OpenRouter to Groq using only the injected mock 
   assert.deepEqual(recorded.map(({ provider, failed }) => [provider, failed]), [['openrouter', true], ['groq', false]]);
   assert.equal(requests[0].body.model, 'nvidia/nemotron-3-ultra-550b-a55b:free');
   assert.equal(requests[1].body.model, 'openai/gpt-oss-120b');
+});
+
+test('AI router records privacy-minimized usage metadata for each provider attempt', async () => {
+  const { routeAi } = await routerRuntime;
+  const events = [];
+  const result = await routeAi({ taskName: 'topic_generation', prompt: 'synthetic private prompt', maxTokens: 30 }, {
+    order: ['openrouter', 'groq'],
+    load: async (provider) => ({ credentials: { apiKey: `${provider}-test-key` } }),
+    record: async (provider, error, model, telemetry) => events.push({ provider, model, ...telemetry }),
+    fetcher: async (endpoint) => endpoint.includes('openrouter.ai')
+      ? new Response(JSON.stringify({ error: { message: 'raw provider error must not be persisted' } }), { status: 429 })
+      : new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }], usage: { prompt_tokens: 17, completion_tokens: 11 } }), { status: 200 })
+  });
+
+  assert.equal(result.provider, 'groq');
+  assert.deepEqual(events.map(({ provider, task, outcome, errorKind, isFallback, inputTokens, outputTokens }) =>
+    [provider, task, outcome, errorKind, isFallback, inputTokens, outputTokens]), [
+    ['openrouter', 'topic_generation', 'failure', 'rate_limited', false, null, null],
+    ['groq', 'topic_generation', 'success', null, true, 17, 11]
+  ]);
+  assert.ok(events.every(({ latencyMs }) => Number.isInteger(latencyMs) && latencyMs >= 0));
+  assert.ok(events.every((event) => !('prompt' in event) && !('output' in event) && !('error' in event)));
+});
+
+test('AI router retains provider usage counts when a successful HTTP response has invalid JSON', async () => {
+  const { routeAi } = await routerRuntime;
+  let recorded;
+  await assert.rejects(routeAi({ taskName: 'topic_generation', prompt: 'synthetic input' }, {
+    order: ['openrouter'],
+    load: async () => ({ credentials: { apiKey: 'test-key', model: 'nvidia/nemotron-3.5-lightning:free' } }),
+    record: async (_provider, _error, _model, telemetry) => { recorded = telemetry; },
+    fetcher: async () => new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'not a JSON object' } }], usage: { prompt_tokens: 23, completion_tokens: 8 } }), { status: 200 })
+  }));
+  assert.equal(recorded.outcome, 'failure');
+  assert.equal(recorded.errorKind, 'invalid_response');
+  assert.equal(recorded.inputTokens, 23);
+  assert.equal(recorded.outputTokens, 8);
+});
+
+test('AI usage telemetry migration is private, append-only, and bounds admin summaries', () => {
+  const tableSql = telemetryMigration.match(/create table(?: if not exists)? public\.ai_usage_events\s*\(([\s\S]*?)\);/i)?.[1] || '';
+  assert.ok(tableSql, 'usage event table is defined');
+  assert.match(tableSql, /provider text/);
+  assert.match(tableSql, /model text/);
+  assert.match(tableSql, /task text[\s\S]*?check[\s\S]*?role_topic_selection/);
+  assert.match(tableSql, /community_comment_review/);
+  assert.match(tableSql, /latency_ms integer/);
+  assert.match(tableSql, /input_tokens bigint/);
+  assert.match(tableSql, /output_tokens bigint/);
+  assert.match(tableSql, /estimated_cost_usd numeric/);
+  assert.match(tableSql, /outcome = 'failure' and error_kind is not null/);
+  assert.doesNotMatch(tableSql, /prompt|response_body|member_id|user_id|ip_address|user_agent/i);
+  assert.match(telemetryMigration, /alter table public\.ai_usage_events enable row level security/i);
+  assert.match(telemetryMigration, /cron\.schedule\(\s*'siseon-ai-usage-cleanup',[\s\S]*delete from public\.ai_usage_events where created_at < now\(\) - interval '90 days'/i);
+  assert.match(telemetryMigration, /create policy ai_usage_events_admin_read[\s\S]*?public\.is_siseon_admin\(\)/i);
+  assert.match(telemetryMigration, /grant select on public\.ai_usage_events to authenticated/i);
+  assert.match(telemetryMigration, /grant insert on public\.ai_usage_events to service_role/i);
+  assert.match(telemetryMigration, /create or replace function public\.admin_ai_usage_summary/i);
+  assert.match(telemetryMigration, /percentile_cont\(0\.50\)/i);
+  assert.match(telemetryMigration, /percentile_cont\(0\.95\)/i);
+  assert.match(telemetryMigration, /interval '90 days'/i);
+  assert.match(telemetryMigration, /grant execute on function public\.admin_ai_usage_summary[\s\S]*?to service_role/i);
+});
+
+test('AI telemetry stores only allowlisted metadata and estimates only priced text models', async () => {
+  const { createAiUsageEvent, recordAiUsage } = await telemetryRuntime;
+  assert.equal(typeof createAiUsageEvent, 'function');
+  const usageInput = {
+    provider: 'groq', model: 'openai/gpt-oss-120b', task: 'topic_generation', outcome: 'success',
+    latencyMs: 1234, inputTokens: 1000, outputTokens: 500, errorKind: null, isFallback: true
+  };
+  const event = createAiUsageEvent({
+    ...usageInput,
+    prompt: 'never persist this', output: 'never persist this either'
+  });
+  assert.equal(event.provider, 'groq');
+  assert.equal(event.task, 'topic_generation');
+  assert.equal(event.estimated_cost_usd, 0.000685);
+  assert.equal(event.pricing_version, '2026-12-11');
+  assert.equal(event.is_fallback, true);
+  assert.ok(!['prompt','output','error','rawError'].some((key) => key in event));
+  assert.doesNotMatch(JSON.stringify(event), /never persist|raw error/i);
+  const unpricedEvent = createAiUsageEvent({ provider: 'exaone', model: 'k-exaone', task: 'topic_generation', outcome: 'success', latencyMs: 1, inputTokens: null, outputTokens: null });
+  assert.equal(unpricedEvent.estimated_cost_usd, null);
+  assert.equal(unpricedEvent.pricing_version, null);
+  const lunaEvent = createAiUsageEvent({ provider:'openai', model:'gpt-6-luna', task:'role_topic_selection', outcome:'success', latencyMs:1, inputTokens:1000, outputTokens:500 });
+  assert.equal(lunaEvent.estimated_cost_usd, 0.00035);
+  const astraEvent = createAiUsageEvent({ provider:'openai', model:'gpt-6.2-astra', task:'image_review', outcome:'success', latencyMs:1, inputTokens:1000, outputTokens:500 });
+  assert.equal(astraEvent.estimated_cost_usd, 0.028);
+  const imageEvent = createAiUsageEvent({ provider: 'openai', model: 'gpt-image-2.5-flare', task: 'image_generation', outcome: 'success', latencyMs: 1, inputTokens: 15, outputTokens: 40 });
+  assert.equal(imageEvent.estimated_cost_usd, null);
+  assert.equal(imageEvent.pricing_version, null);
+  const freeWithoutUsage = createAiUsageEvent({ provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', task: 'topic_generation', outcome: 'failure', latencyMs: 1, inputTokens: null, outputTokens: null });
+  assert.equal(freeWithoutUsage.estimated_cost_usd, 0);
+  assert.equal(freeWithoutUsage.pricing_version, '2026-12-11');
+
+  const inserted = [];
+  assert.equal(await recordAiUsage({ from: () => ({ insert: async (row) => { inserted.push(row); return { error: null }; } }) }, usageInput), true);
+  assert.equal(inserted.length, 1);
+  assert.deepEqual(inserted[0], event);
+  assert.equal(await recordAiUsage({ from: () => ({ insert: async () => ({ error: new Error('secret-like provider text') }) }) }, usageInput), false);
+});
+
+test('image usage fields are not mistaken for text token counts or priced as text', async () => {
+  const { extractImageUsage, createAiUsageEvent } = await telemetryRuntime;
+  assert.deepEqual(extractImageUsage({ usage: { input_tokens: 100, output_tokens: 200 } }), { inputTokens: 100, outputTokens: 200 });
+  assert.deepEqual(extractImageUsage({ usage: { image_count: 1, output_tokens: 200 } }), { inputTokens: null, outputTokens: null });
+  assert.match(contentAdmin, /tokenUsage=extractImageUsage\(result\)/);
+});
+
+test('production text routes record fixed task labels for admin and beta generation', () => {
+  assert.match(contentAdmin, /from '\.\.\/\_shared\/ai-telemetry\.ts'/);
+  assert.match(contentAdmin, /recordAiUsage\(service,\s*\{provider,model,\.\.\.telemetry\}\)/);
+  assert.match(contentAdmin, /taskName:'social_draft'/);
+  assert.match(contentAdmin, /taskName:'topic_generation'/);
+  assert.match(contentAdmin, /taskName:'topic_news_screen'/);
+  assert.match(contentAdmin, /taskName:'community_comment_review'/);
+  assert.match(betaRunner, /from '\.\.\/\_shared\/ai-telemetry\.ts'/);
+  assert.match(betaRunner, /taskName:'beta_bot_content'/);
+  assert.match(betaRunner, /recordAiUsage\(service,\s*\{provider,model,\.\.\.telemetry\}\)/);
+});
+
+test('runtime AI usage does not overwrite the integration connection test state', () => {
+  const adminRecorder = contentAdmin.match(/async function runAi\([\s\S]*?\n\}/)?.[0] || '';
+  const betaRecorder = betaRunner.match(/async function runAi\([\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(adminRecorder);
+  assert.ok(betaRecorder);
+  for (const recorder of [adminRecorder,betaRecorder]) {
+    assert.match(recorder, /recordAiUsage\(service/);
+    assert.match(recorder, /\.update\(\{\s*cooldown_until:/);
+    assert.doesNotMatch(recorder, /last_tested_at|account_label|status:error/);
+    assert.doesNotMatch(recorder, /\.upsert\(/);
+  }
+});
+
+test('direct provider calls record timing and usage without retaining response or failure text', async () => {
+  const { trackAiCall, normalizeAiCallFailure } = await telemetryRuntime;
+  const events = [];
+  const client = { from: () => ({ insert: async (event) => { events.push(event); return { error: null }; } }) };
+  const response = await trackAiCall(client, { provider: 'gemini', model: 'gemini-3.5-flash-lite', task: 'role_topic_selection' }, async () => ({
+    candidates: [{ content: { parts: [{ text: 'generated answer must not be saved' }] } }],
+    usageMetadata: { promptTokenCount: 21, candidatesTokenCount: 13 }
+  }));
+  assert.match(response.candidates[0].content.parts[0].text, /generated answer/);
+  assert.equal(events[0].input_tokens, 21);
+  assert.equal(events[0].output_tokens, 13);
+  assert.doesNotMatch(JSON.stringify(events[0]), /generated answer/);
+
+  await assert.rejects(trackAiCall(client, { provider: 'openrouter', model: 'nvidia/nemotron-3.5-lightning:free', task: 'role_topic_selection' }, async () => {
+    throw new Error('HTTP 429 private submitted text and secret-like detail');
+  }));
+  assert.equal(events[1].error_kind, 'rate_limited');
+  assert.equal(events[1].outcome, 'failure');
+  assert.doesNotMatch(JSON.stringify(events[1]), /private submitted text|secret-like detail/);
+  assert.equal(normalizeAiCallFailure('gemini', new Error('Gemini API request failed (HTTP 429)')), 'rate_limited');
+  assert.equal(normalizeAiCallFailure('openrouter', new Error('OpenRouter: 생성 결과 형식을 확인하지 못했습니다.')), 'invalid_response');
+  assert.match(contentAdmin, /normalizeAiCallFailure\(provider as Provider,error\)/);
+});
+
+test('admin direct AI routes classify rewrite, connection, role, image generation, and image review events', () => {
+  assert.match(contentAdmin, /import \{[^}]*trackAiCall[^}]*recordAiUsage[^}]*\} from '\.\.\/\_shared\/ai-telemetry\.ts'/);
+  assert.match(contentAdmin, /taskName:'topic_rewrite'/);
+  assert.match(contentAdmin, /taskName:'connection_test'/);
+  for (const task of ['role_topic_selection','role_social_draft','role_naver_edit','role_image_generate','role_image_review']) {
+    assert.match(contentAdmin, new RegExp(`['"]${task}['"]`));
+  }
+  assert.match(contentAdmin, /recordAiUsage\(service,\s*\{provider,model,task:taskName,[\s\S]{0,180}outcome:'success'/);
+  assert.match(contentAdmin, /trackAiCall\(service,[\s\S]{0,160}task:'image_generation'/);
+  assert.match(contentAdmin, /trackAiCall\(service,[\s\S]{0,160}task:'image_review'/);
+});
+
+test('AI usage summary action is admin-only and accepts only 7, 30, or 90 days', () => {
+  const guard = contentAdmin.indexOf("actor = await requireAdmin(request)");
+  const action = contentAdmin.indexOf("if (action === 'ai-usage-summary')");
+  assert.ok(guard >= 0 && action > guard, 'summary route appears only after the admin guard');
+  const route = contentAdmin.slice(action, action + 1400);
+  assert.match(route, /\[7,30,90\]/);
+  assert.match(route, /admin_ai_usage_summary/);
+  assert.match(route, /p_since/);
+  assert.match(route, /p_until/);
+  assert.match(route, /rows:\s*data\s*\|\|\s*\[\]/);
+});
+
+test('AI usage settings panel exposes bounded periods and labels connection tests separately', () => {
+  const apiSettings = automation.slice(automation.indexOf('async function renderApiSettings()'));
+  assert.match(apiSettings, /AI 사용 현황/);
+  assert.match(apiSettings, /<option value="7">최근 7일<\/option>/);
+  assert.match(apiSettings, /<option value="30" selected>최근 30일<\/option>/);
+  assert.match(apiSettings, /<option value="90">최근 90일<\/option>/);
+  assert.match(apiSettings, /실제 호출 시도별/);
+  assert.match(apiSettings, /마지막 확인/);
+  assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
+  assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
+  assert.match(indexHtml, /content-automation\.js\?v=admin-ai-usage-20261211/);
+});
+
+test('social image generation and review direct provider calls are wrapped for telemetry', () => {
+  const generator = contentAdmin.match(/async function generateSocialImage\([\s\S]*?\n\}/)?.[0] || '';
+  const reviewer = contentAdmin.match(/async function reviewSocialImage\([\s\S]*?\n\}/)?.[0] || '';
+  assert.match(generator, /trackAiCall\(service,[\s\S]*?task:'image_generation'/);
+  assert.match(reviewer, /task:'image_review'/);
+  assert.match(reviewer, /trackAiCall\(service/);
+  assert.match(reviewer, /isFallback:true/);
+  assert.match(contentAdmin, /taskName:'social_draft'/);
+  assert.match(contentAdmin, /taskName:'connection_test'/);
+});
+
+test('AI usage rows distinguish unknown cost and tokens and escape model labels', () => {
+  const definition = automation.match(/function renderAiUsageSummaryRow\(row\) \{[\s\S]*?\n\}/)?.[0];
+  const labels = automation.match(/const aiUsageTaskLabels = \{[\s\S]*?\n\};/)?.[0];
+  assert.ok(definition, 'AI usage row renderer exists');
+  assert.ok(labels, 'AI usage task labels exist');
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[char]);
+  const render = new Function('esc', `${labels};${definition}; return renderAiUsageSummaryRow;`)(escapeHtml);
+  const row = render({task:'topic_generation',provider:'groq',model:'<test-model>',attempts:4,success_rate:75,p50_latency_ms:120,p95_latency_ms:300,input_tokens:null,output_tokens:20,estimated_cost_usd:null});
+  assert.match(row, /안건 후보 생성/);
+  assert.match(row, /&lt;test-model&gt;/);
+  assert.match(row, /미제공/);
+  assert.match(row, /산정 불가/);
+  assert.match(row, /75%/);
+  assert.match(row, /120 ms/);
+  assert.doesNotMatch(row, /NaN|undefined/);
 });

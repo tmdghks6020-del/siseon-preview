@@ -368,10 +368,10 @@ function loadEditorialState() {
   try {
     const stored = JSON.parse(localStorage.getItem(editorialStorageKey) || 'null');
     if (stored) {
-      const state = { pending: [], history: [], approved: [], archived: [], ...stored };
-      state.history = (Array.isArray(state.history) ? state.history : []).filter((entry) => entry.status !== '미선택');
-      localStorage.setItem(editorialStorageKey, JSON.stringify(state));
-      return state;
+      const activeIds = Array.isArray(stored.activeIssueIds) ? stored.activeIssueIds : null;
+      const preferences = { activeIssueIds: activeIds };
+      localStorage.setItem(editorialStorageKey, JSON.stringify(preferences));
+      return { pending: [], history: [], approved: [], archived: [], ...preferences };
     }
   } catch (error) {
     console.warn('편집 상태를 불러오지 못했습니다.', error);
@@ -380,6 +380,12 @@ function loadEditorialState() {
 }
 
 const editorialState = loadEditorialState();
+// Published/archive topics and editorial history are server-owned. Remove any
+// stale copies left by older browser-only admin implementations.
+editorialState.pending = [];
+editorialState.history = [];
+editorialState.approved = [];
+editorialState.archived = [];
 const handledDraftTitles = new Set([...editorialState.history.map((entry) => entry.title), ...editorialState.approved.map((entry) => entry.issue?.title)]);
 const handledDraftIds = new Set(editorialState.history.map((entry) => entry.draftId).filter(Boolean));
 const pendingDraftIds = new Set(editorialState.pending.map((entry) => entry.id));
@@ -411,6 +417,7 @@ const seedAdminOperations = {
   inquiries: [],
   partnerships: [],
   audit: [],
+  auditError: null,
   hiddenDiscussionPosts: [],
   topicSuggestions: [],
   openTalkPosts: [],
@@ -1135,10 +1142,10 @@ async function refreshAdminOperations() {
     memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false}).limit(1000),
     memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}).limit(1000),
     memberAuth.from('admin_audit_log').select('action,target,reason,created_at').order('created_at',{ascending:false}).limit(200),
-    memberAuth.from('admin_site_state').select('payload').eq('state_key','editorial').maybeSingle()
+    memberAuth.from('content_audit').select('action,content_id,actor,details,created_at').order('created_at',{ascending:false}).limit(200)
   ]);
-  const failed=queries.find(x=>x.error);if(failed)throw failed.error;
-  const [members,reports,inquiries,partners,notices,talk,suggestions,posts,audit,siteState]=queries.map(x=>x.data||[]);
+  const failed=queries.slice(0,8).find(x=>x.error);if(failed)throw failed.error;
+  const [members,reports,inquiries,partners,notices,talk,suggestions,posts,audit,contentAudit]=queries.map(x=>x.data||[]);
   const suggestionMemberCounts=new Map();
   let suggestionMemberCountsAvailable=suggestions.length===0;
   if(suggestions.length){
@@ -1152,12 +1159,6 @@ async function refreshAdminOperations() {
       const eligibleIds=new Set((eligibleMembers||[]).map(x=>x.user_id));
       for(const row of interestRows||[]) if(eligibleIds.has(row.user_id)) suggestionMemberCounts.set(row.suggestion_id,(suggestionMemberCounts.get(row.suggestion_id)||0)+1);
     }
-  }
-  if(siteState?.payload) {
-    Object.assign(editorialState,siteState.payload);
-    const savedHistory = Array.isArray(editorialState.history) ? editorialState.history : [];
-    editorialState.history = savedHistory.filter((entry) => entry.status !== '미선택');
-    if (editorialState.history.length !== savedHistory.length) saveEditorialState();
   }
   memberTotalCount=queries[0].count ?? members.length;
   const targetMap=new Map([...talk.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}]),...posts.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}])]);
@@ -1174,13 +1175,19 @@ async function refreshAdminOperations() {
   if(talkCommentsError) console.warn('자유토론 댓글을 불러오지 못했습니다:',talkCommentsError.message);
   if(loadedTalkComments===null) adminOperations.openTalkPosts.forEach(post=>{post.comments=null;});
   else for(const row of loadedTalkComments){const post=adminOperations.openTalkPosts.find(x=>x.id===row.post_id);if(post)post.comments.push({id:row.id,author:row.author_nickname,text:row.body,createdAt:row.created_at});}
-  adminOperations.audit=audit.map(x=>({action:x.action,target:x.target,reason:x.reason,at:x.created_at,operator:'운영 관리자'}));
+  const auditError=queries[8].error || queries[9].error;
+  adminOperations.auditError=auditError ? '일부 운영 기록을 불러오지 못했습니다. 권한 또는 데이터베이스 구성을 확인해 주세요.' : null;
+  adminOperations.audit=[
+    ...audit.map(x=>({action:x.action,target:x.target,reason:x.reason,at:x.created_at,operator:'운영 관리자'})),
+    ...contentAudit.map(x=>({action:x.action,target:x.details?.title || x.content_id || '콘텐츠',reason:x.details?.note || '',at:x.created_at,operator:x.actor?'운영 관리자':'자동 작업'}))
+  ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,400);
 }
 
 function saveEditorialState() {
   editorialState.activeIssueIds = activeIssueIds;
-  localStorage.setItem(editorialStorageKey, JSON.stringify(editorialState));
-  if(isVerifiedAdmin&&memberSession?.user)memberAuth?.from('admin_site_state').upsert({state_key:'editorial',payload:editorialState,updated_by:memberSession.user.id,updated_at:new Date().toISOString()},{onConflict:'state_key'}).then(({error})=>{if(error)console.warn('편집 상태 서버 저장 실패:',error.message);});
+  // This legacy helper now persists view preferences only; editorial records
+  // are read from topic_candidates, published topics, and server audit rows.
+  localStorage.setItem(editorialStorageKey, JSON.stringify({ activeIssueIds }));
 }
 
 function getIssueData(issueId) {
@@ -1884,14 +1891,6 @@ function renderPollCards() {
     return;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
-  const homeSummary = (value) => {
-    const firstParagraph = String(value ?? '').replace(/\r/g, '').split(/\n+/).map((part) => part.trim()).find(Boolean) || '';
-    const firstSentence = firstParagraph.split(/(?<=[.!?。！？])\s*/u).find(Boolean)?.trim() || firstParagraph;
-    if (firstSentence.length <= 120) return firstSentence;
-    const shortened = firstSentence.slice(0, 117);
-    const wordBoundary = shortened.lastIndexOf(' ');
-    return `${(wordBoundary > 70 ? shortened.slice(0, wordBoundary) : shortened).trimEnd()}…`;
-  };
   list.replaceChildren(...entries.map(([id, issue], index) => {
     const card = document.createElement('article');
     const topicId = getPersistedTopicUuid(id);
@@ -1899,7 +1898,7 @@ function renderPollCards() {
     const headline = topicId === storyPilotTopicId ? '공직 참여를\n제한해야 할까?' : issue.title;
     card.className = 'poll-card poll-card-story';
     card.dataset.issueId = id;
-    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>핵심 선택</span></div><h3 class="poll-home-title">${escapeHtml(headline).replace(/\n/g, '<br>')}</h3>${renderReadableParagraphs(homeSummary(issue.intro), 'poll-summary')}<p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
+    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>핵심 선택</span></div><h3 class="poll-home-title">${escapeHtml(headline).replace(/\n/g, '<br>')}</h3>${renderReadableParagraphs(adminOperations.summarizePollIntro(issue.intro), 'poll-summary')}<p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
     return card;
   }));
   if (countBadge) countBadge.textContent = `${entries.length}개`;
@@ -2449,7 +2448,7 @@ function renderAdminPage(page = currentAdminPage) {
   document.querySelector('#adminReviewWorkflow').classList.add('hidden');
   content.classList.remove('hidden');
   if (page === 'withdrawals') { renderWithdrawals(content); return; }
-  const latestAudit = [...editorialState.history.map((entry) => ({ action: `안건 ${entry.status}`, target: entry.title, at: entry.at })), ...adminOperations.audit].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 5);
+  const latestAudit = [...adminOperations.audit].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 5);
   const auditRows = (entries) => entries.length ? entries.map((entry) => `<div class="activity-row"><span class="activity-dot"></span><div><strong>${escapeAdminHtml(entry.action)} · ${escapeAdminHtml(entry.target)}</strong><small>${escapeAdminHtml(entry.operator || '운영 편집')} · ${new Date(entry.at).toLocaleString('ko-KR')}${entry.reason ? ` · ${escapeAdminHtml(entry.reason)}` : ''}</small></div></div>`).join('') : '<p class="table-empty">아직 운영 기록이 없습니다.</p>';
   const header = (eyebrow, title, description, action = '') => `<div class="admin-page-heading"><div><span class="section-kicker">${eyebrow}</span><h1>${title}</h1><p>${description}</p></div>${action}</div>`;
   if (page === 'content-automation') {
@@ -2515,8 +2514,8 @@ function renderAdminPage(page = currentAdminPage) {
       return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '공개' ? 'status-good' : 'status-warn'}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.body)}</p><small>${escapeAdminHtml(item.author)} · ${new Date(item.createdAt).toLocaleString('ko-KR')} · ${commentCount} · 신고 ${reportCount}건</small><details class="report-detail"><summary>${commentsAvailable ? '댓글 확인' : '댓글 불러오기 실패'}</summary>${comments}</details><div class="row-actions"><button data-open-talk-action="${item.status === '공개' ? 'hide' : 'restore'}" data-id="${escapeAdminHtml(item.id)}">${item.status === '공개' ? '게시글 숨김' : '게시글 복구'}</button><button data-admin-page="reports">신고함 보기</button></div></article>`;
     }).join('') || '<div class="community-empty">아직 자유토론 글이 없습니다.</div>'}</div>`;
   } else {
-    const auditEntries = [...editorialState.history.map((entry) => ({ action: `안건 ${entry.status}`, target: entry.title, reason: entry.replacedTitle ? `교체되어 보관: ${entry.replacedTitle}` : '', operator: '운영 관리자', at: entry.at })), ...adminOperations.audit];
-    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '회원 제재, 게시글 조치, 안건 승인과 고객 문의 상태 변경 기록입니다.')}<div class="audit-filters"><span>최근 처리 내역 ${auditEntries.length}건</span><button id="exportAuditButton">기록 내려받기</button></div><div class="audit-list">${auditRows(auditEntries.length ? auditEntries : latestAudit)}</div>`;
+    const auditEntries = adminOperations.audit;
+    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '최근 200건씩 불러온 회원·커뮤니티 및 안건 운영 기록입니다.')}<div class="audit-filters"><span>${adminOperations.auditError || `최근 ${auditEntries.length}건 · 최대 400건 표시`}</span><button id="exportAuditButton" ${adminOperations.auditError ? 'disabled' : ''}>기록 내려받기</button></div><div class="audit-list">${auditEntries.length ? auditRows(auditEntries) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : '운영 기록이 없습니다.'}</p>`}</div>`;
   }
 }
 
