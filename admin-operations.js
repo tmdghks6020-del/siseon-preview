@@ -38,6 +38,13 @@
     }
   }
 
+  function setAdminBadgeCount(element, count) {
+    if (!element) return;
+    const value = String(count);
+    element.textContent = value;
+    element.setAttribute('aria-label', `${value}건`);
+  }
+
   function normalizeAdminComments(result) {
     if (result?.error) return null;
     return Array.isArray(result?.data) ? result.data : [];
@@ -76,7 +83,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
