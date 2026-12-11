@@ -182,6 +182,10 @@ const integrationMeta = {
   facebook: { title: 'Facebook 페이지', group: 'marketing', description: '게시 권한이 있는 Facebook 페이지 토큰과 페이지 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '페이지 액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 페이지 액세스 토큰' }, { name: 'accountId', label: 'Facebook 페이지 ID', type: 'text', placeholder: 'Facebook Page ID' }] }
 };
 function connectionLight(status) { return `<span class="connection-light ${status === 'connected' ? 'is-on' : 'is-off'}" aria-label="${status === 'connected' ? '활성' : '비활성'}"></span>`; }
+function integrationIdentityLabel(provider) {
+  return ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'].includes(provider)
+    ? '최근 테스트 모델' : '연결 계정';
+}
 async function getIntegrations() {
   if (!isAdmin) throw new Error('운영자 로그인이 필요합니다.');
   const { integrations = [] } = await call('integrations-list');
@@ -196,11 +200,12 @@ async function renderApiSettings() {
     const rows = await getIntegrations(); const statusMap = new Map(rows.map((row) => [row.provider, row]));
     const card = (provider) => {
       const meta = integrationMeta[provider]; const row = statusMap.get(provider); const active = row?.status === 'connected';
+      const identityLabel = integrationIdentityLabel(provider);
       const stateLabel = active ? '연결됨' : row?.status === 'error' ? '연결 오류' : '미연결';
       const fields = meta.fields.map((field) => `<label>${esc(field.label)}<input name="${field.name}" type="${field.type}" ${field.name === 'apiKey' ? 'autocomplete="new-password"' : ''} placeholder="${esc(field.placeholder)}" ${field.name === 'model' ? '' : 'required'}></label>`).join('');
       const tested = (row?.last_tested_at ? `마지막 확인 ${esc(new Date(row.last_tested_at).toLocaleString('ko-KR'))}` : '아직 연결 테스트를 하지 않았습니다.') + (row?.cooldown_until && Date.parse(row.cooldown_until)>Date.now() ? ` · ${esc(new Date(row.cooldown_until).toLocaleTimeString('ko-KR'))} 이후 재시도` : '');
       const error = row?.status === 'error' && row.last_error ? `<p class="integration-error">${esc(row.last_error)}</p>` : '';
-      return `<article class="integration-card"><div class="integration-card-head"><div>${connectionLight(row?.status)}<h3>${esc(meta.title)}</h3></div><span class="integration-state ${active ? 'active' : 'inactive'}">${stateLabel}</span></div><p>${esc(meta.description)}</p>${active ? `<small class="integration-account">연결 계정 · ${esc(row.account_label || '연결됨')} · ${tested}</small>` : `<small class="integration-account">${tested}</small>`}${error}<div class="integration-actions"><button type="button" class="table-action" data-integration-action="test" data-provider="${provider}">저장된 정보 테스트</button>${row ? `<button type="button" class="table-action" data-integration-action="disconnect" data-provider="${provider}">연결 해제</button>` : ''}</div><p class="admin-footnote" data-integration-message="${provider}" aria-live="polite"></p><details data-integration-edit="${provider}"${expandedProviders.has(provider) ? ' open' : ''}><summary>${row ? '연결 설정 수정' : '연결 설정'}</summary><form data-integration-form="${provider}">${fields}<div class="integration-actions"><button class="primary-button" type="submit">저장하고 연결 테스트</button></div></form></details></article>`;
+      return `<article class="integration-card"><div class="integration-card-head"><div>${connectionLight(row?.status)}<h3>${esc(meta.title)}</h3></div><span class="integration-state ${active ? 'active' : 'inactive'}">${stateLabel}</span></div><p>${esc(meta.description)}</p>${active ? `<small class="integration-account">${identityLabel} · ${esc(row.account_label || '연결됨')} · ${tested}</small>` : `<small class="integration-account">${tested}</small>`}${error}<div class="integration-actions"><button type="button" class="table-action" data-integration-action="test" data-provider="${provider}">저장된 정보 테스트</button>${row ? `<button type="button" class="table-action" data-integration-action="disconnect" data-provider="${provider}">연결 해제</button>` : ''}</div><p class="admin-footnote" data-integration-message="${provider}" aria-live="polite"></p><details data-integration-edit="${provider}"${expandedProviders.has(provider) ? ' open' : ''}><summary>${row ? '연결 설정 수정' : '연결 설정'}</summary><form data-integration-form="${provider}">${fields}<div class="integration-actions"><button class="primary-button" type="submit">저장하고 연결 테스트</button></div></form></details></article>`;
     };
     const summary = (providers) => `${providers.filter(provider => statusMap.get(provider)?.status === 'connected').length}/${providers.length} 연결`;
     const aiProviders = ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'];
