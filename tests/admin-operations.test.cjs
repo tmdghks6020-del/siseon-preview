@@ -138,6 +138,7 @@ test('content audit schema migration creates service writes and admin-only reads
   assert.match(contentAuditMigration, /drop policy if exists content_audit_admin_read_gate/i);
   assert.doesNotMatch(contentAuditMigration, /for existing_policy in[\s\S]*drop policy/i);
   assert.match(contentAuditMigration, /grant select on public\.content_audit to authenticated/i);
+  assert.match(contentAuditMigration, /revoke all on public\.content_audit from service_role/i);
   assert.match(contentAuditMigration, /grant insert, select on public\.content_audit to service_role/i);
   assert.match(contentAuditMigration, /revoke all on public\.content_audit from public, anon, authenticated/i);
 });

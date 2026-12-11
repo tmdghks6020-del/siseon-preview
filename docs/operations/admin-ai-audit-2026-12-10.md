@@ -223,10 +223,10 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 승인된 설계에 따라 로컬에 `ai_usage_events` migration 초안, Edge Function 계측, `ai-usage-summary` 관리자 집계 action과 API 설정 화면의 사용 현황 표를 추가했다. 공급자가 주지 않는 사용량과 알려지지 않은 비용은 NULL/산정 불가로 표시하고, 프롬프트·결과·원본 오류·사용자 식별자는 저장하지 않도록 했다.
 - 운영 실행에서 `integration_connections.last_tested_at`/모델 라벨이 연결 테스트처럼 덮이는 동작을 막고 cooldown만 갱신하도록 했다. 최근 테스트 메타데이터와 런타임 사용 요약은 화면에서 구분된다.
 - 비용 이벤트는 제한된 날짜 버전의 텍스트 요금표 기준 추정치다. 실제 청구액이 아니며 이미지 가격 및 요금표에 없는 모델은 산정하지 않는다. 고정 `:free` 모델 단가만 사용량 여부와 무관하게 0으로 표시하고, 유료 텍스트 모델은 입력·출력 토큰이 모두 제공될 때 계산한다. 요금표 갱신 전 비용 열을 실제 청구액으로 해석하지 않는다.
-- 로컬 검증 업데이트 (2026-12-11): `node --test tests/*.test.cjs` 34/34 통과, `node --check content-automation.js`, `admin-operations.js`, `app.js` 통과, `git diff --check` 통과. PostgreSQL/Deno CLI 부재로 migration 컴파일/RLS 및 Edge Function 컴파일은 확인 불가. 운영 DB 적용, Supabase 함수 배포, 유료 외부 AI 비교는 별도 승인을 받기 전 하지 않는다.
+- 로컬 검증 및 배포 업데이트 (2026-12-11): `node --test tests/*.test.cjs` 36/36 통과, 주요 browser JS `node --check`, `git diff --check` 통과. commit `95dccdcd3ad47e69f60e53006d9c37e9ccf38f69`가 GitHub Pages run `48702314270` 성공으로 배포됐다. 실제 Pages는 정적 파일 배포이며 Supabase Edge Function을 배포하지 않는다.
 - 사용자가 승인한 90일 보존을 반영해 telemetry migration 초안에 매일 `pg_cron` 정리 job을 추가했다. 적용 시 90일 초과 telemetry 행은 영구 삭제된다. 운영 migration은 미적용이므로 실제 보존 동작은 미검증이며, production의 동일 이름 job, 초과 행 수, cron/runtime와 권한 확인 및 적용 승인이 남아 있다.
 
-| API 설정/역할 테스트 | 로컬 코드 준비 | `ai-usage-summary`는 `requireAdmin()` 다음에만 실행되며 7/30/90일만 허용. 화면은 실제 호출 이벤트를 기능·공급자·모델별 집계하도록 준비됨. 운영 migration/Edge Function 배포 전에는 운영에서 보이지 않거나 조회 오류 상태임 | 코드상 중 / 운영 동작 미검증 |
+| API 설정/역할 테스트 | 정적 관리자 UI Pages 배포 / telemetry backend 대기 | `ai-usage-summary`는 `requireAdmin()` 다음에만 실행되며 7/30/90일만 허용. 운영 `ai_usage_events` 테이블은 아직 없어서 계측 집계는 운영에서 동작하지 않음 | UI 배포됨 / backend 미배포 |
 
 해당 메뉴에 추가된 Node 회귀 테스트는 UI 렌더링 계약·권한 코드 순서·허용 기간·개인정보 최소 이벤트 모델을 확인한다. 실제 비관리자 세션, DB RLS, SQL 실행 결과, 대시보드 렌더링은 확인하지 않았으므로 `정상` 또는 배포 완료로 분류하지 않는다.
 
@@ -235,7 +235,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 로컬 코드에서 운영 검토 대기열의 주 저장소는 이미 `topic_candidates`였지만, `editorialState.pending/history/approved/archived` 전체를 브라우저 저장소와 `admin_site_state`에 다시 저장하고 관리자 새로고침 때 다시 덮어썼다. 일부 메뉴 변경은 이 비동기 저장을 기다리지 않았다.
 - 이 중복 저장/읽기 경로를 제거했다. 서버 후보 목록은 `siseon-topic-candidates-loaded`로 화면에 반영되고, 공개/보관 상태는 공개 안건 조회·관리 action에서 가져온다. 브라우저에는 사용자별 화면 선호 `activeIssueIds`만 남긴다. 기존 브라우저 캐시의 큐/이력 복사본은 시작 시 제거된다. 상태 변경 감사 기록은 `content_audit`에 승인(`topic_admin_approved`), 반려(`topic_rejected`), 즉시 게시(`topic_published_immediately`), 보관/삭제 action이 코드상 각각 쓰며, 감사 이력의 런타임 연동 여부는 미검증이다.
 - 회귀 검사는 기존 중복 저장 코드가 남아 있을 때 실패하고 수정 뒤 통과했다. 이는 코드 구조 검증이다. 실제 로그인 상태, 새로고침 후 후보·공개 기록, 여러 관리자 간 동기화는 라이브에서 확인하지 않았다.
-- 운영 기록 메뉴는 서버 원천 두 곳을 합쳐 표시하며, 불러오기 실패를 정상적인 빈 상태와 분리하도록 로컬 수정했다. 중복 `admin_site_state` 큐 조회를 제거했다. 저장소 migration에는 `content_audit` 테이블/RLS 정의가 없어 실제 운영 연결은 확인되지 않았고, 테스트와 사용자 영향 없는 읽기 전용 실서비스 검증을 별도로 해야 한다.
+- 운영 기록 메뉴는 서버 원천 두 곳을 합쳐 표시하며, 불러오기 실패를 정상적인 빈 상태와 분리하도록 수정·Pages 배포했다. production에는 `content_audit` 테이블이 존재하나 현재 policy가 없고 service_role에 광범위 ACL이 있다. 업데이트된 초안은 service_role 권한을 INSERT/SELECT로 제한한다. migration 적용 전이며 실제 UI 관리자 읽기는 아직 검증하지 않았다.
 - 라이브 홈페이지 모바일 화면을 읽기 전용으로 확인했을 때 투표 카드 한 건의 소개 문장이 `…병용이 29.`에서 끊겨 노출됐다. 원인은 카드 첫 문장 분리식의 `\s*`가 0자 공백도 허용해 소수점 `29.3%`의 마침표 뒤에서 분리한 것. 로컬에서 분리 조건을 실제 공백으로 바꾸고, 긴 문장은 단어 경계에서 말줄임표로 끝내도록 공통 요약 함수를 추가했다. 소수점 비율 및 긴 문장 회귀 테스트를 추가했으나, 정적 사이트 배포 전이라 라이브 수정 여부는 아직 확인하지 않았다.
 
 ### 승인 후 진행 — 2026-12-11
@@ -243,6 +243,6 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 운영자가 AI 후보를 승인 전에 검토해야 한다는 정책이 승인됐다. `content-admin.runTopicSchedule()`에서 자정 무작위 pending 후보 선택·자동 승인·예약 경로를 제거했다. 매일 후보 생성, 만료 처리, 사람 승인으로 예약된 안건의 07:00 공개는 유지한다. cron 요약은 `automaticApprovalDisabled: true`를 보고한다. 로컬 회귀 검사에서 자동 승인 호출 경로가 없고 후보 생성 경로는 유지되는 것을 확인했다.
 - 사용자가 합성 기본 소재로 모델별 한 번의 실제 API 요청을 승인해 운영 사이트 관리자 역할 테스트에서 실행했다. 결과는 [`ai-model-comparison-2026-12-11.md`](ai-model-comparison-2026-12-11.md)에 기록했다. Gemini 3/5 성공이었고 OpenAI 401, OpenRouter token-limit 실패였다. 비교 테스트 UI의 OpenRouter 모델 표기가 실제 요청 모델과 달랐으므로 로컬 `ai-api-test.html`을 `nvidia/nemotron-3.5-lightning:free`로 맞췄다. 비용·quota의 실제 청구 상태는 공급자 콘솔이 없어 확인하지 못했다.
 - 전체 회귀 테스트 `node --test tests/*.test.cjs`: 36/36 통과. 변경 JS 세 파일 `node --check`, `git diff --check`도 통과했다. 저장소에 `npm test` script가 없어 그 명령은 실패했지만, 프로젝트에 포함된 Node 테스트 러너를 직접 호출해 전체 테스트를 실행했다. Node는 `.ts` 모듈을 읽는 테스트에서 `MODULE_TYPELESS_PACKAGE_JSON` 성능 경고를 출력했으며 테스트 실패는 아니다.
-- Supabase 대시보드는 현재 로그인 화면이다. 세션이 없어 production schema, grants/RLS, migration history, `pg_cron` 상태는 아직 확인하지 못했다. 직접 로그인 안내를 사용자에게 보냈다. 스키마 점검 승인 범위는 읽기 전용이며 migration 적용은 포함되지 않는다. 90일 초과 telemetry 삭제가 시작되는 migration 적용 승인은 점검 후에도 별도 필요하다.
-- 원격 GitHub 점검은 `Could not resolve host: github.com`으로 실패했고 `git status`는 `main...origin/main [ahead 3]`이다. 자동 승인 중지와 UI 모델 표시 수정은 현재 로컬에만 있고 Pages 또는 Supabase function에 배포되지 않았다. 기존 미커밋 변경과 `LAUNCH-REVIEW.md`, `supabase/.temp/`도 포함한 상태여서 이 점검 중 staging·commit·push를 하지 않았다.
-- 자동 승인 수정은 운영 정책 승인, 단일 합성 모델 비교는 외부 호출 승인에 따라 구현/실행했다. 남은 production Supabase schema/RLS/cron 확인, migration 별도 승인, GitHub Pages 및 Supabase function 배포·실환경 검증, 관리자 메뉴의 CRUD/RLS·모바일 전수 검증은 미완료다.
+- Supabase에 사용자가 로그인해 준 뒤 production schema, ACL/RLS, migration tracking과 pg_cron job 이름/스케줄을 읽기 전용으로 확인했다. `content_audit`는 존재하고 schema는 초안과 부합하지만 RLS policy는 없으며 service_role 권한이 넓다. `ai_usage_events` 및 두 draft migration 기록은 없다. 8개 cron job 모두 활성이고 telemetry cleanup job은 아직 없으며 telemetry 테이블이 없어 초기 만료 대상은 0행이다. Supabase 대시보드에 예약 백업이 없다.
+- GitHub Pages 최신 정적 사이트는 commit `95dccdcd3ad47e69f60e53006d9c37e9ccf38f69`에서 성공 배포됐다. GitHub Pages와 Supabase 함수 배포는 별개다. Supabase project에 GitHub repository integration이 연결되지 않았으며 Edge Functions 화면에는 `beta-bot-runner`, `content-admin`, `publish-scheduled` 세 함수가 있다. `content-admin` 화면상 업데이트는 2시간 전으로 로컬 commit에 담긴 자동 승인 수정이 배포됐다고 볼 증거가 없다.
+- 남은 항목은 content-admin 로컬 변경을 production에 안전하게 배포하는 경로/승인, 양 migration 별도 적용 승인, `is_siseon_admin()` 실제 함수 정의 및 계정별 RLS 테스트, 관리자 메뉴 전체 CRUD·모바일 runtime 검증이다. 함수 변경의 deployed source 비교 및 사용자 영향 없는 검증은 계속한다.

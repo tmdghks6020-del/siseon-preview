@@ -37,3 +37,19 @@
 - 운영 migration 적용은 별도 승인 필요. `ai_usage_events` telemetry migration과 Edge Function 배포도 승인 없이 적용하지 않는다.
 - `ai_usage_events` migration은 사용자가 승인한 90일 원시 이벤트 보존을 위해 매일 실행되는 `siseon-ai-usage-cleanup` cron job을 포함한다. 적용 전 `cron.job`에 동일 이름 job이 있는지, 첫 정리에서 삭제될 오래된 telemetry 행 수와 pg_cron 권한을 읽기 전용으로 확인한다. 90일 초과 telemetry 행은 삭제 후 복구되지 않는다.
 - Dashboard SQL Editor용 읽기 전용 점검 쿼리는 [`supabase-readonly-preflight-2026-12-11.sql`](supabase-readonly-preflight-2026-12-11.sql)에 준비했다. 쿼리는 table metadata, grants/policies, migration tracking identifiers, cron job metadata와 90일 초과 telemetry 건수만 조회하며 적용 DML은 포함하지 않는다. 실제 운영 실행은 Supabase 로그인 세션이 확인된 뒤 수행한다.
+
+## 운영 DB 읽기 전용 점검 결과 (2026-12-11)
+
+- Supabase `siseon` / `main PRODUCTION`에 로그인한 대시보드에서 프로젝트 상태는 healthy, GitHub repository integration은 미연결로 확인했다.
+- `public.content_audit`는 이미 존재한다. production 열과 identity/default, action 제약은 초안과 일치한다. RLS는 켜져 있고 policy는 없다. anon/authenticated ACL은 없으며 service_role에는 SELECT 외에 INSERT, UPDATE, DELETE, TRUNCATE 등 넓은 기존 권한이 있다.
+- migration은 service_role의 기존 table ACL을 먼저 모두 회수하고 INSERT와 SELECT만 복원하도록 보강했다. 실제 적용 시 sequence 및 column ACL도 점검해야 한다.
+- `public.ai_usage_events`는 없고 두 초안 version `202612110001`, `202612110002`와 content_audit 이름 migration 기록도 없다. 따라서 기존 telemetry 90일 초과 삭제 대상은 0행이다.
+- pg_cron은 설치되어 있다. 기존 예약 작업 8개가 모두 활성화되어 있고, topic lifecycle, scheduled content, member suggestions 및 beta bot 작업이 포함된다. `siseon-ai-usage-cleanup`은 아직 없다. job command 내용은 조회하지 않았다.
+- 대시보드에는 예약 백업이 설정되지 않은 것으로 표시됐다. DB 변경 전 복구 가능성 확인이 필요하다.
+- 본 점검은 metadata만 조회했다. 감사 로그 내용은 읽지 않았고 데이터 변경은 하지 않았다.
+
+## 운영 점검 후 남은 검증
+
+- 완료: production 대상, schema, RLS, ACL, migration 이력, cron job 메타데이터를 읽기 전용 확인했다.
+- 함수 정의와 `is_siseon_admin()` 실제 관리자/일반회원/비로그인 접근 시험, migration SQL parser/dry run은 아직 하지 않았다.
+- 실제 DB migration 적용과 Edge Function 배포는 별도 승인 대기다. 이 프로젝트는 Supabase GitHub 연동도 되지 않아 Pages 자동 배포와 함수 배포는 별도 경로다.
