@@ -1211,7 +1211,7 @@ async function refreshAdminOperations() {
   adminOperations.audit=[
     ...audit.map(x=>({action:x.action,target:x.target,reason:x.reason,at:x.created_at,operator:'운영 관리자'})),
     ...contentAudit.map(x=>({action:x.action,target:x.details?.title || x.content_id || '콘텐츠',reason:x.details?.note || '',at:x.created_at,operator:x.actor?'운영 관리자':'자동 작업'}))
-  ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,400);
+  ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,2000);
 }
 
 function saveEditorialState() {
@@ -2638,37 +2638,32 @@ async function handleAdminAction(action, id) {
     const actionLabel = action === 'hide-post' ? '게시글 숨김' : action === 'delete-post' ? '게시글 삭제(복구 가능)' : action === 'restore-post' ? '게시글 복구' : '위반 아님 처리';
     const reason = await requestAdminActionInput({title:actionLabel,message:'처리 사유를 운영 기록에 남겨 주세요.',confirmLabel:'처리하기'});
     if (!reason?.trim()) return;
-    if (action !== 'dismiss-report') {
-      const table = report.issueId === 'open-talk' ? 'open_talk_posts' : 'issue_posts';
-      const status = action === 'hide-post' ? 'hidden' : action === 'delete-post' ? 'removed' : 'published';
-      const { error } = await memberAuth.from(table).update({ status }).eq('id', report.postId).select('id').single();
-      if (error) { showUserActionToast('게시글 상태를 저장하지 못했습니다. 신고는 아직 처리되지 않았습니다.'); return; }
-    }
-    const dbStatus = action === 'dismiss-report' ? 'dismissed' : 'resolved';
-    const { error: reportError } = await memberAuth.from('user_reports')
-      .update({ status: dbStatus, reviewed_at: new Date().toISOString(), reviewed_by: memberSession.user.id })
-      .eq('id', report.id).select('id').single();
-    if (reportError) {
-      showUserActionToast(action === 'dismiss-report' ? '신고 처리 상태를 저장하지 못했습니다.' : '게시글에는 조치가 적용됐지만 신고 상태 저장에 실패했습니다. 같은 조치를 다시 시도해 주세요.');
+    let moderationResult,moderationError;
+    try { ({data:moderationResult,error:moderationError}=await memberAuth.rpc('admin_moderate_report',{p_report_id:report.id,p_action:action,p_reason:reason.trim()})); }
+    catch { showUserActionToast('연결이 끊겨 저장 결과를 확인할 수 없습니다. 새로고침 후 신고 상태와 운영 기록을 확인해 주세요.'); return; }
+    const expectedReportStatus=action==='dismiss-report'?'dismissed':'resolved';
+    const auditEntry=moderationResult?.audit_entry;
+    if(moderationError||moderationResult?.report_id!==report.id||moderationResult?.report_status!==expectedReportStatus||!auditEntry?.action||!auditEntry?.target||!auditEntry?.created_at){
+      showUserActionToast(moderationError?`신고 조치를 저장하지 못했습니다: ${moderationError.message||'권한이나 신고 상태를 확인해 주세요.'}`:'신고 조치 결과를 확인할 수 없습니다. 새로고침 후 신고 상태와 운영 기록을 확인해 주세요.');
       return;
     }
-    if (action === 'hide-post') { report.postStatus = '숨김'; report.status = '조치 완료'; }
-    if (action === 'delete-post') { report.postStatus = '삭제됨'; report.status = '조치 완료'; }
-    if (action === 'restore-post') { report.postStatus = '공개'; report.status = '재검토 완료'; }
-    if (report.issueId === 'open-talk') {
-      const openTalkPost = adminOperations.openTalkPosts.find((item) => item.id === report.postId);
-      if (openTalkPost && action === 'hide-post') openTalkPost.status = '숨김';
-      if (openTalkPost && action === 'delete-post') openTalkPost.status = '삭제됨';
-      if (openTalkPost && action === 'restore-post') {
-        openTalkPost.status = '공개';
-        adminOperations.reports.filter((item) => item.issueId === 'open-talk' && item.postId === openTalkPost.id).forEach((item) => { item.postStatus = '공개'; item.status = '재검토 완료'; });
+    const postStatusLabel=action==='hide-post'?'숨김':action==='delete-post'?'삭제됨':action==='restore-post'?'공개':null;
+    if(postStatusLabel)adminOperations.reports.filter(item=>item.issueId===report.issueId&&item.postId===report.postId).forEach(item=>{item.postStatus=postStatusLabel;});
+    report.status=action==='dismiss-report'?'위반 아님':'조치 완료';
+    adminOperations.audit.unshift({action:auditEntry.action,target:auditEntry.target,reason:auditEntry.reason||'',at:auditEntry.created_at,operator:'운영 관리자'});
+    adminOperations.audit=adminOperations.audit.slice(0,2000);
+    if(action!=='dismiss-report'){
+      if (report.issueId === 'open-talk') {
+        const openTalkPost = adminOperations.openTalkPosts.find((item) => item.id === report.postId);
+        if (openTalkPost && action === 'hide-post') openTalkPost.status = '숨김';
+        if (openTalkPost && action === 'delete-post') openTalkPost.status = '삭제됨';
+        if (openTalkPost && action === 'restore-post') openTalkPost.status = '공개';
+      } else if (report.postId) {
+        adminOperations.hiddenDiscussionPosts = adminOperations.hiddenDiscussionPosts.filter((postId) => postId !== report.postId);
+        if (action === 'hide-post' || action === 'delete-post') adminOperations.hiddenDiscussionPosts.push(report.postId);
       }
-    } else if (report.postId) {
-      adminOperations.hiddenDiscussionPosts = adminOperations.hiddenDiscussionPosts.filter((postId) => postId !== report.postId);
-      if (action === 'hide-post' || action === 'delete-post') adminOperations.hiddenDiscussionPosts.push(report.postId);
     }
-    if (action === 'dismiss-report') report.status = '위반 아님';
-    await logAdminAction(actionLabel, `${report.nickname} · ${report.area}`, reason.trim());
+    showUserActionToast('신고 조치와 운영 기록을 함께 저장했습니다.');
   } else if (action.startsWith('progress-') || action.startsWith('complete-') || action.startsWith('reply-') || action.startsWith('note-')) {
     const collection = action.endsWith('inquiries') ? adminOperations.inquiries : adminOperations.partnerships;
     const item = collection.find((entry) => entry.id === id);
