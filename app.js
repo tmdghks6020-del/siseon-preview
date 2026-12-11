@@ -2518,7 +2518,11 @@ function renderAdminPage(page = currentAdminPage) {
     content.innerHTML = `${header('COMMUNITY MEMBERS', '회원 관리', '회원별 신고 이력과 제재 상태를 살펴보고 필요한 조치를 기록합니다.')}<div class="member-summary"><span>회원 <b>${memberTotalCount.toLocaleString('ko-KR')}명</b></span><span>정상 <b>${adminOperations.members.filter((m) => m.status === '정상').length}명</b></span><span>주의·정지 <b>${adminOperations.members.filter((m) => ['주의','7일 정지'].includes(m.status)).length}명</b></span></div><div class="table-toolbar"><input id="memberSearch" placeholder="닉네임 또는 회원 번호 검색" aria-label="회원 검색" /><select id="memberStatusFilter"><option>전체</option><option>정상</option><option>주의</option><option>7일 정지</option><option>탈퇴</option></select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>회원</th><th>가입일</th><th>상태</th><th>신고</th><th>권한</th><th>조치</th></tr></thead><tbody id="memberTableBody"></tbody></table></div><p class="admin-footnote">제재 조치에는 구체적인 운영 사유를 남기고, 회원에게 안내할 이의 제기 절차를 제공하세요.</p>`;
     renderMembersTable();
   } else if (page === 'reports') {
-    content.innerHTML = `${header('SAFETY & MODERATION', '신고·게시글 관리', '신고 맥락을 확인하고 게시글과 회원에 각각 비례한 조치를 적용하세요.')}<div class="moderation-guidance"><strong>검토 기준</strong><span>비판 의견과 인격 모독을 구분하고, 표현의 맥락·반복성·피해 정도를 살핀 뒤 사유를 기록합니다.</span></div><div class="report-list">${adminOperations.reports.map((report) => `<article class="report-card"><div class="report-card-top"><span class="report-reason">${escapeAdminHtml(report.reason)}</span><span class="admin-status ${report.status === '미검토' ? 'status-warn' : 'status-good'}">${escapeAdminHtml(report.status)}</span></div>${report.postTitle ? `<p class="reported-object">신고 대상 글: ${escapeAdminHtml(report.postTitle)}</p>` : ''}<h2>${escapeAdminHtml(report.summary)}</h2><p>${escapeAdminHtml(report.area)} · 작성자 ${escapeAdminHtml(report.nickname)} · 신고 ${report.count}건 · 게시글 ${escapeAdminHtml(report.postStatus)}</p><details class="report-detail"><summary>신고 맥락과 검토 안내</summary><p>신고 원문과 관련 대화, 반복 여부, 대상 회원의 설명 및 기존 운영 기록을 함께 확인하세요. 회원 정보는 필요한 범위에서만 열람하고, 조치 사유와 검토 결과를 운영 기록에 남기세요.</p></details><div class="report-actions"><button data-admin-action="dismiss-report" data-id="${report.id}">위반 아님</button>${report.postStatus !== '공개' ? `<button data-admin-action="restore-post" data-id="${report.id}">게시글 복구</button>` : `<button data-admin-action="hide-post" data-id="${report.id}">게시글 숨김</button><button data-admin-action="delete-post" data-id="${report.id}">삭제 처리</button>`}<button class="danger-action" data-admin-action="suspend-member" data-id="${escapeAdminHtml(report.memberId)}">회원 제재 검토</button></div></article>`).join('')}</div>`;
+    content.innerHTML = `${header('SAFETY & MODERATION', '신고·게시글 관리', '신고 맥락을 확인하고 게시글과 회원에 각각 비례한 조치를 적용하세요.')}<div class="moderation-guidance"><strong>검토 기준</strong><span>비판 의견과 인격 모독을 구분하고, 표현의 맥락·반복성·피해 정도를 살핀 뒤 사유를 기록합니다.</span></div><div class="report-list">${adminOperations.reports.map((report) => {
+      const actionable = ['미검토', '검토 중'].includes(report.status);
+      const actions = actionable ? `<div class="report-actions"><button data-admin-action="dismiss-report" data-id="${report.id}">위반 아님</button>${report.postStatus !== '공개' ? `<button data-admin-action="restore-post" data-id="${report.id}">게시글 복구</button>` : `<button data-admin-action="hide-post" data-id="${report.id}">게시글 숨김</button><button data-admin-action="delete-post" data-id="${report.id}">삭제 처리</button>`}<button class="danger-action" data-admin-action="suspend-member" data-id="${escapeAdminHtml(report.memberId)}">회원 제재 검토</button></div>` : '<p class="admin-footnote">처리가 완료된 신고입니다. 게시글 복구가 필요하면 게시글 관리 메뉴를 이용하세요.</p>';
+      return `<article class="report-card"><div class="report-card-top"><span class="report-reason">${escapeAdminHtml(report.reason)}</span><span class="admin-status ${actionable ? 'status-warn' : 'status-good'}">${escapeAdminHtml(report.status)}</span></div>${report.postTitle ? `<p class="reported-object">신고 대상 글: ${escapeAdminHtml(report.postTitle)}</p>` : ''}<h2>${escapeAdminHtml(report.summary)}</h2><p>${escapeAdminHtml(report.area)} · 작성자 ${escapeAdminHtml(report.nickname)} · 신고 ${report.count}건 · 게시글 ${escapeAdminHtml(report.postStatus)}</p><details class="report-detail"><summary>신고 맥락과 검토 안내</summary><p>신고 원문과 관련 대화, 반복 여부, 대상 회원의 설명 및 기존 운영 기록을 함께 확인하세요. 회원 정보는 필요한 범위에서만 열람하고, 조치 사유와 검토 결과를 운영 기록에 남기세요.</p></details>${actions}</article>`;
+    }).join('')}</div>`;
   } else if (page === 'inquiries' || page === 'partnerships') {
     const isInquiry = page === 'inquiries'; const items = isInquiry ? adminOperations.inquiries : adminOperations.partnerships;
     content.innerHTML = `${header(isInquiry ? 'SUPPORT INBOX' : 'PARTNERSHIPS', isInquiry ? '회원 문의' : '제휴 문의', isInquiry ? '접수 내용을 확인하고 답변 진행 상태를 관리하세요.' : '협력 목적과 기대 효과를 확인하고 내부 검토 상태를 기록하세요.')}<div class="table-toolbar"><span>전체 <b>${items.length}</b>건 접수</span><select id="inboxStatusFilter"><option>전체</option><option>미답변</option><option>답변 중</option><option>미확인</option><option>검토 중</option><option>완료</option></select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>접수 내용</th><th>분류</th><th>보낸 사람</th><th>접수 시각</th><th>상태·처리</th></tr></thead><tbody>${items.map((item) => `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>접수번호 ${escapeAdminHtml(item.id)}</small><details class="inbox-message"><summary>접수 내용${item.reply ? ' · 답변/메모 확인' : ' 보기'}</summary><p>${escapeAdminHtml(item.message || '상세 내용이 저장되지 않은 문의입니다. 추가 확인이 필요합니다.')}</p>${item.reply ? `<p class="saved-reply"><b>운영 답변·메모</b>${escapeAdminHtml(item.reply)}</p>` : ''}</details></td><td>${escapeAdminHtml(item.type)}</td><td>${escapeAdminHtml(item.sender)}</td><td>${escapeAdminHtml(item.received)}</td><td><span class="admin-status status-warn">${escapeAdminHtml(item.status)}</span><div class="row-actions"><button data-admin-action="progress-${page}" data-id="${item.id}">검토 시작</button><button data-admin-action="${isInquiry ? 'reply-inquiries' : 'note-partnerships'}" data-id="${item.id}">${isInquiry ? '답변하기' : '내부 메모'}</button><button data-admin-action="complete-${page}" data-id="${item.id}">완료 처리</button></div></td></tr>`).join('')}</tbody></table></div>`;
@@ -2532,7 +2536,15 @@ function renderAdminPage(page = currentAdminPage) {
     content.innerHTML = `${header('COMMUNITY EDITORIAL', '이용자 주제 제안', `반응 모집 ${pending.length}건 · 후보 등록 ${qualified.length}건 · 15일 마감 · 실제 회원 10명 목표`)}<div class="moderation-guidance"><strong>검토 기준</strong><span>제안 후 15일 동안 실제 회원 10명의 반응을 모으면 안건 후보로 등록됩니다. 등록된 후보는 AI 안건 검토에서 편집한 뒤 운영자가 투표 공개일을 정합니다.</span></div><div class="topic-admin-list">${adminOperations.topicSuggestions.map((item) => `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '반응 모집 중' ? 'status-warn' : item.status === '후보 등록됨' || item.status === '투표 등록됨' ? 'status-good' : ''}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.rationale)}</p><div class="suggestion-balance"><p><b>찬성 관점</b>${escapeAdminHtml(item.forText)}</p><p><b>반대 관점</b>${escapeAdminHtml(item.againstText)}</p></div><small>제안 ${escapeAdminHtml(item.sender || '익명')} · 실제 회원 반응 ${item.interestCount == null ? '집계 확인 필요' : item.interestCount + '명 / 목표 10명'}${item.qualifiedAt ? ' · 안내 기한 ' + new Date(Date.parse(item.qualifiedAt) + 5 * 86400000).toLocaleDateString('ko-KR') : ''} · ${new Date(item.createdAt).toLocaleString('ko-KR')}</small>${item.reviewNote ? `<p>검토 메모: ${escapeAdminHtml(item.reviewNote)}</p>` : ''}${item.candidateId && item.status === '후보 등록됨' ? `<div class="row-actions"><button data-admin-page="reviews">AI 안건 검토 열기</button></div>` : ''}</article>`).join('') || '<div class="community-empty">등록된 제안이 없습니다.</div>'}</div>`;
   } else if (page === 'discussion-management') {
     const submittedPosts = adminDiscussionPosts.map(item=>({...item,issueTitle:issues[item.issueId]?.title||'이슈 토론'}));
-    content.innerHTML = `${header('DISCUSSION REVIEW', '이슈 토론 글', '이용자가 작성한 찬반 글·질문·자료·정정 요청을 확인하고 게시 상태를 관리합니다.')}<div class="moderation-guidance"><strong>검토 기준</strong><span>주장 비판은 허용하고 인격 공격·혐오·개인정보 노출은 제한합니다. 신고 여부와 별개로 조치 사유를 기록하고, 숨긴 글은 검토 후 복구할 수 있습니다.</span></div><div class="topic-admin-list">${submittedPosts.map((item) => { const hidden = adminOperations.hiddenDiscussionPosts.includes(item.id) || adminOperations.reports.some((report) => report.issueId === item.issueId && report.postId === item.id && report.postStatus !== '공개'); const kind = ({ opinion: '입장 글', question: '질문', source: '자료', correction: '정정 요청' })[item.kind || 'opinion']; return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(kind)}</span><span class="admin-status ${hidden ? 'status-warn' : 'status-good'}">${hidden ? '숨김' : '공개'}</span></div><small>${escapeAdminHtml(item.issueTitle)} · ${escapeAdminHtml(item.stance)} · ${escapeAdminHtml(item.author || '참여자')} · ${new Date(item.createdAt || Date.now()).toLocaleString('ko-KR')}</small><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.content)}</p><div class="row-actions"><button data-discussion-action="${hidden ? 'restore' : 'hide'}" data-issue-id="${escapeAdminHtml(item.issueId)}" data-id="${escapeAdminHtml(item.id)}">${hidden ? '게시글 복구' : '게시글 숨김'}</button></div></article>`; }).join('') || '<div class="community-empty">아직 이용자가 작성한 이슈 토론 글이 없습니다.</div>'}</div>`;
+    content.innerHTML = `${header('DISCUSSION REVIEW', '이슈 토론 글', '이용자가 작성한 찬반 글·질문·자료·정정 요청을 확인하고 게시 상태를 관리합니다.')}<div class="moderation-guidance"><strong>검토 기준</strong><span>주장 비판은 허용하고 인격 공격·혐오·개인정보 노출은 제한합니다. 신고 여부와 별개로 조치 사유를 기록하고, 숨긴 글은 검토 후 복구할 수 있습니다.</span></div><div class="topic-admin-list">${submittedPosts.map((item) => {
+      const hidden = adminOperations.hiddenDiscussionPosts.includes(item.id) || adminOperations.reports.some((report) => report.issueId === item.issueId && report.postId === item.id && report.postStatus !== '공개');
+      const pendingReport = adminOperations.reports.some((report) => report.issueId === item.issueId && report.postId === item.id && ['미검토', '검토 중'].includes(report.status));
+      const kind = ({ opinion: '입장 글', question: '질문', source: '자료', correction: '정정 요청' })[item.kind || 'opinion'];
+      const action = pendingReport
+        ? '<button data-admin-page="reports">신고 검토로 이동</button>'
+        : `<button data-discussion-action="${hidden ? 'restore' : 'hide'}" data-issue-id="${escapeAdminHtml(item.issueId)}" data-id="${escapeAdminHtml(item.id)}">${hidden ? '게시글 복구' : '게시글 숨김'}</button>`;
+      return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(kind)}</span><span class="admin-status ${hidden ? 'status-warn' : 'status-good'}">${hidden ? '숨김' : '공개'}</span></div><small>${escapeAdminHtml(item.issueTitle)} · ${escapeAdminHtml(item.stance)} · ${escapeAdminHtml(item.author || '참여자')} · ${new Date(item.createdAt || Date.now()).toLocaleString('ko-KR')}</small><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.content)}</p><div class="row-actions">${action}</div></article>`;
+    }).join('') || '<div class="community-empty">아직 이용자가 작성한 이슈 토론 글이 없습니다.</div>'}</div>`;
   } else if (page === 'open-talk') {
     const posts = [...adminOperations.openTalkPosts].sort((a,b) => new Date(b.createdAt)-new Date(a.createdAt));
     content.innerHTML = `${header('COMMUNITY MODERATION', '자유게시판 관리', '공개 상태와 신고 내역을 살펴보고 게시물 조치를 관리합니다.')}<div class="moderation-guidance"><strong>운영 기준</strong><span>이용자 투표로 제재하지 않습니다. 신고 맥락을 확인하고, 같은 기준으로 게시물 숨김·복구 여부를 결정합니다.</span></div><div class="topic-admin-list">${posts.map((item) => {
@@ -2542,7 +2554,11 @@ function renderAdminPage(page = currentAdminPage) {
         : '<p role="status">댓글을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.</p>';
       const commentCount = commentsAvailable ? `댓글 ${item.comments.length}개` : '댓글 확인 불가';
       const reportCount = adminOperations.reports.filter((report) => report.issueId === 'open-talk' && report.postId === item.id).length;
-      return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '공개' ? 'status-good' : 'status-warn'}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.body)}</p><small>${escapeAdminHtml(item.author)} · ${new Date(item.createdAt).toLocaleString('ko-KR')} · ${commentCount} · 신고 ${reportCount}건</small><details class="report-detail"><summary>${commentsAvailable ? '댓글 확인' : '댓글 불러오기 실패'}</summary>${comments}</details><div class="row-actions"><button data-open-talk-action="${item.status === '공개' ? 'hide' : 'restore'}" data-id="${escapeAdminHtml(item.id)}">${item.status === '공개' ? '게시글 숨김' : '게시글 복구'}</button><button data-admin-page="reports">신고함 보기</button></div></article>`;
+      const pendingReport = adminOperations.reports.some((report) => report.issueId === 'open-talk' && report.postId === item.id && ['미검토', '검토 중'].includes(report.status));
+      const action = pendingReport
+        ? '<button data-admin-page="reports">신고 검토로 이동</button>'
+        : `<button data-open-talk-action="${item.status === '공개' ? 'hide' : 'restore'}" data-id="${escapeAdminHtml(item.id)}">${item.status === '공개' ? '게시글 숨김' : '게시글 복구'}</button>`;
+      return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '공개' ? 'status-good' : 'status-warn'}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.body)}</p><small>${escapeAdminHtml(item.author)} · ${new Date(item.createdAt).toLocaleString('ko-KR')} · ${commentCount} · 신고 ${reportCount}건</small><details class="report-detail"><summary>${commentsAvailable ? '댓글 확인' : '댓글 불러오기 실패'}</summary>${comments}</details><div class="row-actions">${action}<button data-admin-page="reports">신고함 보기</button></div></article>`;
     }).join('') || '<div class="community-empty">아직 자유토론 글이 없습니다.</div>'}</div>`;
   } else {
     const auditEntries = adminOperations.audit;
@@ -2615,6 +2631,29 @@ function saveCurrentDraft() {
   return draft;
 }
 
+async function persistAdminModeration({targetType,targetId,reportId=null,action,reason}) {
+  let result,error;
+  try {
+    ({data:result,error}=await memberAuth.rpc('admin_moderate_post',{p_target_type:targetType,p_target_id:targetId,p_report_id:reportId,p_action:action,p_reason:reason}));
+  } catch {
+    throw new Error('연결이 끊겨 저장 결과를 확인할 수 없습니다. 새로고침 후 게시글·신고 상태와 운영 기록을 확인해 주세요.');
+  }
+  const nextPostStatus=({ 'hide-post':'hidden','delete-post':'removed','restore-post':'published' })[action]||null;
+  const nextReportStatus=reportId?(action==='dismiss-report'?'dismissed':'resolved'):null;
+  const audit=result?.audit_entry;
+  if(error)throw new Error(`게시글 조치를 저장하지 못했습니다: ${error.message||'권한이나 대상 상태를 확인해 주세요.'}`);
+  if(result?.report_id!==(reportId||null)||result?.report_status!==nextReportStatus||result?.post_status!==nextPostStatus||!audit?.action||!audit?.target||!audit?.created_at){
+    throw new Error('저장 결과를 확인할 수 없습니다. 새로고침 후 게시글·신고 상태와 운영 기록을 확인해 주세요.');
+  }
+  return result;
+}
+
+function commitAdminModerationAudit(result) {
+  const entry=result.audit_entry;
+  adminOperations.audit.unshift({action:entry.action,target:entry.target,reason:entry.reason||'',at:entry.created_at,operator:'운영 관리자'});
+  adminOperations.audit=adminOperations.audit.slice(0,2000);
+}
+
 async function handleAdminAction(action, id) {
   if (action === 'warn-member' || action === 'suspend-member') {
     const member = adminOperations.members.find((item) => item.id === id);
@@ -2638,20 +2677,13 @@ async function handleAdminAction(action, id) {
     const actionLabel = action === 'hide-post' ? '게시글 숨김' : action === 'delete-post' ? '게시글 삭제(복구 가능)' : action === 'restore-post' ? '게시글 복구' : '위반 아님 처리';
     const reason = await requestAdminActionInput({title:actionLabel,message:'처리 사유를 운영 기록에 남겨 주세요.',confirmLabel:'처리하기'});
     if (!reason?.trim()) return;
-    let moderationResult,moderationError;
-    try { ({data:moderationResult,error:moderationError}=await memberAuth.rpc('admin_moderate_report',{p_report_id:report.id,p_action:action,p_reason:reason.trim()})); }
-    catch { showUserActionToast('연결이 끊겨 저장 결과를 확인할 수 없습니다. 새로고침 후 신고 상태와 운영 기록을 확인해 주세요.'); return; }
-    const expectedReportStatus=action==='dismiss-report'?'dismissed':'resolved';
-    const auditEntry=moderationResult?.audit_entry;
-    if(moderationError||moderationResult?.report_id!==report.id||moderationResult?.report_status!==expectedReportStatus||!auditEntry?.action||!auditEntry?.target||!auditEntry?.created_at){
-      showUserActionToast(moderationError?`신고 조치를 저장하지 못했습니다: ${moderationError.message||'권한이나 신고 상태를 확인해 주세요.'}`:'신고 조치 결과를 확인할 수 없습니다. 새로고침 후 신고 상태와 운영 기록을 확인해 주세요.');
-      return;
-    }
+    let moderationResult;
+    try { moderationResult=await persistAdminModeration({targetType:report.issueId==='open-talk'?'open_talk_post':'issue_post',targetId:report.postId,reportId:report.id,action,reason:reason.trim()}); }
+    catch(error) { showUserActionToast(error.message); return; }
     const postStatusLabel=action==='hide-post'?'숨김':action==='delete-post'?'삭제됨':action==='restore-post'?'공개':null;
     if(postStatusLabel)adminOperations.reports.filter(item=>item.issueId===report.issueId&&item.postId===report.postId).forEach(item=>{item.postStatus=postStatusLabel;});
     report.status=action==='dismiss-report'?'위반 아님':'조치 완료';
-    adminOperations.audit.unshift({action:auditEntry.action,target:auditEntry.target,reason:auditEntry.reason||'',at:auditEntry.created_at,operator:'운영 관리자'});
-    adminOperations.audit=adminOperations.audit.slice(0,2000);
+    commitAdminModerationAudit(moderationResult);
     if(action!=='dismiss-report'){
       if (report.issueId === 'open-talk') {
         const openTalkPost = adminOperations.openTalkPosts.find((item) => item.id === report.postId);
@@ -2789,18 +2821,20 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
   const discussionAction = event.target.closest('[data-discussion-action]');
   if (discussionAction) {
     const hidden = discussionAction.dataset.discussionAction === 'hide';
-    const reason = await requestAdminActionInput({title:hidden?'토론 글 숨김':'토론 글 복구',message:'처리 사유를 운영 기록에 남겨 주세요.',confirmLabel:hidden?'숨김 처리':'복구 처리'});
-    if (!reason?.trim()) return;
     const postId = discussionAction.dataset.id;
     const post = adminDiscussionPosts.find((item) => item.id === postId);
     if (!post) return;
-    const update=await memberAuth.from('issue_posts').update({status:hidden?'hidden':'published'}).eq('id',postId).select('id').single();
-    if(update.error){showUserActionToast(`게시물 상태를 저장하지 못했습니다: ${update.error.message}`);return;}
+    if(adminOperations.reports.some((report) => report.issueId === discussionAction.dataset.issueId && report.postId === postId && ['미검토', '검토 중'].includes(report.status))){showUserActionToast('먼저 신고함에서 미처리 신고를 검토해 주세요.');return;}
+    const reason = await requestAdminActionInput({title:hidden?'토론 글 숨김':'토론 글 복구',message:'처리 사유를 운영 기록에 남겨 주세요.',confirmLabel:hidden?'숨김 처리':'복구 처리'});
+    if (!reason?.trim()) return;
+    let result;
+    try { result=await persistAdminModeration({targetType:'issue_post',targetId:postId,action:hidden?'hide-post':'restore-post',reason:reason.trim()}); }
+    catch(error){showUserActionToast(error.message);return;}
     adminOperations.hiddenDiscussionPosts = adminOperations.hiddenDiscussionPosts.filter((id) => id !== postId);
     if (hidden) adminOperations.hiddenDiscussionPosts.push(postId);
-    if (!hidden) adminOperations.reports.filter((report) => report.issueId === discussionAction.dataset.issueId && report.postId === postId && report.postStatus !== '공개').forEach((report) => { report.postStatus = '공개'; report.status = '재검토 완료'; });
+    adminOperations.reports.filter((report) => report.issueId === discussionAction.dataset.issueId && report.postId === postId).forEach((report) => { report.postStatus = hidden ? '숨김' : '공개'; });
     post.status=hidden?'숨김':'공개';
-    await logAdminAction(hidden ? '이슈 토론 글 숨김' : '이슈 토론 글 복구', post.title, reason.trim());
+    commitAdminModerationAudit(result);
     saveAdminOperations(); renderAdminPage('discussion-management'); return;
   }
   const topicAction = event.target.closest('[data-topic-action]');
@@ -2828,13 +2862,15 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     const post = adminOperations.openTalkPosts.find((item) => item.id === talkAction.dataset.id);
     if (!post) return;
     const hidden = talkAction.dataset.openTalkAction === 'hide';
+    if(adminOperations.reports.some((report) => report.issueId === 'open-talk' && report.postId === post.id && ['미검토', '검토 중'].includes(report.status))){showUserActionToast('먼저 신고함에서 미처리 신고를 검토해 주세요.');return;}
     const reason = await requestAdminActionInput({title:hidden?'자유게시판 게시글 숨김':'자유게시판 게시글 복구',message:'처리 사유를 운영 기록에 남겨 주세요.',confirmLabel:hidden?'숨김 처리':'복구 처리'});
     if (!reason?.trim()) return;
-    const {error}=await memberAuth.from('open_talk_posts').update({status:hidden?'hidden':'published'}).eq('id',post.id).select('id').single();
-    if(error){showUserActionToast(`게시글 상태를 저장하지 못했습니다: ${error.message}`);return;}
+    let result;
+    try { result=await persistAdminModeration({targetType:'open_talk_post',targetId:post.id,action:hidden?'hide-post':'restore-post',reason:reason.trim()}); }
+    catch(error){showUserActionToast(error.message);return;}
     post.status = hidden ? '숨김' : '공개';
-    if (!hidden) adminOperations.reports.filter((report) => report.issueId === 'open-talk' && report.postId === post.id && report.postStatus !== '공개').forEach((report) => { report.postStatus = '공개'; report.status = '재검토 완료'; });
-    await logAdminAction(hidden ? '자유게시판 게시글 숨김' : '자유게시판 게시글 복구', post.title, reason.trim());
+    adminOperations.reports.filter((report) => report.issueId === 'open-talk' && report.postId === post.id).forEach((report) => { report.postStatus = hidden ? '숨김' : '공개'; });
+    commitAdminModerationAudit(result);
     saveAdminOperations(); renderAdminPage('open-talk'); renderOpenTalkList(); renderHomeCommunityBoard(); return;
   }
   const announcementAction = event.target.closest('[data-announcement-action]');

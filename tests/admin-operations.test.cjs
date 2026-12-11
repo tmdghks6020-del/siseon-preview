@@ -188,7 +188,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-cost-estimate-20261211/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /app\.js\?v=report-moderation-rpc-20261211/);
+  assert.match(indexHtml, /app\.js\?v=admin-moderation-rpc-20261211/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -203,14 +203,16 @@ test('admin inbox never substitutes a made-up demo message when the saved body i
 });
 
 test('discussion management awaits Supabase before changing local status', () => {
-  const issueWrite = app.indexOf("const update=await memberAuth.from('issue_posts')");
-  const issueLocalCommit = app.indexOf('adminOperations.hiddenDiscussionPosts =', issueWrite);
-  const talkWrite = app.indexOf("memberAuth.from('open_talk_posts').update({status:hidden?'hidden':'published'})");
-  const talkLocalCommit = app.indexOf("post.status = hidden ? '숨김' : '공개'", talkWrite);
-  assert.ok(issueWrite >= 0 && issueLocalCommit > issueWrite, 'issue post state commits after its awaited Supabase update');
-  assert.match(app.slice(issueWrite, issueLocalCommit), /if\(update\.error\)[\s\S]{0,100}?return/);
-  assert.ok(talkWrite >= 0 && talkLocalCommit > talkWrite, 'open talk state commits after its awaited Supabase update');
-  assert.match(app.slice(talkWrite, talkLocalCommit), /if\(error\)[\s\S]{0,100}?return/);
+  const issueAction = app.match(/const discussionAction = event\.target\.closest\('\[data-discussion-action\]'\)[\s\S]*?\n  \}/)?.[0] || '';
+  const talkAction = app.match(/const talkAction = event\.target\.closest\('\[data-open-talk-action\]'\)[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(issueAction, /await persistAdminModeration/);
+  assert.match(talkAction, /await persistAdminModeration/);
+  assert.ok(issueAction.indexOf('await persistAdminModeration') < issueAction.indexOf('post.status='), 'issue post state commits after the atomic RPC');
+  assert.ok(talkAction.indexOf('await persistAdminModeration') < talkAction.indexOf('post.status ='), 'open talk state commits after the atomic RPC');
+  assert.match(issueAction, /미처리 신고를 검토/);
+  assert.match(talkAction, /미처리 신고를 검토/);
+  assert.doesNotMatch(issueAction, /memberAuth\.from\('issue_posts'\)\.update/);
+  assert.doesNotMatch(talkAction, /memberAuth\.from\('open_talk_posts'\)\.update/);
 });
 
 test('member moderation and role changes verify a returned row', () => {
@@ -275,24 +277,37 @@ test('content audit schema migration creates service writes and admin-only reads
   assert.match(contentAuditMigration, /revoke all on public\.content_audit from public, anon, authenticated/i);
 });
 
-test('report moderation uses one admin RPC for the post, report, and audit changes', () => {
+test('all admin post moderation uses one RPC for post and audit changes', () => {
   const handler = app.match(/async function handleAdminAction\(action, id\) \{[\s\S]*?\n\}/)?.[0] || '';
   const branch = handler.match(/else if \(\['hide-post', 'delete-post', 'restore-post', 'dismiss-report'\]\.includes\(action\)\) \{[\s\S]*?(?=\n  \} else if \(action\.startsWith\()/)?.[0] || '';
-  assert.match(branch, /memberAuth\.rpc\('admin_moderate_report',\{p_report_id:report\.id,p_action:action,p_reason:reason\.trim\(\)\}\)/);
+  assert.match(branch, /persistAdminModeration\(\{targetType:report\.issueId==='open-talk'\?'open_talk_post':'issue_post',targetId:report\.postId,reportId:report\.id,action,reason:reason\.trim\(\)\}\)/);
   assert.match(branch, /adminOperations\.reports\.filter\(item=>item\.issueId===report\.issueId&&item\.postId===report\.postId\)\.forEach\(item=>\{item\.postStatus=postStatusLabel;\}\)/);
   assert.match(branch, /report\.status=action==='dismiss-report'\?'위반 아님':'조치 완료'/);
   assert.match(branch, /if\(action!=='dismiss-report'\)\{[\s\S]*?adminOperations\.hiddenDiscussionPosts\s*=/);
   assert.doesNotMatch(branch, /memberAuth\.from\('(open_talk_posts|issue_posts|user_reports)'\)\.update/);
   assert.doesNotMatch(branch, /await logAdminAction/);
-  assert.match(reportModerationMigration, /create or replace function public\.admin_moderate_report/i);
+  assert.match(reportModerationMigration, /create or replace function public\.admin_moderate_post/i);
   assert.match(reportModerationMigration, /security invoker/i);
   assert.match(reportModerationMigration, /for update/i);
   assert.match(reportModerationMigration, /update public\.user_reports/i);
   assert.match(reportModerationMigration, /insert into public\.admin_audit_log/i);
   assert.match(reportModerationMigration, /returning id, action, target, reason, created_at into audit_row/i);
   assert.match(reportModerationMigration, /'audit_entry', jsonb_build_object/i);
-  assert.match(branch, /moderationResult\?\.audit_entry/);
-  assert.match(branch, /adminOperations\.audit\.unshift/);
-  assert.match(reportModerationMigration, /revoke all on function public\.admin_moderate_report/i);
-  assert.match(reportModerationMigration, /grant execute on function public\.admin_moderate_report[\s\S]*to authenticated/i);
+  assert.match(reportModerationMigration, /revoke all on function public\.admin_moderate_post/i);
+  assert.match(reportModerationMigration, /grant execute on function public\.admin_moderate_post/i);
+  const helper = app.match(/async function persistAdminModeration\([\s\S]*?\n\}/)?.[0] || '';
+  assert.match(helper, /memberAuth\.rpc\('admin_moderate_post'/);
+  assert.match(helper, /audit_entry/);
+  const auditCommit = app.match(/function commitAdminModerationAudit\(result\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(auditCommit, /adminOperations\.audit\.unshift/);
+  const discussionAction = app.match(/const discussionAction = event\.target\.closest\('\[data-discussion-action\]'\)[\s\S]*?\n  \}/)?.[0] || '';
+  const openTalkAction = app.match(/const talkAction = event\.target\.closest\('\[data-open-talk-action\]'\)[\s\S]*?\n  \}/)?.[0] || '';
+  assert.match(discussionAction, /persistAdminModeration/);
+  assert.match(openTalkAction, /persistAdminModeration/);
+  assert.doesNotMatch(discussionAction, /memberAuth\.from\('issue_posts'\)\.update/);
+  assert.doesNotMatch(openTalkAction, /memberAuth\.from\('open_talk_posts'\)\.update/);
+  assert.match(app, /신고 검토로 이동/);
+  const reportsRenderer = app.match(/\} else if \(page === 'reports'\) \{[\s\S]*?(?=\n  \} else if \(page === 'inquiries')/)?.[0] || '';
+  assert.match(reportsRenderer, /const actionable = \['미검토', '검토 중'\]\.includes\(report\.status\)/);
+  assert.match(reportsRenderer, /처리가 완료된 신고입니다/);
 });
