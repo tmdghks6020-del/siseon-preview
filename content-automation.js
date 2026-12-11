@@ -215,7 +215,7 @@ async function loadAiUsageSummary(days=30) {
   try {
     const { rows = [] } = await call('ai-usage-summary',{days:Number(days)});
     target.innerHTML = rows.length ? rows.map(renderAiUsageSummaryRow).join('') : '<tr><td colspan="9">선택한 기간의 AI 호출 기록이 없습니다.</td></tr>';
-    status.textContent = '공급자가 제공한 사용량만 합산합니다. 토큰·요금 정보가 없는 모델은 산정 불가로 표시됩니다.';
+    status.textContent = '공급자가 제공한 사용량만 합산합니다. 추정 비용은 공개 단가 기준이며 실제 청구액은 계정 요금제·무료 할당량에 따라 다를 수 있습니다. 토큰·요금 정보가 없는 모델은 산정 불가로 표시됩니다.';
   } catch (error) {
     target.innerHTML = '<tr><td colspan="9">사용 현황을 불러오지 못했습니다.</td></tr>';
     status.textContent = error.message || '권한 또는 데이터베이스 상태를 확인해 주세요.';
