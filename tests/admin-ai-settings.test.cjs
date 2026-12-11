@@ -24,6 +24,7 @@ test('beta content policy rejects AI-authored first-person experience claims', a
   assert.equal(containsUnattributedPersonalExperience('제가 최근 실업급여를 신청하려다 서류를 준비했던 경험을 나누고 싶습니다.'), true);
   assert.equal(containsUnattributedPersonalExperience('나는 실제로 주식에 투자해 본 경험이 있습니다.'), true);
   assert.equal(containsUnattributedPersonalExperience('제가 최근 이사했을 때 겪은 일이 있습니다.'), true);
+  assert.equal(containsUnattributedPersonalExperience('최근에 재개발 구역을 직접 둘러보면서 새로운 주택 공급과 주민 이주의 불편함을 동시에 경험했습니다.'), true);
   assert.equal(containsUnattributedPersonalExperience('실업급여 신청 경험이 있다면 어떤 서류가 필요했는지 공유해 주세요.'), false);
   assert.equal(containsUnattributedPersonalExperience('두 선택의 장단점을 함께 비교해 볼 필요가 있습니다.'), false);
 });
