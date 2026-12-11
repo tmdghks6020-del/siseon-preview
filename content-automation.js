@@ -181,7 +181,7 @@ const integrationMeta = {
   instagram: { title: 'Instagram', group: 'marketing', description: '비즈니스/크리에이터 계정의 게시 권한 토큰과 계정 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 액세스 토큰' }, { name: 'accountId', label: 'Instagram 계정 ID', type: 'text', placeholder: 'Instagram professional account ID' }] },
   facebook: { title: 'Facebook 페이지', group: 'marketing', description: '게시 권한이 있는 Facebook 페이지 토큰과 페이지 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '페이지 액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 페이지 액세스 토큰' }, { name: 'accountId', label: 'Facebook 페이지 ID', type: 'text', placeholder: 'Facebook Page ID' }] }
 };
-function connectionLight(status) { return `<span class="connection-light ${status === 'connected' ? 'is-on' : 'is-off'}" aria-label="${status === 'connected' ? '활성' : '비활성'}"></span>`; }
+function connectionLight(status) { const label = status === 'connected' ? '연결 테스트 성공' : status === 'error' ? '연결 테스트 실패' : '연결 테스트 전'; return `<span class="connection-light ${status === 'connected' ? 'is-on' : 'is-off'}" aria-label="${label}"></span>`; }
 function integrationIdentityLabel(provider) {
   return ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'].includes(provider)
     ? '최근 테스트 모델' : '연결 계정';
@@ -231,13 +231,20 @@ async function renderApiSettings() {
     const card = (provider) => {
       const meta = integrationMeta[provider]; const row = statusMap.get(provider); const active = row?.status === 'connected';
       const identityLabel = integrationIdentityLabel(provider);
-      const stateLabel = active ? '연결됨' : row?.status === 'error' ? '연결 오류' : '미연결';
+      const runtimeState = window.SISEON_ADMIN_OPERATIONS.integrationRuntimeState(row);
+      const runtimeLabel = runtimeState === 'enabled' ? '운영 설정 ON' : runtimeState === 'disabled' ? '운영 설정 OFF' : '운영 설정 확인 필요';
+      const runtimeClass = runtimeState === 'enabled' ? 'active' : 'inactive';
+      const connectionLabel = active ? '연결 테스트 성공' : row?.status === 'error' ? '연결 테스트 실패' : '연결 테스트 전';
       const fields = meta.fields.map((field) => `<label>${esc(field.label)}<input name="${field.name}" type="${field.type}" ${field.name === 'apiKey' ? 'autocomplete="new-password"' : ''} placeholder="${esc(field.placeholder)}" ${field.name === 'model' ? '' : 'required'}></label>`).join('');
       const tested = (row?.last_tested_at ? `마지막 확인 ${esc(new Date(row.last_tested_at).toLocaleString('ko-KR'))}` : '아직 연결 테스트를 하지 않았습니다.') + (row?.cooldown_until && Date.parse(row.cooldown_until)>Date.now() ? ` · ${esc(new Date(row.cooldown_until).toLocaleTimeString('ko-KR'))} 이후 재시도` : '');
       const error = row?.status === 'error' && row.last_error ? `<p class="integration-error">${esc(row.last_error)}</p>` : '';
-      return `<article class="integration-card"><div class="integration-card-head"><div>${connectionLight(row?.status)}<h3>${esc(meta.title)}</h3></div><span class="integration-state ${active ? 'active' : 'inactive'}">${stateLabel}</span></div><p>${esc(meta.description)}</p>${active ? `<small class="integration-account">${identityLabel} · ${esc(row.account_label || '연결됨')} · ${tested}</small>` : `<small class="integration-account">${tested}</small>`}${error}<div class="integration-actions"><button type="button" class="table-action" data-integration-action="test" data-provider="${provider}">저장된 정보 테스트</button>${row ? `<button type="button" class="table-action" data-integration-action="disconnect" data-provider="${provider}">연결 해제</button>` : ''}</div><p class="admin-footnote" data-integration-message="${provider}" aria-live="polite"></p><details data-integration-edit="${provider}"${expandedProviders.has(provider) ? ' open' : ''}><summary>${row ? '연결 설정 수정' : '연결 설정'}</summary><form data-integration-form="${provider}">${fields}<div class="integration-actions"><button class="primary-button" type="submit">저장하고 연결 테스트</button></div></form></details></article>`;
+      const accountLabel = active ? `${identityLabel} · ${esc(row.account_label || '연결됨')} · ` : '';
+      return `<article class="integration-card"><div class="integration-card-head"><div>${connectionLight(row?.status)}<h3>${esc(meta.title)}</h3></div><span class="integration-state ${runtimeClass}">${runtimeLabel}</span></div><p>${esc(meta.description)}</p><small class="integration-account"><strong>${connectionLabel}</strong> · ${accountLabel}${tested}</small>${error}<div class="integration-actions"><button type="button" class="table-action" data-integration-action="test" data-provider="${provider}">저장된 정보 테스트</button>${row ? `<button type="button" class="table-action" data-integration-action="disconnect" data-provider="${provider}">연결 해제</button>` : ''}</div><p class="admin-footnote" data-integration-message="${provider}" aria-live="polite"></p><details data-integration-edit="${provider}"${expandedProviders.has(provider) ? ' open' : ''}><summary>${row ? '연결 설정 수정' : '연결 설정'}</summary><form data-integration-form="${provider}">${fields}<div class="integration-actions"><button class="primary-button" type="submit">저장하고 연결 테스트</button></div></form></details></article>`;
     };
-    const summary = (providers) => `${providers.filter(provider => statusMap.get(provider)?.status === 'connected').length}/${providers.length} 연결`;
+    const summary = (providers) => {
+      const state = window.SISEON_ADMIN_OPERATIONS.summarizeIntegrationStates(rows, providers);
+      return `${state.enabled}/${state.total} 운영 설정 ON · ${state.connected}/${state.total} 연결 테스트 통과`;
+    };
     const aiProviders = ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'];
     const socialProviders = ['facebook', 'instagram'];
     target.innerHTML = `
@@ -251,7 +258,7 @@ async function renderApiSettings() {
           <p><strong>시사 소재·안건/SNS 초안·네이버 블로그 편집</strong> · OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free) → Groq (openai/gpt-oss-120b)</p>
           <p><strong>이미지 생성</strong> · OpenAI API 고정</p>
           <p><strong>사진 검수</strong> · Gemini (gemini-3.5-flash-lite) → OpenAI (gpt-6-luna)</p>
-          <p>자동 전환 경로 테스트는 텍스트 경로의 OpenRouter → Groq 순서로 실제 호출합니다. Groq Free tier 한도 초과 시 요청은 거부되며 Developer tier는 토큰 사용량에 따라 과금됩니다. OpenAI 연결 테스트는 이미지를 생성합니다.</p>
+          <p>각 공급자의 운영 설정 ON/OFF와 연결 테스트 결과를 따로 표시합니다. OFF 공급자는 서버 실행 순서에서 건너뜁니다. 자동 전환 경로 테스트는 OpenRouter → Groq를 실제 호출하며 사용량·요금이 발생할 수 있습니다. Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다. OpenAI 연결 테스트는 이미지를 생성합니다.</p>
           <div class="integration-actions"><button type="button" class="table-action" data-integration-action="fallback-test">자동 전환 경로 테스트</button></div>
           <p id="aiFallbackTestResult" aria-live="polite"></p>
         </div>
