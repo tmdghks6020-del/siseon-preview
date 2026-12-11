@@ -1,6 +1,6 @@
 # 신고·게시글 원자 처리 RPC 초안
 
-상태: 검토용 초안. 운영 DB에 적용하지 않았으며, 현 관리자 UI에서도 호출하지 않는다.
+상태: migration과 클라이언트 수정은 로컬 준비 완료. 운영 DB에는 적용하지 않았고 배포도 하지 않았다. 운영 카탈로그 사전 확인과 별도 DB 적용 승인이 남아 있다.
 
 ## 해결할 문제
 
@@ -9,98 +9,27 @@
 ## 배포 전 필수 확인
 
 1. 코드 기준 target type은 `open_talk_post` / `issue_post`이며 `target_id`는 대상 게시글 UUID다. 단, 운영 DB에 check constraint가 없으므로 적용 전 production 카탈로그의 제약과 과거 값을 읽기 전용으로 확인하고 예상하지 못한 값이 있으면 중단한다.
-2. 현재 브라우저 클라이언트는 관리자 상태 변경 후 `user_reports`의 상태를 `resolved`로 저장한다. RLS 정책이 admin update를 허용하는 현 구조에서는 함수를 `security invoker`로 둘 경우 테이블 UPDATE 권한/RLS 설계에 의존한다. 서비스 role을 함수 안에서 사용하지 않는다.
+2. 현재 운영 클라이언트는 게시글과 `user_reports` 상태를 두 요청으로 저장한다. 새 로컬 클라이언트는 아래 migration의 `security invoker` RPC 하나만 호출한다. RLS 정책이 admin update를 허용하는 현 구조에서는 테이블 권한/RLS 설계에 의존한다. 서비스 role을 함수 안에서 사용하지 않는다.
 3. 롤백은 애플리케이션 호출 제거/이전 클라이언트로 복귀하는 방식이다. 함수 자체를 삭제하기 전에 의존 호출이 없는지 검색한다. 적용 전 백업 및 migration 복구 절차를 확인한다.
 4. 적용 후 별도 테스트 계정과 비공개 테스트 글/신고에서 권한 거부, 정상 조치, 잘못된 ID, 중복 요청, 예외 후 원자 롤백을 검증한다. 실제 회원 신고나 게시물로 시험하지 않는다.
 
-## SQL 후보
+운영 사전 확인 쿼리는 `docs/operations/report-moderation-readonly-preflight-2026-12-11.sql`이다. Supabase SQL Editor에서 각 조회 구간을 순서대로 실행한다. 신고 데이터는 대상 종류·상태별 개수만 집계하고 신고자, 사유, 상세, 글 제목·본문은 읽지 않는다. 운영 결과가 준비 migration과 일치하는지 확인하고, 다른 값이나 권한 구성이면 적용을 중단해 migration을 먼저 수정한다.
 
-이 코드는 기존 스키마를 근거로 한 검토 출발점이며, 아직 검증·적용되지 않았다.
+## 준비된 migration과 관리자 화면 변경
 
-```sql
-create or replace function public.admin_moderate_report(
-  p_report_id uuid,
-  p_action text,
-  p_reason text
-)
-returns jsonb
-language plpgsql
-security invoker
-set search_path = public, pg_temp
-as $$
-declare
-  r public.user_reports%rowtype;
-  post_table text;
-  next_post_status text;
-  next_report_status text;
-  changed_rows integer;
-begin
-  if auth.uid() is null or not public.is_siseon_admin() then
-    raise exception 'admin_required' using errcode = '42501';
-  end if;
-  if p_action not in ('hide-post','delete-post','restore-post','dismiss-report') then
-    raise exception 'invalid_moderation_action' using errcode = '22023';
-  end if;
-  if char_length(btrim(coalesce(p_reason,''))) not between 1 and 1000 then
-    raise exception 'moderation_reason_required' using errcode = '22023';
-  end if;
-
-  select * into r from public.user_reports where id = p_report_id for update;
-  if not found then raise exception 'report_not_found' using errcode = 'P0002'; end if;
-  if r.status not in ('pending','reviewing') then
-    raise exception 'report_already_reviewed' using errcode = '55000';
-  end if;
-
-  if p_action = 'dismiss-report' then
-    next_report_status := 'dismissed';
-  else
-    if r.target_type = 'open_talk_post' then post_table := 'open_talk_posts';
-    elsif r.target_type = 'issue_post' then post_table := 'issue_posts';
-    else raise exception 'unsupported_report_target' using errcode = '22023'; end if;
-
-    next_post_status := case p_action
-      when 'hide-post' then 'hidden'
-      when 'delete-post' then 'removed'
-      when 'restore-post' then 'published'
-    end;
-    if post_table = 'open_talk_posts' then
-      update public.open_talk_posts set status = next_post_status, updated_at = now()
-       where id = r.target_id;
-      get diagnostics changed_rows = row_count;
-    else
-      update public.issue_posts set status = next_post_status, updated_at = now()
-       where id = r.target_id;
-      get diagnostics changed_rows = row_count;
-    end if;
-    if changed_rows <> 1 then raise exception 'reported_post_not_found' using errcode = 'P0002'; end if;
-    next_report_status := 'resolved';
-  end if;
-
-  update public.user_reports
-     set status = next_report_status, reviewed_at = now(), reviewed_by = auth.uid()
-   where id = r.id and status in ('pending','reviewing');
-  get diagnostics changed_rows = row_count;
-  if changed_rows <> 1 then raise exception 'report_changed_concurrently' using errcode = '40001'; end if;
-
-  insert into public.admin_audit_log(actor_id, action, target, reason)
-  values(auth.uid(), p_action, r.target_type || ':' || coalesce(r.target_id::text, r.id::text), btrim(p_reason));
-
-  return jsonb_build_object('report_id', r.id, 'report_status', next_report_status,
-    'target_type', r.target_type, 'target_id', r.target_id, 'post_status', next_post_status);
-end;
-$$;
-
-revoke all on function public.admin_moderate_report(uuid,text,text) from public, anon;
-grant execute on function public.admin_moderate_report(uuid,text,text) to authenticated;
-```
-
+- 적용할 SQL은 `supabase/migrations/202612110003_admin_moderate_report.sql`이다. 이전 초안 SQL 블록은 대체되었으며 적용 대상이 아니다.
+- `public.admin_moderate_report(uuid,text,text)`는 기본 `security invoker`로 실행되고, `auth.uid()`와 `public.is_siseon_admin()`을 먼저 검사한다. 허용된 조치 4종, 신고 상태, 처리 사유 길이를 검증한다. 서비스 역할을 사용하지 않고 실행 권한은 `authenticated`로만 부여한다.
+- 하나의 Postgres 함수 호출 안에서 대상 글 상태, 신고 상태·검토자·시각, 관리자 감사 기록을 기록한다. 어느 단계에서 예외가 나면 함수 호출의 트랜잭션 전체가 롤백된다.
+- 관리자 화면의 로컬 코드는 이제 RPC 응답을 받은 뒤에만 화면 상태를 바꾼다. RPC 실패/응답 유실 때 확인 후 새로고침하도록 안내하고, 여러 신고가 같은 글을 가리키면 글 상태만 함께 갱신하며 신고 상태는 선택한 신고만 바꾼다. RPC 안에서 감사 행을 넣으므로 별도 클라이언트 감사 요청은 중복 실행하지 않는다.
+- migration은 아직 운영 DB에 적용되지 않았고, 새 클라이언트 코드도 아직 배포되지 않았다. 현재 배포는 기존 두 단계 방식 그대로다. 준비한 읽기 전용 SQL로 운영의 `target_type` 실제 값과 권한을 확인하고, 폐기 가능한 비공개 fixture가 있는 비운영 환경에서 각 조치·권한 거부·롤백을 검증해야 한다.
+- 운영 DB 적용은 별도 승인 대기다. 승인 전에는 `db push` 또는 SQL 실행을 하지 않는다. 적용 승인을 받으면 migration 한 파일만 적용한 뒤 function 권한과 오류 케이스를 검증하고, 그 다음 클라이언트 변경을 별도 검증·배포한다.
 ## 검토상 위험
 
 - RLS가 `security invoker` 호출의 각 테이블 update/insert를 허용하는지 운영 migration과 함께 확인해야 한다. 함수 안의 역할 검사는 RLS를 대체하지 않는다.
 - 스키마에는 `target_type` 제약이 없으므로 예상 값 외 대상은 안전하게 거부한다. production 테이블 제약과 값 점검 전 적용 불가다.
 - 관리자 기록에 신고자나 신고 상세를 복제하지 않으며, 사유와 대상 ID만 남긴다. 실제 개인정보 최소화 정책에 맞춰 대상 식별 방식도 검토해야 한다.
 - 복수 신고가 같은 글을 가리킬 수 있다. 각 신고는 독립적으로 resolve되며, 글을 복구해도 다른 관련 신고 상태를 자동 변경하지 않는다.
-- 이 초안은 신고-게시글 원자성만 해결한다. 신고 화면이 선택한 조치 이유를 실제 운영 로그와 연결하는 정책, 동시 관리자 충돌, 알림, 이의제기는 별도 검토 대상이다.
+- 이 RPC는 신고-게시글 원자성만 해결한다. 신고 화면이 선택한 조치 이유를 실제 운영 로그와 연결하는 정책, 알림, 이의제기는 별도 검토 대상이다. 신고 행 잠금과 상태 재검증으로 같은 신고의 중복·동시 조치는 거부한다.
 
 ## 검증 및 롤백 초안
 

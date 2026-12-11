@@ -7,6 +7,8 @@ const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
 const contentAuditMigration = require('node:fs').existsSync(contentAuditMigrationPath) ? readFileSync(contentAuditMigrationPath, 'utf8') : '';
+const reportModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110003_admin_moderate_report.sql');
+const reportModerationMigration = require('node:fs').existsSync(reportModerationMigrationPath) ? readFileSync(reportModerationMigrationPath, 'utf8') : '';
 
 test('failed server save leaves local state and audit untouched', async () => {
   const calls = [];
@@ -186,7 +188,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-cost-estimate-20261211/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /app\.js\?v=audit-log-cap-20261211/);
+  assert.match(indexHtml, /app\.js\?v=report-moderation-rpc-20261211/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -236,6 +238,7 @@ test('audit view queries both server audit sources and keeps errors separate fro
   const refresh = app.match(/async function refreshAdminOperations\(\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(refresh, /paged\(\(\)=>memberAuth\.from\('admin_audit_log'\)\.select\('action,target,reason,created_at'\)\.order\('created_at',\{ascending:false\}\),1000\)/);
   assert.match(refresh, /paged\(\(\)=>memberAuth\.from\('content_audit'\)\.select\('action,content_id,actor,details,created_at'\)\.order\('created_at',\{ascending:false\}\),1000\)/);
+  assert.match(refresh, /\.sort\(\(a,b\)=>new Date\(b\.at\)-new Date\(a\.at\)\)\.slice\(0,2000\)/);
   assert.match(app, /adminOperations\.auditError/);
   assert.match(app, /운영 기록을 불러오지 못했습니다/);
   assert.match(app, /운영 기록이 없습니다/);
@@ -270,4 +273,26 @@ test('content audit schema migration creates service writes and admin-only reads
   assert.match(contentAuditMigration, /revoke all on public\.content_audit from service_role/i);
   assert.match(contentAuditMigration, /grant insert, select on public\.content_audit to service_role/i);
   assert.match(contentAuditMigration, /revoke all on public\.content_audit from public, anon, authenticated/i);
+});
+
+test('report moderation uses one admin RPC for the post, report, and audit changes', () => {
+  const handler = app.match(/async function handleAdminAction\(action, id\) \{[\s\S]*?\n\}/)?.[0] || '';
+  const branch = handler.match(/else if \(\['hide-post', 'delete-post', 'restore-post', 'dismiss-report'\]\.includes\(action\)\) \{[\s\S]*?(?=\n  \} else if \(action\.startsWith\()/)?.[0] || '';
+  assert.match(branch, /memberAuth\.rpc\('admin_moderate_report',\{p_report_id:report\.id,p_action:action,p_reason:reason\.trim\(\)\}\)/);
+  assert.match(branch, /adminOperations\.reports\.filter\(item=>item\.issueId===report\.issueId&&item\.postId===report\.postId\)\.forEach\(item=>\{item\.postStatus=postStatusLabel;\}\)/);
+  assert.match(branch, /report\.status=action==='dismiss-report'\?'위반 아님':'조치 완료'/);
+  assert.match(branch, /if\(action!=='dismiss-report'\)\{[\s\S]*?adminOperations\.hiddenDiscussionPosts\s*=/);
+  assert.doesNotMatch(branch, /memberAuth\.from\('(open_talk_posts|issue_posts|user_reports)'\)\.update/);
+  assert.doesNotMatch(branch, /await logAdminAction/);
+  assert.match(reportModerationMigration, /create or replace function public\.admin_moderate_report/i);
+  assert.match(reportModerationMigration, /security invoker/i);
+  assert.match(reportModerationMigration, /for update/i);
+  assert.match(reportModerationMigration, /update public\.user_reports/i);
+  assert.match(reportModerationMigration, /insert into public\.admin_audit_log/i);
+  assert.match(reportModerationMigration, /returning id, action, target, reason, created_at into audit_row/i);
+  assert.match(reportModerationMigration, /'audit_entry', jsonb_build_object/i);
+  assert.match(branch, /moderationResult\?\.audit_entry/);
+  assert.match(branch, /adminOperations\.audit\.unshift/);
+  assert.match(reportModerationMigration, /revoke all on function public\.admin_moderate_report/i);
+  assert.match(reportModerationMigration, /grant execute on function public\.admin_moderate_report[\s\S]*to authenticated/i);
 });
