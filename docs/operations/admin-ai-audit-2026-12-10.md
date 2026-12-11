@@ -192,4 +192,5 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 - 테스트 우선 회귀 검사에서 처음에는 새 진단 함수가 없어 기대한 대로 실패했고, 구현 뒤 전체 관리자/AI 모의 테스트는 15/15 통과했다. `node --check` 3개 브라우저 JS 파일과 `git diff --check`도 통과했다. Node의 TS-module-type 경고는 남았다.
 - 사용자의 별도 승인 후 `content-admin` 한 개만 Supabase production에 배포했다. CLI는 `Deployed Functions`를 반환했고, 읽기 전용 `functions list`에서 `content-admin`이 `ACTIVE`, version `108`로 확인됐다. DB migration과 운영 데이터 변경은 없었다. Docker는 실행 중이 아니었지만 CLI 배포는 성공했다.
 - 커밋 `d2bd0a1`을 `main`에 push한 뒤 GitHub Actions `Deploy GitHub Pages` run `48689303043`가 `completed / success`로 끝났다. 이 push에는 프론트엔드 파일 변경이 없었으므로 페이지 콘텐츠 동작은 바뀌지 않았다.
+- 인증 토큰·scheduler secret을 넣지 않은 무해한 POST로 배포 Edge Function의 서버 측 경계를 확인했다. `content-admin`은 `403 로그인 필요`, `publish-scheduled`와 `beta-bot-runner`는 각각 `401 unauthorized`를 반환했다. 권한 없는 요청에 회원 조회·AI 호출·게시 작업이 실행되지 않았다. 이는 비관리자 사용자 계정별 역할·세부 RLS까지 증명하지는 않는다.
 - 실제 연결 오류 문구를 확인하려면 관리자 인증 후 `저장된 정보 테스트`를 실행해야 하지만 실제 OpenRouter 요청이 발생하므로 비용·한도 사용 승인 전에는 실행하지 않았다. 모델 벤치마크, 모든 관리자 메뉴의 쓰기/권한/반응형 런타임 점검은 계속 미완료다.
