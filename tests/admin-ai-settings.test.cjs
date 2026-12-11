@@ -344,12 +344,13 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /<option value="30" selected>최근 30일<\/option>/);
   assert.match(apiSettings, /<option value="90">최근 90일<\/option>/);
   assert.match(apiSettings, /실제 호출 시도별/);
+  assert.match(automation, /추정 비용은 공개 단가 기준이며 실제 청구액은 계정 요금제·무료 할당량에 따라 다를 수 있습니다/);
   assert.match(apiSettings, /마지막 확인/);
   assert.match(apiSettings, /운영 설정 ON/);
   assert.match(apiSettings, /연결 테스트 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=admin-ai-runtime-state-20261211/);
+  assert.match(indexHtml, /content-automation\.js\?v=admin-ai-cost-estimate-20261211/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {

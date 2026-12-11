@@ -352,4 +352,11 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 - Supabase SQL Editor에서 개인정보 없이 집계만 조회한 결과 `admin_audit_log` 16건, `content_audit` 371건이었다. 관리자 화면은 원천별 200건을 제한해 216건만 합쳐 보여주며 경고를 띄웠지만, 지난 기록을 탐색할 기간 필터나 더 보기 기능은 없었다.
 - 두 원천의 안전 조회 상한을 각각 1,000건으로 높이고, 화면에서 원천별 한도와 총 2,000건을 명시하도록 수정했다. 현재 저장된 387건이 모두 메뉴 및 내보내기에 포함되도록 하는 변경이며, 운영 DB에는 쓰지 않았다. 1,000건 초과 시 기존 경고는 유지된다.
-- 회귀 테스트는 기존 200건 상한 및 이전 캐시 키, 혼동을 부르는 경고 문구에서 실패하고 수정 후 통과했다. 전체 `node --test tests/*.test.cjs` 52/52, `node --check app.js admin-operations.js content-automation.js`, `git diff --check` 통과. 라이브 화면은 아직 이전 스크립트(최근 200건/최대 400건)를 표시했다. 코드가 커밋되지 않아 배포되지 않은 원인을 확인했으며, Pages 배포 후 387건과 새 안내가 반영되는지 검증해야 한다.
+- 회귀 테스트는 기존 200건 상한 및 이전 캐시 키, 혼동을 부르는 경고 문구에서 실패하고 수정 후 통과했다. 전체 `node --test tests/*.test.cjs` 52/52, `node --check app.js admin-operations.js content-automation.js`, `git diff --check` 통과. 커밋 `6988fd7`을 `main`에 푸시했고 Pages 실행 `48744149586`이 성공했다. 공개 사이트 HTML과 스크립트가 HTTP 200으로 응답하며 새 캐시 버전, 원천별 1,000행 상한, 최대 2,000건 문구와 새 잘림 경고를 제공하고, 구 400건 문구는 더 이상 없다. 로그인 관리자 화면에서 새 배포의 실제 합계 387건 렌더링은 브라우저 연결 문제로 아직 확인하지 못했다.
+
+## AI 비용 표시의 계정 요금제 한정 — 2026-12-11
+
+- 관리자 사용 현황의 `추정 비용(USD)`은 공급자가 반환한 토큰·사용량에 공개 단가를 적용한 계산치다. 운영 계정의 무료 잔량, 요금제, 크레딧을 읽지 않으므로 청구액으로 해석하면 안 된다. 실제 계정 청구 내역은 공급자 콘솔에서 확인해야 한다.
+- 공식 문서 조회(2026-12-11): Groq `openai/gpt-oss-120b`의 공개 Developer 단가는 입력 $0.15/1M 토큰, 출력 $0.60/1M 토큰이며 Free tier에는 별도 제한이 있다. Cloudflare Workers AI는 하루 10,000 Neurons 무료 할당량, Paid 플랜에서 초과분 $0.011/1,000 Neurons로 안내한다. OpenRouter의 `:free` 모델은 계정 기준 분당 20회·일 50회 한도이며 실패 요청도 일일 한도에 포함된다. Google Gemini API 표준 무료 tier는 제공되지만 무료 요청 입력은 제품 개선에 사용될 수 있다고 표기한다.
+- 앱에 저장된 계정이 어느 요금제인지, 실제 과금/크레딧이 있었는지는 비밀값을 읽지 않고 앱만으로 확정할 수 없다. 현재 AI 로그의 비용 칸도 청구 원장과 대조되지 않은 추정치다. 이 차이를 관리 화면의 사용량 설명에 추가했다.
+- 참고: [Groq GPT-OSS 120B 가격](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Cloudflare Workers AI 가격](https://developers.cloudflare.com/workers-ai/platform/pricing/), [OpenRouter 가격·무료 호출 한도](https://openrouter.ai/pricing), [Gemini API 가격](https://ai.google.dev/gemini-api/docs/pricing).
