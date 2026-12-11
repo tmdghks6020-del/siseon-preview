@@ -17,7 +17,7 @@
 
 ## 준비된 migration과 관리자 화면 변경
 
-- 적용할 SQL은 `supabase/migrations/202612110003_admin_moderate_report.sql`이다. 이전 초안 SQL 블록은 대체되었으며 적용 대상이 아니다.
+- 적용할 SQL은 `supabase/migrations/202612110003_admin_moderate_post.sql`이다. 이전 초안 SQL 블록은 대체되었으며 적용 대상이 아니다.
 - `public.admin_moderate_post(text,uuid,text,text,uuid)`는 기본 `security invoker`로 실행되고, `auth.uid()`와 `public.is_siseon_admin()`을 먼저 검사한다. 허용된 조치 4종, 신고 상태·대상 일치, 처리 사유 길이를 검증한다. 신고함에서 호출할 때 신고 UUID를 전달하고 일반 게시글 관리에서는 `NULL`을 전달한다. 서비스 역할을 사용하지 않고 실행 권한은 `authenticated`로만 부여한다.
 - 하나의 Postgres 함수 호출 안에서 대상 글 상태, 신고 상태·검토자·시각, 관리자 감사 기록을 기록한다. 어느 단계에서 예외가 나면 함수 호출의 트랜잭션 전체가 롤백된다.
 - 관리자 화면의 로컬 코드는 신고 조치와 일반 게시글 숨김·복구 모두 RPC 응답을 받은 뒤에만 화면 상태를 바꾼다. RPC 실패/응답 유실 때 확인 후 새로고침하도록 안내한다. 여러 신고가 같은 글을 가리키면 글 상태 표시는 함께 갱신하며 신고 상태는 선택한 신고만 바꾼다. 미처리 신고가 있는 게시글 관리 메뉴는 별도 조치를 제공하지 않고 신고함으로 연결한다. RPC 안에서 감사 행을 넣으므로 별도 클라이언트 감사 요청은 중복 실행하지 않는다.

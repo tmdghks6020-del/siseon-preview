@@ -94,5 +94,5 @@ where table_schema = 'supabase_migrations'
 -- select version, name
 -- from supabase_migrations.schema_migrations
 -- where version = '202612110003'
---    or name like '%admin_moderate_report%'
+--    or name like '%admin_moderate_post%'
 -- order by version;

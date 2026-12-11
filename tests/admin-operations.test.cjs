@@ -7,7 +7,7 @@ const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
 const contentAuditMigration = require('node:fs').existsSync(contentAuditMigrationPath) ? readFileSync(contentAuditMigrationPath, 'utf8') : '';
-const reportModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110003_admin_moderate_report.sql');
+const reportModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110003_admin_moderate_post.sql');
 const reportModerationMigration = require('node:fs').existsSync(reportModerationMigrationPath) ? readFileSync(reportModerationMigrationPath, 'utf8') : '';
 
 test('failed server save leaves local state and audit untouched', async () => {
