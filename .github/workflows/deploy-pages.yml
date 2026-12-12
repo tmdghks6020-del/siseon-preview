@@ -22,6 +22,17 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run regression and syntax checks
+        run: |
+          node --test tests/*.test.cjs
+          node --check app.js
+          node --check admin-operations.js
+          node --check content-automation.js
+          git diff --check
       - name: Generate sitemap, robots file, and approved topic pages
         run: node scripts/generate-seo-files.mjs
       - name: Configure GitHub Pages
