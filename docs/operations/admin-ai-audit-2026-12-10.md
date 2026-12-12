@@ -666,3 +666,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - `publishing_jobs`의 status/platform 집계는 Facebook published 11건(최종 갱신 12/04), Instagram published 7건(최종 갱신 12/04), failed 1건(11/28)이었다. due인데 미처리된 예약은 0건이었다. 제목, 링크, external post ID, failure 원문은 열지 않았다.
 - `siseon-publish-scheduled-content` cron은 5분 주기 활성이고 최근 7일 2,016회 모두 scheduler-level succeeded, 최신 실행 07:55 UTC다. 이 함수는 대상 job이 있을 때 Meta API를 호출하므로, 현재 queued/retry와 due job이 없는 실행은 외부 연결 성공 검증이 아니다. 운영 SNS 게시 호출이나 실제 연결 테스트는 수행하지 않았다.
 - 실제 Meta 권한 검증은 저장된 정보 테스트 요청이 필요하고 현재 마지막 시험이 오래됐다. 이 테스트는 게시하지 않아야 하지만 토큰/계정 API에 요청을 보내므로, 자동화된 게시 가능 상태를 확인하려면 운영자가 admin API 설정에서 `Facebook/Instagram 저장된 정보 테스트`를 실행해야 한다. 그 전까지는 외부 발행 연결 상태를 `미검증`으로 분류한다.
+
+## 공지 직접 쓰기 권한 승인 후 운영 검증 — 2026-12-12 08:03 UTC
+
+- 사용자가 승인한 `20261212061920_lock_announcement_writes_to_rpc`는 운영 migration history에 이미 기록되어 있었다. 재적용하지 않았다.
+- Supabase catalog에서 `announcements`의 anon/authenticated SELECT 권한은 유지되고 INSERT/UPDATE/DELETE 권한은 anon/authenticated에 부여되지 않음을 확인했다. `admin_manage_announcement` EXECUTE는 authenticated만 보유한다.
+- synthetic non-admin authenticated JWT로 트랜잭션 안에서 RLS를 확인하고 ROLLBACK했다. 비관리자 판정은 false였고, 공개 공지 5건만 보이며 미게시 공지·신고·문의·제휴 문의·admin/content audit·AI usage는 각각 0건 보였다. 실제 데이터 행의 본문은 조회하지 않았고 변경하지 않았다.
+- 현재 체크아웃에서 `node --test tests/*.test.cjs`는 79/79 통과했다. 이 SQL 역할 시뮬레이션은 DB RLS의 런타임 증거지만, 실제 관리자 로그인 브라우저에서 공지 생성·수정·게시 성공 경로를 검증한 것은 아니다. 그 브라우저 CRUD 및 관리자 UI 검증은 계속 미완료다.
