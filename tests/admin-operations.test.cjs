@@ -125,7 +125,7 @@ test('announcement writes use the atomic audited RPC and reject stale versions',
   const actions = app.slice(app.indexOf("const announcementAction = event.target.closest('[data-announcement-action]')"), app.indexOf("const pageButton = event.target.closest('[data-admin-page]')"));
   const submitStart = app.indexOf("if (event.target.id !== 'announcementEditor')");
   const submit = app.slice(submitStart, app.indexOf("document.querySelector('#reviewQueueList').addEventListener('click'", submitStart));
-  const migration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212070000_admin_manage_announcement.sql'), 'utf8');
+  const migration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212055336_admin_manage_announcement.sql'), 'utf8');
   const permissionMigration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212070100_lock_announcement_writes_to_rpc.sql'), 'utf8');
   assert.match(actions, /rpc\('admin_manage_announcement'/);
   assert.match(actions, /p_expected_updated_at: item\.updatedAt/);
@@ -407,7 +407,7 @@ test('temporary topic hiding preserves data, blocks member access, and supports 
 });
 
 test('topic lifecycle state changes use one audited database transaction', () => {
-  const migration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212070200_atomic_topic_lifecycle_actions.sql'), 'utf8');
+  const migration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212055350_atomic_topic_lifecycle_actions.sql'), 'utf8');
   const handler = readFileSync(path.resolve(__dirname, '../supabase/functions/content-admin/index.ts'), 'utf8');
   assert.match(migration, /create or replace function public\.admin_manage_topic_lifecycle/i);
   assert.match(migration, /for update/i);

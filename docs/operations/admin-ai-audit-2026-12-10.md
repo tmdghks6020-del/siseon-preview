@@ -537,13 +537,14 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - OpenRouter `:free`는 현재 20 RPM·50 RPD이고, 계정에 $10 크레딧 구매 시 일일 1,000건으로 증가하며 실패도 하루 한도에 포함된다. [OpenRouter 무료 모델 한도](https://openrouter.ai/collections/free-models/). OpenRouter는 자체 입력·출력을 학습에 쓰지 않는다고 하지만, 입력은 선택 모델 제공자에게 전달되고 provider별 보존·학습 정책은 다를 수 있다. 따라서 댓글 검수 경로의 식별자 마스킹은 충분하지 않으며 민감한 회원 콘텐츠를 보낼 때는 전송 최소화와 모델/provider별 정책 확인이 필요하다. [OpenRouter 개인정보 안내](https://openrouter.ai/privacy)
 - 벤치마크는 공급자·모델마다 1개의 합성 요청인 탐색 표본이며, 한국어 사실성·균형성·schema·실서비스 latency를 통계적으로 입증하지 않는다. 현재 확인 결과는 적절한 후보를 가리는 데만 쓰고, 품질 우승 모델을 확정하거나 운영 라우팅의 안전성을 주장하는 근거로 쓰지 않는다.
 
-## 관리자 공지 저장과 감사의 원자성 — DB 적용, Pages 배포 검증 대기
+## 관리자 공지 저장과 감사의 원자성 — DB·Edge 적용, Pages CI 복구 대기
 
 - 최신 공지 schema/RLS를 읽기 전용 확인했다. `announcements`는 6행이며 `updated_at`이 있고 authenticated 관리자에게만 쓰기 정책이 있다. 기존 브라우저는 공지 insert/update/delete 뒤에 `admin_audit_log`를 별도 요청하므로 본문 변경 성공과 감사 저장 실패가 동시에 발생할 수 있다.
-- 초안 `20261212070000_admin_manage_announcement.sql`은 authenticated 관리자 역할을 함수 안에서 재확인하고 공지 create/update/publish toggle/pin toggle/delete와 audit insert를 단일 트랜잭션으로 묶는다. edit/delete/toggle은 요청 당시 `updated_at`을 비교해 동시 편집에 따른 조용한 덮어쓰기를 막는다. 두 번째 `20261212070100_lock_announcement_writes_to_rpc.sql`은 새 UI 배포 후에만 직접 테이블 DML 권한을 회수한다. 공개 SELECT 권한은 건드리지 않는다.
+- `20261212055336_admin_manage_announcement.sql`은 authenticated 관리자 역할을 함수 안에서 재확인하고 공지 create/update/publish toggle/pin toggle/delete와 audit insert를 단일 트랜잭션으로 묶는다. edit/delete/toggle은 요청 당시 `updated_at`을 비교해 동시 편집에 따른 조용한 덮어쓰기를 막는다. 두 번째 `20261212070100_lock_announcement_writes_to_rpc.sql`은 새 UI 배포 후에만 직접 테이블 DML 권한을 회수한다. 공개 SELECT 권한은 건드리지 않는다.
 - 사용자가 70000 및 70200 적용과 관련 배포를 승인했다. `admin_manage_announcement`는 migration history `20261212055336`으로 적용됐고 `admin_manage_topic_lifecycle`은 `20261212055350`으로 적용됐다. 두 migration은 DB 함수를 추가했으며 기존 콘텐츠 행은 직접 바꾸지 않았다. 함수 권한 조회에서 공지 RPC는 authenticated만 실행 가능, 안건 lifecycle RPC는 service_role만 실행 가능하고 anon 실행은 둘 다 거부됨을 확인했다.
-- `content-admin` v113을 배포했다. 최신 function inventory에서 ACTIVE/v113을 확인했다. 첫 업로드는 파일 전달이 잘려 번들 오류로 거절됐고 활성 버전은 그대로였으며, 전체 소스를 다시 전달한 두 번째 배포가 성공했다. 운영 UI에서는 아직 Pages 배포 및 실제 호출 경계 확인이 남아 있다.
+- `content-admin` v113을 배포했다. 최신 function inventory에서 ACTIVE/v113을 확인했다. 첫 업로드는 파일 전달이 잘려 번들 오류로 거절됐고 활성 버전은 그대로였으며, 전체 소스를 다시 전달한 두 번째 배포가 성공했다. 실제 Edge 호출에서 공개 `topics-public`은 HTTP 200·22건, 무인증 `topics-list`는 HTTP 403이었다.
 - 로컬 회귀 테스트 70/70 통과, JS syntax 및 `git diff --check` 통과. RPC의 관리자 성공 경로와 동시 편집/삭제 runtime 검증은 아직 하지 않았다. rollback은 Pages를 구버전으로 되돌리고 Edge Function을 이전 코드로 재배포한 뒤, 해당 함수를 제거하는 순서이며 콘텐츠 행은 보존된다.
+- GitHub commit `8aa4f21`은 원격 `main`에 push됐지만 Pages Actions run `48939155715`가 `Run regression and syntax checks` 단계에서 실패해 배포 job이 skip됐다. 실제 홈페이지는 HTTP 200이지만 이전 cache key `reversible-topic-hide-20261212`를 제공한다. Actions 로그 상세 조회는 이 대화의 GitHub 연결에 scope가 기록되지 않아 막혀 있으며, 로컬 credential manager에서 토큰을 추출해 우회하는 방법은 보안 검토에서 거부됐다. 사용자는 GitHub를 Actions 읽기 권한으로 재연결했다고 답했으나 재조회 결과 scope가 여전히 비어 있어 연결 화면에서 다시 확인해야 한다.
 - `20261212070100_lock_announcement_writes_to_rpc.sql`은 아직 적용하지 않았다. UI를 먼저 배포·검증하고 직접 DML 권한 회수는 별도 승인받는다.
 
 ## 안건 상태 변경의 감사 원자성 — DB 적용·Edge Function 배포, Pages 검증 대기
@@ -554,6 +555,6 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - `topics-manage` 보관/삭제: approved → archived/deleted update 뒤 audit insert. update 이후 audit 실패는 공개 상태 변경을 되돌리지 않았다. 같은 action의 임시 숨김/복구는 `admin_set_topic_visibility` RPC에서 이미 원자 처리된다.
 - `content-admin`의 예약 작업: 만료 자동 보관 후 감사 insert 오류를 무시했고, 예약 공개도 상태 변경과 감사 insert를 나눠 실행했다.
 - 수동 안건 생성은 후보 insert와 audit insert가 별도이며, audit 오류 때 후보 delete를 보상 시도하지만 그 delete 오류는 확인하지 않는다. 편집 저장(`topics-save`)도 별도의 편집 이력을 기록하지 않는다.
-- **수정 초안:** `20261212070200_atomic_topic_lifecycle_actions.sql`의 `admin_manage_topic_lifecycle` RPC에 거절·즉시 공개·보관·삭제·만료 보관·예약 공개와 감사 insert를 단일 트랜잭션으로 묶었다. 동일 행 잠금, 관리자 actor 확인, 서버 전용 실행 권한과 경쟁하는 승인·예약 공개를 위한 advisory lock을 포함한다. `content-admin` route와 scheduler가 이 RPC를 사용하도록 로컬 수정했다. 예약 승인(`admin_approve_topic`)과 이미 적용된 임시 숨김/복구 RPC는 기존 원자 경로를 유지한다.
-- **검증:** migration 70200은 운영 기록 `20261212055350`으로 적용됐고, `content-admin` v113에서 ACTIVE임을 확인했다. 회귀 테스트 70/70과 브라우저 JS 구문 검사, `git diff --check`가 통과했다. 함수 자체의 관리자 성공 경로와 실제 예약 만료 처리는 운영 데이터 변경을 수반하므로 실행하지 않았다. Pages 자동 배포와 보호 경계 테스트가 남아 있다.
-- 사용자가 70000·70200 적용과 Pages/Edge Function 배포를 승인했다. 코드 커밋/Pages 배포 후 공개 읽기, 익명 차단, 관리자 기능의 읽기 경계를 확인한다. 관리자로 실제 공지 저장이나 투표 상태를 변경하는 동작은 별도 검증 대상이며, 승인 없이 fixture/운영 데이터를 만들지 않는다.
+- **적용:** `20261212055350_atomic_topic_lifecycle_actions.sql`의 `admin_manage_topic_lifecycle` RPC에 거절·즉시 공개·보관·삭제·만료 보관·예약 공개와 감사 insert를 단일 트랜잭션으로 묶었다. 동일 행 잠금, 관리자 actor 확인, service_role 전용 실행 권한과 경쟁하는 예약 공개용 advisory lock을 포함한다. `content-admin` route와 scheduler가 이 RPC를 사용한다. 예약 승인(`admin_approve_topic`)과 이미 적용된 임시 숨김/복구 RPC는 기존 원자 경로를 유지한다.
+- **검증:** migration은 운영 기록 `20261212055350`으로 적용됐고, `content-admin` v113에서 ACTIVE임을 확인했다. 회귀 테스트 70/70과 JS 구문 검사, `git diff --check`가 통과했다. 실제 Edge 공개 조회는 200·22건, 무인증 관리자 목록은 403이다. 함수의 관리자 성공 경로와 실제 예약 만료 처리는 운영 데이터를 바꾸므로 실행하지 않았다. Pages는 Actions 실패로 새 UI를 제공하지 않는다.
+- 사용자가 70000·70200 적용과 Pages/Edge Function 배포를 승인했다. Edge 배포는 완료됐지만 GitHub commit `8aa4f21`의 Pages CI가 실패했고 원격 로그 세부 내용은 Actions scope가 반영될 때까지 조회할 수 없다. 관리자로 실제 공지 저장이나 투표 상태를 변경하는 동작은 별도 검증 대상이며, 승인 없이 fixture/운영 데이터를 만들지 않는다.

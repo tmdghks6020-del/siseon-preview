@@ -26,13 +26,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run regression and syntax checks
+      - name: Run regression tests
+        run: node --test tests/*.test.cjs
+      - name: Check browser JavaScript syntax
         run: |
-          node --test tests/*.test.cjs
           node --check app.js
           node --check admin-operations.js
           node --check content-automation.js
-          git diff --check
+      - name: Check patch whitespace
+        run: git diff --check
       - name: Generate sitemap, robots file, and approved topic pages
         run: node scripts/generate-seo-files.mjs
       - name: Configure GitHub Pages
