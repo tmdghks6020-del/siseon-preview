@@ -21,8 +21,8 @@
 | 홍보/SNS/네이버 글 | `generate` → v111부터 Groq → OpenRouter; 생성물은 검토 필요 상태 | Groq Free 한도 내 무과금, Developer tier이면 과금될 수 있음. 실제 외부 발행은 별도 승인·예약 경로 | 공개 투표 제목, 요약, 사실, 양측 의견, 출처 링크 전송. 출처는 프롬프트 입력자료이지 Groq/OpenRouter의 브라우저 검색이 아님 |
 | 이미지 생성 | 운영 `generateSocialImage`는 OpenAI 이미지 API. 별도 관리자 역할시험은 OpenAI 설정 모델, Gemini `gemini-3.1-flash-lite-image`, OpenRouter `google/gemini-2.5-flash-image`, Cloudflare `@cf/black-forest-labs/flux-1-schnell` | 운영 OpenAI 경로는 유료. 모델은 설정값에 따라 달라지며 현재 fallback은 `gpt-image-1-mini` 또는 `gpt-image-2.5-flare`. 이미지별 비용은 크기·품질·입력에 따라 변함. 역할 시험 공급자도 무료가 보장되지 않음 | 프롬프트와 생성 이미지가 공급자에 전달됨. 운영 시안은 공개 Supabase Storage에 업로드될 수 있지만 역할 시험 이미지는 임시 반환이며 서버 저장하지 않음 |
 | 이미지 검수 | 운영 `reviewSocialImage`: Gemini `gemini-3.5-flash-lite` → 실패 시 유료 OpenAI `gpt-6-luna`. 별도 역할시험은 Gemini Flash-Lite, OpenAI GPT-6 Luna, Groq `qwen/qwen3.8-27b`, OpenRouter `nvidia/nemotron-3.5-super-vl:free`, Cloudflare `@cf/meta/llama-3.2-11b-vision-instruct`; EXAONE 미지원 | Gemini 무료 사용량은 제한되고 paid tier 초과는 비용 발생; 운영 fallback OpenAI는 유료. 역할 비교도 실제 API 요청이며 각 공급자의 계정 tier·무료 한도 적용 | 운영 검수는 이미지를 함수에서 내려받아 안건 텍스트와 함께 외부 전송. 역할 시험은 선택 이미지 원본을 각 모델로 보냄. 사용자 업로드 이미지인지 사회관계망 시안인지 경로별로 다름 |
-| 베타 AI 계정 글·댓글·제안 생성 | `beta-bot-runner` cron → **Groq GPT-OSS 120B → OpenRouter Nemotron Ultra** (2026-12-12 v15 배포) | 사용자가 OpenAI 이외 공급자는 무료 tier를 쓴다고 확인. Groq Free 한도 내 무과금이며 초과 요청은 거부; 실제 계정 tier는 콘솔 미확인. 운영 계측상 Groq 5/6 성공, OpenRouter 0/6 성공 | 안건 공개 정보와 최근 봇 글 제목을 외부 AI에 보낸 뒤 공개 계정 글·댓글·제안을 예약 생성. 순서 변경 뒤 실제 예약 생성은 아직 기다리고 있으며, 생성 결과·지연 개선은 후속 계측 필요 |
-| 연결 테스트/모델 비교 | API settings `integration-test`, `ai-fallback-test`, `ai-api-test.html` → 실제 API 요청 | “테스트”는 모의 검증이 아님. OpenAI 연결 테스트는 저품질 이미지 1장을 실제 생성. 대체 경로 테스트는 OpenRouter/Groq 호출. 역할 비교의 OpenAI/Groq/Cloudflare/Gemini 등도 실제 요청 | 입력 텍스트·선택 이미지가 제공자에 전송됨. 사용량/요금·무료 할당량을 소모할 수 있음. 승인받지 않아 실행하지 않음 |
+| 베타 AI 계정 글·댓글·제안 생성 | `beta-bot-runner` cron → **Groq GPT-OSS 120B → OpenRouter Nemotron Ultra** (v15 ACTIVE) | 사용자가 OpenAI 이외 공급자는 무료 tier를 쓴다고 확인. Groq Free 한도 내 무과금이며 초과 요청은 거부; 실제 계정 tier는 콘솔 미확인. 최근 48시간은 Groq 8회 중 7회 성공·1회 실패, OpenRouter 6/6 실패(평균 28.0초). 우선순위 배포 후 Groq primary 경로는 2/2 성공(평균 약 5.18초)으로 초기 표본만 존재 | 안건 공개 정보와 최근 봇 글 제목을 외부 AI에 보내 예약 콘텐츠를 생성한다. telemetry의 Groq `$0.021839` 합계는 공개 Developer 단가로 계산한 추정치이며, 실제 무료 tier 청구액은 아니다. 계정 console 미확인 |
+| 연결 테스트/모델 비교 | API settings `integration-test`, `ai-fallback-test`, `ai-api-test.html` → 실제 API 요청 | “테스트”는 모의 검증이 아님. OpenAI 연결 테스트는 저품질 이미지 1장을 실제 생성. 대체 경로 테스트는 OpenRouter/Groq 호출. 역할 비교는 실제 요청 | 12/11 사용자 승인을 받아 합성 topic-selection 입력으로 OpenAI/Gemini/Groq/OpenRouter/Cloudflare 모델을 각각 1회 실행했다. 결과와 한계는 [AI 역할 모델 비교](ai-model-comparison-2026-12-11.md)에 기록했다. OpenAI 인증 401, OpenRouter 출력 잘림, 공급자 실제 청구액은 미확인이다. 이미지 역할 비교는 추가로 실행하지 않았다 |
 
 ### API 역할시험 모델과 운영 라우트의 구분
 
@@ -634,3 +634,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - catalog 집계는 위의 18개 `admin_` 함수 결과를 참조한다. 서비스 전용 함수는 함수 ACL만으로 Edge Function의 인증 호출자도 증명되지 않으므로, `content-admin` 자체 `requireAdmin()`와 actor-role 검사 경로를 함께 보아야 한다. 실제 role별 실행 테스트는 하지 않았다.
 - 2026-12-12 07:44 UTC 현재 Pages run `48948466416`은 success다. `https://siseontalk.com/?verify=69460dd`는 HTTP 200이며 최신 운영 안내 문구를 포함하고 이전 “신고 조치 ... 부분 실패” 문구는 포함하지 않는다. 같은 HTML에서 문의·제휴 cursor cache key도 확인했다.
 - 같은 날짜에 쌓인 과거 메뉴 표는 당시 상태 기록으로 표시하고, 최신 메뉴 상태 표와 후속 section을 현행으로 명시했다. 따라서 완료된 공지 원자 저장, 문의/제휴 cursor, 탈퇴 보존 점검을 오래된 pending 상태로 오인하지 않도록 했다.
+
+## 운영 AI telemetry 우선순위 변경 후 초기 성과 — 2026-12-12 07:46 UTC
+
+- 운영 `ai_usage_events`를 48시간 단위로 provider/model/task별 집계했다. beta bot은 총 Groq 8회 중 7회 성공, 1회 실패(평균 6.06초), OpenRouter 6회 모두 실패(평균 28.01초)였다. 이 Groq 기록 중 6회는 OpenRouter 우선이던 이전 호출의 fallback이다.
+- Groq 우선 배포 뒤 primary 호출은 12/12 03:00 UTC 1회, 07:00 UTC 1회로 2회 모두 성공했다. 각 4.994초, 5.367초(평균 약 5.18초)다. 이는 안정성 개선의 초기 표본이며 충분한 기간·품질 비교는 아니다. 자동 승인/공개 정책을 변경하지 않았다.
+- 8회 beta bot Groq telemetry의 공개 요율 기준 비용 추정 합계는 `$0.021839`다. 이는 사용자가 설명한 무료 tier/할당량을 반영하지 않으므로 실제 청구액은 `$0`일 수도 있고, tier가 다르면 실제와 차이가 날 수 있다. 관리자 UI에는 공개 단가 기반 추정 및 계정 무료량 미반영 안내가 이미 표시된다. 별도 provider 호출이나 계정 청구 조회는 하지 않았다.
+- 합성 role-selection telemetry의 표본은 OpenAI 401 실패, OpenRouter 1회 출력 잘림, Gemini/Groq/Cloudflare 각 1회 성공이다. 콘텐츠 품질 순위로 판단하지 않는다. 자세한 출력 평가는 [별도 비교 기록](ai-model-comparison-2026-12-11.md)을 참조한다.
