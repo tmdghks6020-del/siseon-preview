@@ -19,6 +19,10 @@
 
 가격·기능은 2026-12-12에 확인한 Supabase 공식 문서 기준이다. [Pricing](https://supabase.com/pricing), [PITR pricing](https://supabase.com/docs/guides/platform/manage-your-usage/point-in-time-recovery)
 
+### 사용자 선택
+
+2026-12-12 사용자는 **A · Free 유지, 수동 백업 절차 준비**를 선택했다. Pro/PITR 업그레이드는 진행하지 않는다. 실제 DB dump와 Storage 파일 복사에는 개인정보·운영 데이터가 포함될 수 있으므로, 사용자가 암호화된 보관 위치·접근 담당자·보존 기간을 정하고 실행을 별도로 승인하기 전에는 생성하지 않는다.
+
 ## Free 플랜을 유지할 때의 수동 DB export 예시
 
 명령은 사용자가 Supabase CLI와 Docker를 설치하고, 본인 컴퓨터에서 인증한 뒤 직접 실행한다. 데이터 dump 파일은 production 데이터가 포함될 수 있으므로 저장소에 추가하거나 일반 GitHub artifact에 올리지 않는다. 암호화된 외부 목적지와 접근 권한·보존 기간을 먼저 정한다.

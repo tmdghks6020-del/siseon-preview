@@ -730,3 +730,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - Supabase CLI가 이 실행 환경에 없어 명령 검증 및 실제 logical dump를 할 수 없었다. Free 유지 시 backup destination, 암호화, 주기/보존, owner, RPO/RTO 결정이 필요하다. Pro 일일 backup 또는 PITR은 비용이 수반되어 동의 전 변경하지 않는다.
 - 공식 backup/CLI/Storage 문서는 runbook에 연결했다. 현재 준비도는 미완료이며, 복구 rehearsal 증거는 없다.
 - Storage 메타데이터는 bucket 1개·object 138개·합산 약 25.1 MiB임을 aggregate로 확인했다. 파일명·경로·내용은 열지 않았다. 따라서 DB export만으로는 실제 현재 파일이 백업되지 않으며 별도 Storage copy 단계가 필요하다.
+
+## 문의 답변 UI 문구와 백업 선택 반영 — 2026-12-12 08:35 UTC
+
+- 관리자 회원 문의 답변은 `user_inquiries.admin_note/answered_at` 저장 후 회원 마이페이지 문의 내역에서 노출된다. 이메일 전송 경로는 없다. 대화상자와 성공/실패 안내를 “답변 저장”으로 바꾸고 이메일이 전송되지 않음을 표시했다. 동작·DB 계약은 변경하지 않았으며 `app.js` 캐시 키를 갱신했다.
+- 사용자는 Supabase Free 유지 및 수동 백업 절차 준비(A)를 선택했다. Pro/PITR 구독 변경 없이 runbook에 이 결정을 반영했다. 현재 저장소용 CLI가 없어 실제 DB/Storage export는 하지 않았다. 실행 전에 암호화된 보관지·접근 담당자·보존 기간과 명시적 실행 승인이 필요하다.
+- `node --test tests/*.test.cjs`는 문의 문구 계약을 포함해 83/83 통과했다. 전체 browser JavaScript `node --check`와 `git diff --check`도 통과했다. 실제 관리자 세션 브라우저 확인은 로그인 세션 부재로 미완료다.
