@@ -543,3 +543,13 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 초안 `20261212070000_admin_manage_announcement.sql`은 authenticated 관리자 역할을 함수 안에서 재확인하고 공지 create/update/publish toggle/pin toggle/delete와 audit insert를 단일 트랜잭션으로 묶는다. edit/delete/toggle은 요청 당시 `updated_at`을 비교해 동시 편집에 따른 조용한 덮어쓰기를 막는다. 두 번째 `20261212070100_lock_announcement_writes_to_rpc.sql`은 새 UI 배포 후에만 직접 테이블 DML 권한을 회수한다. 공개 SELECT 권한은 건드리지 않는다.
 - 아직 어떤 production schema나 데이터도 변경하지 않았고 code도 배포하지 않았다. 70000 적용 전 rollback은 UI를 이전 버전으로 되돌린 뒤 함수를 drop하는 절차이며 데이터 변경은 없다. 새 UI 배포·검증 후 70100을 적용하는 절차를 분리해, 기존 화면이 RPC가 준비되기 전에 쓰기 권한을 잃는 상황을 막는다. 70100까지 적용했다면 authenticated DML grants를 먼저 복구하고 UI를 이전 버전으로 되돌린 뒤 함수를 drop한다. 두 번째 migration은 아직 승인받지 않았다.
 - 작업 트리 회귀 테스트 69/69 통과, JS syntax 및 `git diff --check` 통과. RPC의 실제 관리자 성공·실패, 동시 편집/삭제 runtime 검증은 아직 하지 않았다. 70000 production 적용 승인과 이후 70100 적용 승인이 필요하다.
+
+## 안건 상태 변경의 감사 원자성 — 후속 수정 범위 확인
+
+- 코드 경로를 추적한 결과 `admin_approve_topic` 예약 승인은 DB 함수 안에서 후보 상태·같은 묶음의 나머지 후보·`content_audit`를 하나의 트랜잭션으로 처리한다. 반면 아래 안건 상태 변경은 현재 앱/Edge Function에서 상태 쓰기 후 별도 감사 insert를 한다.
+- `topics-publish-now`: pending → approved/즉시 공개 update 뒤 `topic_published_immediately` 감사 insert. 감사 실패 시 안건은 이미 공개 상태로 남고 함수는 500을 반환할 수 있다.
+- `topics-review` 반려: pending → rejected update 뒤 `topic_rejected` 감사 insert. update와 audit 사이 실패 시 상태만 반려로 바뀔 수 있다.
+- `topics-manage` 보관/삭제: approved → archived/deleted update 뒤 audit insert. update 이후 audit 실패는 공개 상태 변경을 되돌리지 않는다. 같은 action의 임시 숨김/복구는 `admin_set_topic_visibility` RPC에 이미 원자 처리된다.
+- `topic-scheduler-tick` 만료 자동 보관: approved → archived update 후 `content_audit` insert 결과를 확인하지 않아 감사 실패가 성공 응답에서 누락될 수 있다.
+- 수동 안건 생성은 후보 insert와 audit insert가 별도이며, audit 오류 때 후보 delete를 보상 시도하지만 그 delete 오류는 확인하지 않는다. 편집 저장(`topics-save`)도 별도의 편집 이력을 기록하지 않는다.
+- **우선순위 높음:** 공개·마감·삭제 상태 전환과 감사기록을 통합하는 서버 RPC 경계가 필요하다. 상태 전환을 DB 트랜잭션으로 옮겨야 하므로 production migration 승인이 필요하며, 아직 초안이나 운영 변경은 만들지 않았다. 현재 관리자 UI를 누르거나 scheduler를 추가 실행하지 않았다.
