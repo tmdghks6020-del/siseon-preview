@@ -63,8 +63,8 @@
 | 대시보드 | 일부 수정·확장 필요 | 회원 총계는 exact count로 수정; 회원 목록은 최근 1,000행만 내려받음. 방문자 지표는 RPC 조회 실패 표시가 있으나 활동/업무 카운트는 각 화면 조회 제한 범위에 의존 | 중 |
 | 공지사항 | 대체로 정상 | Supabase 쓰기 후 오류 검사와 삭제 확인 존재. 수정 이력/버전 기능은 없음. `admin_audit_log` 기록은 비동기 별도 전송 | 낮음~중 |
 | 투표 관리 | 수정 필요 | 안건 관리 RPC와 결과 집계 경로가 있음. 위험한 보관/삭제는 별도 확인. 실제 버튼·RPC는 실행하지 않음. 게시/마감 상태 상한·빈 오류 UX 전수 런타임 검증 미완료 | 중 |
-| AI 안건 검토 | 일부 로컬 개선 / 배포 대기 | `topics-list`는 대기 100개 제한, 예약 100개 제한. 검토 대기·승인 이력 shadow state를 클라이언트 저장 및 `admin_site_state`에서 읽고 쓰던 코드 경로를 제거하고, 서버 `topic_candidates`와 공개/감사 데이터에 역할을 분리함. 승인된 정책에 따라 자동 후보 생성은 유지하고 자정 무작위 승인·예약 경로를 로컬 코드에서 제거함. 운영 배포·브라우저/DB 런타임 검증은 미완료 | **높음** |
-| API 설정/역할 테스트 | 로컬 변경 준비 / 운영 미검증 | 공급자 키는 서버 Vault RPC에서 관리. 로컬 코드에 사용량 요약 패널/API와 공급자별 시도 계측 초안을 추가했으나 migration·함수는 미배포라 운영 화면에서 동작하지 않음. 실제 호출·요금·성능·RLS는 미검증 | 중~높음 |
+| AI 안건 검토 | 수정됨 / 운영 배포 | `topics-list`는 대기 100개 제한, 예약 100개 제한. 검토 대기·승인 이력 shadow state를 제거하고 `topic_candidates` 및 감사 데이터를 기준으로 정리함. 자동 후보 생성은 관리자 승인 전 공개되지 않으며, 자동 승인은 중지됨. 새 되돌릴 수 있는 임시 숨김·복구 경로를 운영 적용했고, 라이브 공개 목록 제외와 감사 기록을 검증함. 관리자 브라우저에서 실제 복구 버튼을 누르는 검증은 미실행 | 중~높음 |
+| API 설정/역할 테스트 | 수정됨 / 운영 배포 | 공급자 키는 서버 Vault RPC에서 관리. 관리자 사용량 계측·집계가 운영에 반영되어 성공률·지연·토큰·가격 산정 가능 범위를 표시함. 모델 비교 버튼은 실제 API 호출이며 유료/무료 할당량을 소모할 수 있어 테스트 자체를 구분해 안내한다. 합성입력 벤치마크 1회는 기록됐으나 모델별 표본이 작아 운영 최적 모델을 확정할 수 없음 | 중~높음 |
 | 홍보 콘텐츠/예약 발행 | 부분 정상 | 초안은 검토 상태, 발행 예약 및 실패 재시도 경로 존재. 마지막 100개 콘텐츠와 작업만 조회. 외부 게시/삭제 기능은 코드에 있으나 실제 상태·Meta 권한은 미검증 | 높음 |
 | 지난 투표 보관함 | 수정 필요 | 앱의 기존 공개 보관 목록을 복제해 표시, 별도 검색/페이지 이동 없는 목록. 실제 결과·읽기전용 권한은 런타임 미검증 | 중 |
 | 이용자 주제 제안 | 수정됨/확인 필요 | Supabase 제안 조회, 반응 수 계산은 회원·반응 각각 최대 10,000행으로 상한. 이전엔 승인/반려 실패를 성공 처리할 수 있어 응답 검사·사유 저장을 수정함. 양쪽 문안에 개인정보가 섞일 때 외부 AI 전송 경계 불명확 | 중~높음 |
@@ -72,10 +72,10 @@
 | 회원 관리 | 일부 수정·확장 필요 | 회원 총계는 전체 COUNT로 수정했고 상태 필터를 DB 매핑(`정상/주의/7일 정지/탈퇴`)과 일치시킴. 검색·조치 가능한 명단은 최신 1,000행으로 제한. 신고 건수는 제한된 신고·게시글 조회 범위에 의존 | 중 |
 | 탈퇴 회원 관리 | 정책·운영 검토 | 관리자 전용 RPC, 한국 시간/최근 90일 및 30행 페이지. 탈퇴 사유 원문 표시. 보존 90일 정리 cron은 migration 코드에 있음. 실제 적용/권한·보존 이행 미확인 | 중~높음 |
 | 이슈 토론 글 | 수정 필요 | 게시글 최대 1,000행, 페이지 이동 없음. 게시글 숨김/복구는 서버 update 후 화면 반영하도록 순서를 수정. 신고와 글 상태를 한 번에 바꾸는 DB 원자 RPC는 없음 | 중~높음 |
-| 신고·게시글 | 수정 필요 | 신고 최대 1,000행, 페이지/중복 신고 집계 없음. 신고 원문이 실제 DB에서 표시되는데 과거 안내가 “시연/실제 회원 글 없음”이라 잘못되어 수정함. 게시글 변경과 신고 상태 변경은 별도 두 요청이라 두 번째 요청 실패 시 부분 반영 가능(보고 후 재시도 안내). DB 원자성은 운영 마이그레이션 승인 필요 | **높음** |
+| 신고·게시글 | 부분 수정됨 | 신고 최대 1,000행, 페이지/중복 신고 집계 없음. 실제 DB 신고 원문이 표시되므로 최소 열람이 필요하다. 게시글 조치와 신고 상태 변경·`admin_audit_log` 기록은 migration `20261212020102`의 원자 RPC로 처리하며 운영 적용을 확인했다. 목록 페이지네이션·신고 중복 집계 및 실제 관리자 브라우저의 각 조치 검증은 남아 있음 | 중~높음 |
 | 문의 접수 | 수정됨/정책 대기 | 최대 1,000건, 페이지 이동 없음. 상태/메모 저장 실패 후 성공 표시를 막도록 수정. 로그인 계정과 연결되지 않은 문의는 마이페이지로 답변 전달 불가 안내. 현재 답변은 이메일 발송이 아니라 회원 마이페이지 저장 | 중 |
 | 제휴 문의 | 수정됨 | 최대 1,000건, 페이지 이동 없음. 내부 검토 메모/상태 서버 저장 오류 확인 추가. 실제 이메일 회신·CRM 연결은 없음 | 중 |
-| 운영 기록 | 수정됨 / 운영 미검증 | `admin_audit_log`와 안건·콘텐츠 작업의 `content_audit`를 각 최신 200건씩 함께 조회해 최대 400건을 시간순 표시·내보내도록 로컬 수정. 어느 한 원천 조회가 실패하면 빈 기록으로 오인하지 않도록 오류 상태를 표시하고 내보내기를 막음. `content_audit` 테이블/RLS 생성 migration은 저장소에서 확인되지 않아 런타임 조회는 미검증. 비동기 감사 로그 쓰기의 원자성·실패 알림도 미해결 | 높음 |
+| 운영 기록 | 수정됨 / 부분 검증 | `admin_audit_log`와 안건·콘텐츠 작업의 `content_audit`를 원천별 최근 기록으로 조회하며 오류와 빈 상태를 구분하고 조회 실패 시 내보내기를 막는다. `content_audit` migration/RLS는 운영 적용됐고 관리자 읽기 정책을 확인했다. 신고·회원·임시 숨김 조치는 업무 변경과 감사가 RPC 안에서 원자 처리된다. 공지·문의·제휴 등 일부 CRUD는 업무 저장과 감사 기록이 두 요청이므로 저장 후 감사 실패 시 불일치 가능성이 남아 있음 | 중~높음 |
 
 ### 권한 경계 코드 검토
 
@@ -493,7 +493,7 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 ## 운영·저장소 migration lineage 차이 — staging 계획 제한 — 2026-12-12
 
-- Supabase 연결 도구의 production migration history는 적용 항목 38개, 현재 `main`의 `supabase/migrations`에는 35개 파일이다. 이름을 대조하면 같은 이름인데 version이 다른 항목 9개, production history에만 있는 이름 6개, 로컬 저장소에만 있는 이름 3개다. 대상 DB schema는 개인정보 없이 catalog·history만 대조했다.
+- 2026-12-12 재조회에서 Supabase production migration history는 적용 항목 39개, 현재 `main`의 `supabase/migrations`에는 36개 파일이다. 33개는 이름이 일치하며, 그중 9개는 migration version이 서로 다르다. production history에만 있는 migration은 `restore_public_announcement_read_access`, `admin_daily_site_traffic`, `protect_member_suggestion_candidates`, `suppress_source_collection_workflows`, `daily_visit_referrer_details`, `beta_bots_react_and_comment_on_peer_posts` 6개다. 로컬에만 있는 것은 초기 `poll_management_actions`, `topic_lifecycle`, `site_data_rls` 3개다. 대상 DB schema는 개인정보 없이 catalog·history만 대조했다.
 - 따라서 새 Supabase branch가 `main`의 로컬 migration 파일을 재실행하는 방식이라면, version 충돌·중복 DDL·production과 다른 schema 가능성이 있어 현재 상태 그대로는 안전한 fixture 환경으로 간주할 수 없다. 이 turn에서는 branch 가격만 문의했으며 생성 요청은 하지 않았다. 별도 staging 생성 전에 migration baseline/reconciliation과 재현 가능한 schema 초기화 절차를 먼저 마련해야 한다.
 - 실제 CRUD 검증은 계속 운영에서 쓰기 없이 제한한다. 작업 복구 후 production history 전체와 로컬 파일의 각 차이를 source별로 분류하고, 어떤 경우에도 운영 migration을 다시 적용하거나 기존 history를 임의 수정하지 않는다.
 
@@ -517,3 +517,13 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 승인된 대상 안건은 Pages 배포 성공 확인 후 `admin_set_topic_visibility(..., 'hide', ...)` RPC로 임시 숨김 처리했다. 사후 조회에서 상태 `hidden`, `hidden_at` 존재, 원래 게시·마감 시각 유지, 기존 투표 1건 유지, `topic_temporarily_hidden` 감사 행 1건을 확인했다. 기존 표·게시글을 삭제하거나 투표를 종료하지 않았다.
 - 커밋 `dd8e681`의 GitHub Actions run `48935260638`은 `completed / success`; `https://siseontalk.com/`은 HTTP 200이며 새 cache-bust 키를 제공했다. 라이브 `content-admin`의 `topics-public`는 HTTP 200·22개 안건을 반환했고 숨긴 대상은 포함하지 않았다. 인증 없는 `topics-list`는 HTTP 403으로 차단됐다.
 - 전체 테스트 `node --test tests/*.test.cjs`는 69/69 통과했으며 브라우저 JS 구문 검사와 `git diff --check`도 통과했다. 관리자 계정으로 실제 숨김 목록·복구 버튼을 클릭하는 브라우저 검증은 이번 실행에서 별도로 수행하지 않았다. UI 기능은 코드 회귀 테스트, 공개 경로 및 관리자 권한 경계로 확인했다.
+- 라이브 Edge Function 소스에서 `requireAdmin()` 다음에 분기되는 관리자 전용 action 30종에 publishable key만 넣은 무인증 POST를 각각 보냈다. 모두 HTTP 403이었으며 본문에 사용자 토큰, 회원 데이터, 쓰기 payload, 외부 AI 요청을 넣지 않았다. 이는 action-level 인증 경계를 확인하지만 관리자 역할별 RLS 동작을 대신하지는 않는다.
+- 전수 점검의 경계: 메뉴 15개의 코드 경로·데이터 원천·권한 조건은 소스 기준으로 대조했으나, 모든 메뉴의 저장/삭제/외부 발행 동작까지 라이브에서 실행한 것은 아니다. 이는 실제 회원·투표·문의·게시 데이터를 변경하거나 외부 API/게시 플랫폼을 호출할 수 있어 해당 동작별 승인 및 안전한 staging fixture 없이 검증했다고 주장할 수 없다. 현재 저장소 migration lineage도 production과 일치하지 않아 staging fixture를 안전하게 만들지 못했다.
+
+## 2026-12-12 이어서 확인한 관리자·AI 운영 범위
+
+- Supabase inventory를 재조회해 `content-admin` v112, `beta-bot-runner` v15, `publish-scheduled` v16이 모두 `ACTIVE`이고 기존 `verify_jwt=false` 설정임을 확인했다. `content-admin`의 application-level `requireAdmin()`은 유지되며, 그 뒤에서 분기되는 관리자 action 30종을 무인증 요청으로 각각 확인해 30/30 HTTP 403을 받았다. 공개 목록은 별도 경로로 200을 반환한다.
+- production migration 39개와 로컬 SQL 36개를 최신 도구 결과로 대조했다. 이름 일치 33개 중 version 차이 9개, 원격 전용 6개, 로컬 전용 초기 migration 3개다. 이 불일치 때문에 지금은 로컬 파일을 staging에 일괄 적용하거나 migration history를 수리하지 않는다. 별도 staging을 원한다면 먼저 migration baseline/reconciliation이 필요하다.
+- 공급자 공개 문서를 2026-12-12 다시 확인했다. Groq GPT-OSS 120B의 공개 Developer 단가는 입력 $0.33/백만 토큰, 출력 $0.71/백만 토큰이며 131,072 context다. Free 사용자는 별도 한도에서 요청이 실패할 수 있고 Developer tier 초과는 비용이 날 수 있으므로, 사용자가 말한 무료 tier를 운영 계정에서 확인하지 못한 이상 실제 비용 0으로 단정하지 않는다. [Groq 모델·가격](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Groq 제한](https://console.groq.com/docs/rate-limits)
+- OpenRouter `:free`는 현재 20 RPM·50 RPD이고, 계정에 $10 크레딧 구매 시 일일 1,000건으로 증가하며 실패도 하루 한도에 포함된다. [OpenRouter 무료 모델 한도](https://openrouter.ai/collections/free-models/). OpenRouter는 자체 입력·출력을 학습에 쓰지 않는다고 하지만, 입력은 선택 모델 제공자에게 전달되고 provider별 보존·학습 정책은 다를 수 있다. 따라서 댓글 검수 경로의 식별자 마스킹은 충분하지 않으며 민감한 회원 콘텐츠를 보낼 때는 전송 최소화와 모델/provider별 정책 확인이 필요하다. [OpenRouter 개인정보 안내](https://openrouter.ai/privacy)
+- 벤치마크는 공급자·모델마다 1개의 합성 요청인 탐색 표본이며, 한국어 사실성·균형성·schema·실서비스 latency를 통계적으로 입증하지 않는다. 현재 확인 결과는 적절한 후보를 가리는 데만 쓰고, 품질 우승 모델을 확정하거나 운영 라우팅의 안전성을 주장하는 근거로 쓰지 않는다.
