@@ -465,3 +465,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 관리자 AI 설정 설명, 실제 호출을 하는 fallback 시험 안내와 `ai-api-test.html`의 운영 경로 표기를 Groq → OpenRouter로 맞췄다. 프런트 캐시 키도 갱신했다.
 - 전체 `node --test tests/*.test.cjs`는 67/67 통과. Groq 우선 mock 경로에서 Groq의 스키마 실패 후 OpenRouter 성공과 fallback telemetry를 확인했다. `node --check app.js`, `admin-operations.js`, `content-automation.js`, `git diff --check`도 통과했다. Deno/TypeScript CLI가 없어 로컬 Edge Function compile은 확인할 수 없었고, 함수 배포가 성공했으며 원격 source를 확인했다.
 - 계정별 Groq 요금제·무료 한도는 읽지 않았다. 사용자는 비-OpenAI 공급자 무료 tier 사용을 확인했지만, 실제 공급자 dashboard 청구 상태는 별도다. Free tier 한도 초과 시 Groq 요청은 거부되어 OpenRouter 대체로 진행하고, Developer tier 계정이라면 Groq가 과금될 수 있다.
+
+## 최신 배포 후 확인 — 2026-12-12
+
+- 승인된 코드 commit `d42bcc77718e2200db0b5e4d0dac5c7da1c10b1a` 이후 Pages 배포 workflow `48929967624`가 성공했다. 현재 검증에서 GitHub Pages와 `https://siseontalk.com/`은 모두 HTTP 200이며, 두 홈페이지 응답 모두 새 `admin-groq-first-20261212` cache key를 제공했다. 캐시 버전이 붙은 `content-automation.js`는 Groq → OpenRouter 순서 설명을, `ai-api-test.html`은 같은 운영 경로 안내를 반환했다.
+- 같은 검증 시점 운영 `content-admin`은 ACTIVE v111, `beta-bot-runner`는 ACTIVE v15, `publish-scheduled`는 ACTIVE v16이다. 최근 24시간 AI telemetry에는 배포 이후 새 일반 관리자 텍스트 호출이 없어 실공급자 재작성 경로의 운영 실행 결과는 아직 없다. 최근 기존 beta bot 집계는 Groq 7회 중 6회 성공, OpenRouter 6회 실패다. mock 테스트와 실제 사용자 트래픽의 모델 품질 검증은 구분한다.
+- 최신 코드 상태에서 `node --test tests/*.test.cjs` 67/67, `node --check` 세 브라우저 스크립트, `git diff --check`가 모두 통과했다. Git 작업 트리는 `main...origin/main`이며 사전에 존재한 미추적 `LAUNCH-REVIEW.md`와 `supabase/.temp/`만 남아 보존했다.
