@@ -525,6 +525,15 @@ test('issue post read RLS optimization preserves visibility rules and caches aut
   assert.doesNotMatch(sql, /v\.user_id\s*=\s*auth\.uid\(\)/i);
 });
 
+test('legacy visit detail RPC is revoked while anonymous aggregate tracking remains in use', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212082400_revoke_legacy_visit_detail_rpc.sql'), 'utf8');
+  const app = readFileSync(path.resolve(__dirname, '../app.js'), 'utf8');
+  assert.match(sql, /revoke execute on function public\.record_site_visit_detail\(uuid,\s*text,\s*text\)\s+from public, anon, authenticated/i);
+  assert.doesNotMatch(sql, /grant execute/i);
+  assert.match(app, /memberAuth\.rpc\('record_site_visit'/i);
+  assert.doesNotMatch(app, /record_site_visit_detail/i);
+});
+
 test('temporary topic hiding preserves data, blocks member access, and supports audited restoration', () => {
   assert.match(reversibleTopicMigration, /add column if not exists hidden_at timestamptz/i);
   assert.match(reversibleTopicMigration, /'archived',\s*'hidden'/i);
