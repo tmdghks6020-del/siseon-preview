@@ -3063,7 +3063,7 @@ async function handleAdminAction(action, id) {
     }
     const table=action.endsWith('inquiries')?'user_inquiries':'partnership_inquiries';
     if (action.startsWith('note-')) {
-      const reply = await requestAdminActionInput({title:action.startsWith('reply-')?'답변 초안 작성':'내부 검토 메모',message:action.startsWith('reply-')?'회원에게 전달할 답변 초안을 작성해 주세요.':'검토 내용을 운영 기록에 남겨 주세요.',initialValue:item.reply||'',confirmLabel:'저장'});
+      const reply = await requestAdminActionInput({title:action.startsWith('reply-')?'회원 문의 답변 저장':'내부 검토 메모',message:action.startsWith('reply-')?'회원 마이페이지 문의 내역에 표시할 답변을 작성해 주세요. 이메일은 발송되지 않습니다.':'검토 내용을 운영 기록에 남겨 주세요.',initialValue:item.reply||'',confirmLabel:'저장'});
       if (!reply?.trim()) return;
       const nextReply=reply.trim();
       try {
@@ -4106,8 +4106,8 @@ function openInquiryReply(item) {
     event.preventDefault();
     const reply = form.elements.reply.value.trim();
     if (!reply) { message.textContent = '답변 내용을 입력해 주세요.'; return; }
-    const send = form.querySelector('[type=submit]');
-    send.disabled = true;
+    const saveButton = form.querySelector('[type=submit]');
+    saveButton.disabled = true;
     try {
       const answeredAt = new Date().toISOString();
       const { error } = await memberAuth.from('user_inquiries')
@@ -4117,10 +4117,10 @@ function openInquiryReply(item) {
       Object.assign(item, {reply, answeredAt, status:'답변 완료'});
       dialog.close();
       renderAdminPage(currentAdminPage);
-      showUserActionToast('회원의 내 문의에 답변을 전송했습니다.');
+      showUserActionToast('회원의 마이페이지 문의 내역에 답변을 저장했습니다. 이메일은 발송되지 않았습니다.');
     } catch (error) {
-      message.textContent = '답변 전송 실패: ' + error.message;
-    } finally { send.disabled = false; }
+      message.textContent = '답변 저장 실패: ' + error.message;
+    } finally { saveButton.disabled = false; }
   };
   dialog.showModal();
 }

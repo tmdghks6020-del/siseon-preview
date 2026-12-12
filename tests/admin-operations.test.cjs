@@ -307,7 +307,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=admin-review-search-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-inquiry-save-copy-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -319,6 +319,19 @@ test('admin inbox and proposal writes request a saved row before local commit', 
 test('admin inbox never substitutes a made-up demo message when the saved body is missing', () => {
   assert.match(app, /escapeAdminHtml\(item\.message\s*\|\|\s*'상세 내용이 저장되지 않은 문의입니다\. 추가 확인이 필요합니다\.'\)/);
   assert.doesNotMatch(app, /기존 시연 문의의 상세 본문입니다\./);
+});
+
+test('member inquiry replies are described as saved in My Page and not sent by email', () => {
+  const dialog = indexHtml.match(/<dialog id="inquiryReplyDialog"[\s\S]*?<\/dialog>/)?.[0] || '';
+  const handler = app.match(/function openInquiryReply\(item\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(dialog, /회원 문의 답변 저장/);
+  assert.match(dialog, /마이페이지 문의 내역에 저장됩니다\. 이메일은 발송되지 않습니다\./);
+  assert.match(dialog, /답변 저장/);
+  assert.doesNotMatch(dialog, /답변 전송/);
+  assert.match(handler, /\.update\(\{status:'answered', admin_note:reply, answered_at:answeredAt\}\)/);
+  assert.match(handler, /마이페이지 문의 내역에 답변을 저장했습니다\. 이메일은 발송되지 않았습니다\./);
+  assert.match(handler, /답변 저장 실패/);
+  assert.doesNotMatch(handler, /답변 전송/);
 });
 
 test('discussion management awaits Supabase before changing local status', () => {
@@ -401,7 +414,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /rerenderReviewQueuePreservingEditor/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=admin-review-search-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-inquiry-save-copy-20261212/);
 });
 
 test('audit view queries both server audit sources and keeps errors separate from empty results', () => {
@@ -659,5 +672,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-review-search-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-inquiry-save-copy-20261212/);
 });
