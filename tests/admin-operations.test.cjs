@@ -513,6 +513,18 @@ test('trigger-only SECURITY DEFINER functions are not directly executable throug
   assert.doesNotMatch(sql, /grant execute/i);
 });
 
+test('issue post read RLS optimization preserves visibility rules and caches auth.uid per query', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212083000_optimize_issue_post_read_policy.sql'), 'utf8');
+  assert.match(sql, /alter policy issue_post_read_after_vote on public\.issue_posts[\s\S]*using/i);
+  assert.match(sql, /public\.is_siseon_admin\(\)/i);
+  assert.match(sql, /status\s*=\s*'published'/i);
+  assert.match(sql, /not public\.is_topic_hidden\(topic_id\)/i);
+  assert.match(sql, /v\.topic_id\s*=\s*issue_posts\.topic_id/i);
+  assert.match(sql, /v\.user_id\s*=\s*\(select auth\.uid\(\)\)/i);
+  assert.match(sql, /or public\.is_topic_archived\(topic_id\)/i);
+  assert.doesNotMatch(sql, /v\.user_id\s*=\s*auth\.uid\(\)/i);
+});
+
 test('temporary topic hiding preserves data, blocks member access, and supports audited restoration', () => {
   assert.match(reversibleTopicMigration, /add column if not exists hidden_at timestamptz/i);
   assert.match(reversibleTopicMigration, /'archived',\s*'hidden'/i);
