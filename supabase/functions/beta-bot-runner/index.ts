@@ -10,7 +10,9 @@ const service = createClient(Deno.env.get('SUPABASE_URL')!, serverKey);
 const trimText = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
 const json = (value: unknown, status=200) => Response.json(value,{status});
 
-const BETA_TEXT_ORDER: readonly Provider[] = ['openrouter','groq'];
+// Production telemetry (12/11): OpenRouter timed out on all six beta attempts;
+// Groq completed five of six. Keep OpenRouter available as the fallback.
+const BETA_TEXT_ORDER: readonly Provider[] = ['groq','openrouter'];
 const BETA_TEXT_MODELS: Partial<Record<Provider,string>> = {
   openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',
   groq:'openai/gpt-oss-120b'
