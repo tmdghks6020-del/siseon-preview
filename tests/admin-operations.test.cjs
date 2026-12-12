@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, summarizeIntegrationStates, appendUniqueById } = require('../admin-operations.js');
+const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const contentAdmin = readFileSync(path.resolve(__dirname, '..', 'supabase/functions/content-admin/index.ts'), 'utf8');
@@ -112,6 +112,30 @@ test('archive pages use a stable bounded server cursor and retain unique rows', 
   assert.deepEqual(appendUniqueById([{ id: 'topic-a', title: '기존' }], [{ id: 'topic-a', title: '중복' }, { id: 'topic-b', title: '새 항목' }]), [
     { id: 'topic-a', title: '기존' }, { id: 'topic-b', title: '새 항목' }
   ]);
+});
+
+test('admin list pagination searches selected fields and clamps stale pages', () => {
+  const rows = [
+    { title: '첫 번째', message: '문의 내용 A' },
+    { title: '두 번째', message: '문의 내용 B' },
+    { title: '세 번째', message: '다른 내용' }
+  ];
+  assert.deepEqual(filterAndPaginateRows(rows, { query: '문의', fields: ['title', 'message'], page: 2, pageSize: 1 }), {
+    rows: [{ title: '두 번째', message: '문의 내용 B' }], total: 2, page: 2, pageCount: 2, pageSize: 1
+  });
+  assert.equal(filterAndPaginateRows(rows, { query: '없는 검색어', fields: ['title'], page: 99 }).page, 1);
+  assert.throws(() => filterAndPaginateRows(rows, { pageSize: 0 }), /양의 정수/);
+});
+
+test('member, report, and contact queues expose search and page navigation', () => {
+  assert.match(app, /memberPagination/);
+  assert.match(app, /data-admin-list-search="members"/);
+  assert.match(app, /adminListSearchMarkup\('reports'/);
+  assert.match(app, /data-admin-list-search="\$\{page\}"/);
+  assert.match(app, /data-admin-list-page/);
+  assert.match(app, /state\.status = event\.target\.value; state\.page = 1; renderAdminPage\(currentAdminPage\)/);
+  assert.match(app, /isInquiry \? \['전체', '미답변', '답변 완료', '완료'\]/);
+  assert.match(app, /item\.answeredAt \? '답변 완료' : '미답변'/);
 });
 
 test('AI integration summary separates runtime enablement from connection test status', () => {
@@ -252,8 +276,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
-  assert.match(indexHtml, /admin-operations\.js\?v=archive-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=admin-minimal-inbox-fields-20261212/);
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-list-pagination-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -544,5 +568,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-minimal-inbox-fields-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-list-pagination-20261212/);
 });
