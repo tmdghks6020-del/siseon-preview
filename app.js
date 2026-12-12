@@ -1171,9 +1171,9 @@ async function refreshAdminOperations() {
   }
   const queries=await Promise.all([
     memberRows,
-    paged(()=>memberAuth.from('user_reports').select('*').order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('user_inquiries').select('*').order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('partnership_inquiries').select('*').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('user_reports').select('id,target_type,target_id,reason,details,status,created_at').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('user_inquiries').select('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('partnership_inquiries').select('id,category,title,organization,message,status,admin_note,created_at').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at,updated_at').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false})),
