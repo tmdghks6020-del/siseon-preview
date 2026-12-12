@@ -419,6 +419,7 @@ const seedAdminOperations = {
   audit: [],
   auditError: null,
   auditWriteError: null,
+  loadError: null,
   hiddenDiscussionPosts: [],
   topicSuggestions: [],
   openTalkPosts: [],
@@ -1154,8 +1155,19 @@ async function refreshAdminOperations() {
   if(!memberSession?.user)throw new Error('운영자 인증 세션이 없습니다. 다시 로그인해 주세요.');
   const fetchPagedRows=window.SISEON_ADMIN_OPERATIONS.fetchPagedRows;
   const paged=(buildQuery,maxRows=1000)=>fetchPagedRows((from,to)=>buildQuery().range(from,to),{pageSize:100,maxRows});
+  const memberQuery=memberAuth.from('member_profiles');
+  let suspensionExpirySchemaReady=true;
+  let memberRows=await paged(()=>memberQuery.select('user_id,nickname,status,suspended_until,trust_level,created_at',{count:'exact'}).order('created_at',{ascending:false}));
+  function isMissingSuspensionExpiryColumn(error) {
+    const description=`${error?.message||''} ${error?.details||''} ${error?.hint||''}`;
+    return ['42703','PGRST204'].includes(error?.code) && description.includes('suspended_until');
+  }
+  if(memberRows.error&&isMissingSuspensionExpiryColumn(memberRows.error)){
+    suspensionExpirySchemaReady=false;
+    memberRows=await paged(()=>memberQuery.select('user_id,nickname,status,trust_level,created_at',{count:'exact'}).order('created_at',{ascending:false}));
+  }
   const queries=await Promise.all([
-    paged(()=>memberAuth.from('member_profiles').select('user_id,nickname,status,trust_level,created_at',{count:'exact'}).order('created_at',{ascending:false})),
+    memberRows,
     paged(()=>memberAuth.from('user_reports').select('*').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('user_inquiries').select('*').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('partnership_inquiries').select('*').order('created_at',{ascending:false})),
@@ -1169,6 +1181,7 @@ async function refreshAdminOperations() {
     paged(()=>memberAuth.from('content_audit').select('action,content_id,actor,details,created_at').order('created_at',{ascending:false}),1000)
   ]);
   const failed=queries.slice(0,8).find(x=>x.error);if(failed)throw failed.error;
+  adminOperations.suspensionExpirySchemaReady=suspensionExpirySchemaReady;
   const [members,reports,inquiries,partners,notices,talk,suggestions,posts]=queries.map(x=>x.data||[]);
   const [audit,contentAudit]=auditQueries.map(x=>x.data||[]);
   adminOperations.truncatedSources=queries.map((result,index)=>result.truncated?['회원','신고','문의','제휴','공지','자유게시판','주제 제안','이슈 토론 글'][index]:null).filter(Boolean);
@@ -1177,13 +1190,15 @@ async function refreshAdminOperations() {
   let suggestionMemberCountsAvailable=suggestions.length===0;
   if(suggestions.length){
     const [{data:eligibleMembers,error:memberError},{data:interestRows,error:interestError}]=await Promise.all([
-      paged(()=>memberAuth.from('member_profiles').select('user_id').in('status',['active','warned']),10000),
+      suspensionExpirySchemaReady
+        ? paged(()=>memberAuth.from('member_profiles').select('user_id,status,suspended_until').in('status',['active','warned','suspended']),10000)
+        : paged(()=>memberAuth.from('member_profiles').select('user_id,status').in('status',['active','warned']),10000),
       paged(()=>memberAuth.from('topic_suggestion_interests').select('suggestion_id,user_id').in('suggestion_id',suggestions.map(x=>x.id)),10000)
     ]);
     if(eligibleMembers.error||interestRows.error) console.warn('제안 실제 회원 반응 집계 실패:',eligibleMembers.error?.message||interestRows.error?.message);
     else {
       suggestionMemberCountsAvailable=true;
-      const eligibleIds=new Set((eligibleMembers.data||[]).map(x=>x.user_id));
+      const eligibleIds=new Set((eligibleMembers.data||[]).filter(x=>['active','warned'].includes(x.status)||(suspensionExpirySchemaReady&&x.status==='suspended'&&x.suspended_until&&Date.parse(x.suspended_until)<=Date.now())).map(x=>x.user_id));
       for(const row of interestRows.data||[]) if(eligibleIds.has(row.user_id)) suggestionMemberCounts.set(row.suggestion_id,(suggestionMemberCounts.get(row.suggestion_id)||0)+1);
       if(eligibleMembers.truncated)adminOperations.truncatedSources.push('활동 회원 반응 집계');
       if(interestRows.truncated)adminOperations.truncatedSources.push('주제 제안 반응 집계');
@@ -1191,7 +1206,7 @@ async function refreshAdminOperations() {
   }
   memberTotalCount=queries[0].count ?? members.length;
   const targetMap=new Map([...talk.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}]),...posts.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}])]);
-  adminOperations.members=members.map(x=>({id:x.user_id,nickname:x.nickname,authRef:x.user_id,joined:new Date(x.created_at).toLocaleDateString('ko-KR'),status:({active:'정상',warned:'주의',suspended:'7일 정지',deleted:'탈퇴'})[x.status]||'정상',role:x.trust_level==='trusted'?'신뢰 회원':'일반 회원',reports:reports.filter(r=>targetMap.get(r.target_id)?.owner===x.user_id).length}));
+  adminOperations.members=members.map(x=>{const expiry=x.suspended_until?Date.parse(x.suspended_until):null;const status=x.status==='suspended'?(suspensionExpirySchemaReady?(expiry===null?'정지(기한 미설정)':expiry<=Date.now()?'정지 기간 만료':'7일 정지'):'정지(기한 미설정)'):({active:'정상',warned:'주의',deleted:'탈퇴'})[x.status]||'상태 확인 필요';return {id:x.user_id,nickname:x.nickname,authRef:x.user_id,joined:new Date(x.created_at).toLocaleDateString('ko-KR'),status,suspendedUntil:x.suspended_until||null,role:x.trust_level==='trusted'?'신뢰 회원':'일반 회원',reports:reports.filter(r=>targetMap.get(r.target_id)?.owner===x.user_id).length};});
   adminOperations.reports=reports.map(x=>{const target=targetMap.get(x.target_id)||{};return {id:x.id,memberId:target.owner||'',nickname:target.nickname||'익명 작성자',area:x.target_type==='open_talk_post'?'자유게시판':'토론 게시글',summary:x.details,reason:x.reason,count:1,status:({pending:'미검토',reviewing:'검토 중',resolved:'조치 완료',dismissed:'위반 아님'})[x.status],postStatus:({published:'공개',hidden:'숨김',removed:'삭제됨'})[target.status]||'공개',postId:x.target_id,postTitle:target.title,issueId:x.target_type==='open_talk_post'?'open-talk':`topic-${posts.find(p=>p.id===x.target_id)?.topic_id||''}`,reportedAt:x.created_at};});
   adminOperations.inquiries=inquiries.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.sender,memberId:x.user_id,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'미답변',answered:'답변 완료',closed:'완료'})[x.status],message:x.message,reply:x.admin_note,answeredAt:x.answered_at,createdAt:x.created_at}));
   adminOperations.partnerships=partners.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.organization,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'미확인',reviewing:'검토 중',answered:'답변 중',closed:'완료'})[x.status],message:x.message,reply:x.admin_note,createdAt:x.created_at}));
@@ -1212,6 +1227,7 @@ async function refreshAdminOperations() {
     ...audit.map(x=>({action:x.action,target:x.target,reason:x.reason,at:x.created_at,operator:'운영 관리자'})),
     ...contentAudit.map(x=>({action:x.action,target:x.details?.title || x.content_id || '콘텐츠',reason:x.details?.note || '',at:x.created_at,operator:x.actor?'운영 관리자':'자동 작업'}))
   ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,2000);
+  adminOperations.loadError=null;
 }
 
 function saveEditorialState() {
@@ -2186,7 +2202,7 @@ function showAdminView(pushHistory = true) {
   currentAdminPage = requestedAdminPage;
   requestedAdminPage = 'overview';
   renderAdminPage(currentAdminPage);
-  refreshAdminOperations().then(()=>{renderAdminDashboard();renderAdminPage(currentAdminPage);}).catch((error)=>{console.error('관리자 데이터를 불러오지 못했습니다:',error);showUserActionToast(`운영 데이터를 불러오지 못했습니다: ${error.message}`);renderAdminDashboard();});
+  refreshAdminOperations().then(()=>{renderAdminDashboard();renderAdminPage(currentAdminPage);}).catch((error)=>{console.error('관리자 데이터를 불러오지 못했습니다:',error);adminOperations.loadError='운영 데이터를 불러오지 못했습니다. 연결과 권한을 확인한 뒤 다시 시도해 주세요.';showUserActionToast(`운영 데이터를 불러오지 못했습니다: ${error.message}`);renderAdminDashboard();});
   if (pushHistory || currentAdminPage === 'announcements') pushAppRoute('admin', { adminPage: currentAdminPage }, !pushHistory);
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -2455,7 +2471,14 @@ function renderMembersTable() {
   const query = document.querySelector('#memberSearch')?.value.trim().toLowerCase() || '';
   const status = document.querySelector('#memberStatusFilter')?.value || '전체';
   const members = adminOperations.members.filter((member) => (status === '전체' || member.status === status) && `${member.nickname} ${member.id}`.toLowerCase().includes(query));
-  body.innerHTML = members.map((member) => `<tr><td><strong>${escapeAdminHtml(member.nickname)}</strong><small>${escapeAdminHtml(member.id)}</small></td><td>${escapeAdminHtml(member.joined)}</td><td><span class="admin-status ${member.status === '정상' ? 'status-good' : member.status === '7일 정지' ? 'status-blocked' : 'status-warn'}">${escapeAdminHtml(member.status)}</span></td><td>${member.reports}건</td><td><select class="member-role-select" data-member-role="${escapeAdminHtml(member.id)}" aria-label="${escapeAdminHtml(member.nickname)} 권한"><option ${!member.role || member.role === '일반 회원' ? 'selected' : ''}>일반 회원</option><option ${member.role === '신뢰 회원' ? 'selected' : ''}>신뢰 회원</option></select></td><td class="row-actions"><button data-admin-action="warn-member" data-id="${member.id}">경고</button><button data-admin-action="suspend-member" data-id="${member.id}">7일 정지</button>${member.status === '7일 정지' ? `<button data-admin-action="restore-member" data-id="${member.id}">정지 해제</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="table-empty">검색 결과가 없습니다.</td></tr>';
+  body.innerHTML = members.map((member) => {
+    const blocked=member.status==='7일 정지'||member.status==='정지(기한 미설정)';
+    const good=member.status==='정상'||member.status==='정지 기간 만료';
+    const canRestore=['7일 정지','정지 기간 만료','정지(기한 미설정)'].includes(member.status);
+    const statusDetail=member.suspendedUntil&&member.status==='7일 정지'?`<small>해제 예정 ${new Date(member.suspendedUntil).toLocaleString('ko-KR')}</small>`:'';
+    const expiryReady=adminOperations.suspensionExpirySchemaReady!==false;
+    return `<tr><td><strong>${escapeAdminHtml(member.nickname)}</strong><small>${escapeAdminHtml(member.id)}</small></td><td>${escapeAdminHtml(member.joined)}</td><td><span class="admin-status ${good?'status-good':blocked?'status-blocked':'status-warn'}">${escapeAdminHtml(member.status)}</span>${statusDetail}</td><td>${member.reports}건</td><td><select class="member-role-select" data-member-role="${escapeAdminHtml(member.id)}" aria-label="${escapeAdminHtml(member.nickname)} 권한"><option ${!member.role || member.role === '일반 회원' ? 'selected' : ''}>일반 회원</option><option ${member.role === '신뢰 회원' ? 'selected' : ''}>신뢰 회원</option></select></td><td class="row-actions"><button data-admin-action="warn-member" data-id="${member.id}">경고</button><button data-admin-action="suspend-member" data-id="${member.id}" ${expiryReady?'':'disabled title="데이터베이스 적용 후 사용할 수 있습니다"'}>7일 정지</button>${canRestore ? `<button data-admin-action="restore-member" data-id="${member.id}">정지 해제</button>` : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="table-empty">검색 결과가 없습니다.</td></tr>';
 }
 
 function renderAdminPage(page = currentAdminPage) {
@@ -2475,6 +2498,13 @@ function renderAdminPage(page = currentAdminPage) {
   const talkNav = document.querySelector('#navOpenTalkCount');
   window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(talkNav, adminOperations.openTalkPosts.filter((item) => item.status === '공개').length);
   const content = document.querySelector('#adminPageContent');
+  if (adminOperations.loadError) {
+    document.querySelectorAll('.admin-nav .nav-alert,.admin-nav b').forEach((badge)=>{badge.textContent='!';badge.setAttribute('aria-label','목록을 불러오지 못했습니다');});
+    document.querySelector('#adminReviewWorkflow').classList.add('hidden');
+    content.classList.remove('hidden');
+    content.innerHTML = `<section class="admin-card admin-load-error" role="alert"><h1>운영 데이터를 불러오지 못했습니다</h1><p>${escapeAdminHtml(adminOperations.loadError)}</p><p>목록을 확인할 수 없을 때는 기존 데이터를 잘못 변경하지 않도록 관리자 조치를 잠시 막았습니다.</p><button class="primary-button" id="retryAdminLoad" type="button">다시 불러오기</button></section>`;
+    return;
+  }
   if (page === 'reviews') { renderReviewQueue(); return; }
   document.querySelector('#adminReviewWorkflow').classList.add('hidden');
   content.classList.remove('hidden');
@@ -2515,7 +2545,7 @@ function renderAdminPage(page = currentAdminPage) {
     if (adminList && archiveRows) adminList.replaceChildren(...[...archiveRows.children].map((row) => row.cloneNode(true)));
     if (adminList && !adminList.children.length) adminList.innerHTML = '<div class="community-empty">보관된 투표가 없습니다.</div>';
   } else if (page === 'members') {
-    content.innerHTML = `${header('COMMUNITY MEMBERS', '회원 관리', '회원별 신고 이력과 제재 상태를 살펴보고 필요한 조치를 기록합니다.')}<div class="member-summary"><span>회원 <b>${memberTotalCount.toLocaleString('ko-KR')}명</b></span><span>정상 <b>${adminOperations.members.filter((m) => m.status === '정상').length}명</b></span><span>주의·정지 <b>${adminOperations.members.filter((m) => ['주의','7일 정지'].includes(m.status)).length}명</b></span></div><div class="table-toolbar"><input id="memberSearch" placeholder="닉네임 또는 회원 번호 검색" aria-label="회원 검색" /><select id="memberStatusFilter"><option>전체</option><option>정상</option><option>주의</option><option>7일 정지</option><option>탈퇴</option></select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>회원</th><th>가입일</th><th>상태</th><th>신고</th><th>권한</th><th>조치</th></tr></thead><tbody id="memberTableBody"></tbody></table></div><p class="admin-footnote">제재 조치에는 구체적인 운영 사유를 남기고, 회원에게 안내할 이의 제기 절차를 제공하세요.</p>`;
+    content.innerHTML = `${header('COMMUNITY MEMBERS', '회원 관리', '회원별 신고 이력과 제재 상태를 살펴보고 필요한 조치를 기록합니다.')}<div class="member-summary"><span>회원 <b>${memberTotalCount.toLocaleString('ko-KR')}명</b></span><span>정상 <b>${adminOperations.members.filter((m) => m.status === '정상').length}명</b></span><span>주의·정지 적용 중 <b>${adminOperations.members.filter((m) => ['주의','7일 정지','정지(기한 미설정)'].includes(m.status)).length}명</b></span></div><div class="table-toolbar"><input id="memberSearch" placeholder="닉네임 또는 회원 번호 검색" aria-label="회원 검색" /><select id="memberStatusFilter"><option>전체</option><option>정상</option><option>주의</option><option>7일 정지</option><option>정지 기간 만료</option><option>정지(기한 미설정)</option><option>탈퇴</option></select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>회원</th><th>가입일</th><th>상태</th><th>신고</th><th>권한</th><th>조치</th></tr></thead><tbody id="memberTableBody"></tbody></table></div><p class="admin-footnote">${adminOperations.suspensionExpirySchemaReady===false?'7일 정지 기간 설정 기능은 데이터베이스 적용 후 사용할 수 있습니다. 현재 기존 정지 상태의 만료 시각을 확인할 수 없습니다.':'7일 정지는 정지 시각부터 정확히 7일 동안 적용됩니다. 만료 시 자동 해제되며, 과거에 설정된 정지는 만료 시각이 없을 수 있습니다.'} 제재 사유를 남기고 회원 문의를 통해 재검토를 요청할 수 있게 안내하세요.</p>`;
     renderMembersTable();
   } else if (page === 'reports') {
     content.innerHTML = `${header('SAFETY & MODERATION', '신고·게시글 관리', '신고 맥락을 확인하고 게시글과 회원에 각각 비례한 조치를 적용하세요.')}<div class="moderation-guidance"><strong>검토 기준</strong><span>비판 의견과 인격 모독을 구분하고, 표현의 맥락·반복성·피해 정도를 살핀 뒤 사유를 기록합니다.</span></div><div class="report-list">${adminOperations.reports.map((report) => {
@@ -2631,6 +2661,22 @@ function saveCurrentDraft() {
   return draft;
 }
 
+function isValidAdminModerationResponse(result,{targetType,targetId,reportId,action}) {
+  const nextPostStatus=({ 'hide-post':'hidden','delete-post':'removed','restore-post':'published' })[action]||null;
+  const nextReportStatus=reportId?(action==='dismiss-report'?'dismissed':'resolved'):null;
+  const expectedAuditAction=({'hide-post':'게시글 숨김','delete-post':'게시글 삭제(복구 가능)','restore-post':'게시글 복구','dismiss-report':'위반 아님 처리'})[action];
+  const expectedAuditTarget=`${targetType}:${targetId||reportId||'unknown'}`;
+  const audit=result?.audit_entry;
+  return result?.report_id===(reportId||null)
+    && result?.report_status===nextReportStatus
+    && result?.target_type===targetType
+    && result?.target_id===(targetId||null)
+    && result?.post_status===nextPostStatus
+    && audit?.action===expectedAuditAction
+    && audit?.target===expectedAuditTarget
+    && Number.isFinite(Date.parse(audit?.created_at));
+}
+
 async function persistAdminModeration({targetType,targetId,reportId=null,action,reason}) {
   let result,error;
   try {
@@ -2638,11 +2684,8 @@ async function persistAdminModeration({targetType,targetId,reportId=null,action,
   } catch {
     throw new Error('연결이 끊겨 저장 결과를 확인할 수 없습니다. 새로고침 후 게시글·신고 상태와 운영 기록을 확인해 주세요.');
   }
-  const nextPostStatus=({ 'hide-post':'hidden','delete-post':'removed','restore-post':'published' })[action]||null;
-  const nextReportStatus=reportId?(action==='dismiss-report'?'dismissed':'resolved'):null;
-  const audit=result?.audit_entry;
   if(error)throw new Error(`게시글 조치를 저장하지 못했습니다: ${error.message||'권한이나 대상 상태를 확인해 주세요.'}`);
-  if(result?.report_id!==(reportId||null)||result?.report_status!==nextReportStatus||result?.post_status!==nextPostStatus||!audit?.action||!audit?.target||!audit?.created_at){
+  if(!isValidAdminModerationResponse(result,{targetType,targetId,reportId,action})){
     throw new Error('저장 결과를 확인할 수 없습니다. 새로고침 후 게시글·신고 상태와 운영 기록을 확인해 주세요.');
   }
   return result;
@@ -2654,23 +2697,62 @@ function commitAdminModerationAudit(result) {
   adminOperations.audit=adminOperations.audit.slice(0,2000);
 }
 
+async function persistAdminMemberModeration({memberId,action,reason,trustLevel=null}) {
+  let result,error;
+  try {
+    ({data:result,error}=await memberAuth.rpc('admin_moderate_member',{p_member_id:memberId,p_action:action,p_reason:reason,p_trust_level:trustLevel}));
+  } catch {
+    throw new Error('연결이 끊겨 회원 조치와 운영 기록의 저장 결과를 확인할 수 없습니다. 새로고침 후 상태와 운영 기록을 확인해 주세요.');
+  }
+  const expectedStatus=({'warn-member':'warned','suspend-member':'suspended','restore-member':'active'})[action];
+  const expectedTrustLevel=action==='change-role'?trustLevel:null;
+  const expectedAuditAction=({'warn-member':'회원 경고','suspend-member':'회원 7일 정지','restore-member':'회원 정지 해제','change-role':'회원 권한 변경'})[action];
+  const audit=result?.audit_entry;
+  if(error)throw new Error(`회원 조치를 저장하지 못했습니다: ${error.message||'권한이나 대상 상태를 확인해 주세요.'}`);
+  if(result?.member_id!==memberId||(expectedStatus&&result?.status!==expectedStatus)||(action==='suspend-member'&&!result?.suspended_until)||(action==='restore-member'&&result?.suspended_until)||(action==='change-role'&&result?.trust_level!==expectedTrustLevel)||audit?.action!==expectedAuditAction||audit.target!==memberId||audit.reason!==reason.trim()||!Number.isFinite(Date.parse(audit.created_at))){
+    throw new Error('회원 조치와 운영 기록의 저장 결과를 확인할 수 없습니다. 새로고침 후 다시 확인해 주세요.');
+  }
+  return result;
+}
+
+function commitAdminMemberModeration(result) {
+  const member=adminOperations.members.find(item=>item.id===result.member_id);
+  if(member){
+    member.status=({active:'정상',warned:'주의',suspended:result.suspended_until&&Date.parse(result.suspended_until)>Date.now()?'7일 정지':'정지 기간 만료'})[result.status]||member.status;
+    member.suspendedUntil=result.suspended_until;
+    member.role=result.trust_level==='trusted'?'신뢰 회원':'일반 회원';
+  }
+  commitAdminModerationAudit(result);
+}
+
 async function handleAdminAction(action, id) {
   if (action === 'warn-member' || action === 'suspend-member') {
+    if(action==='suspend-member'&&adminOperations.suspensionExpirySchemaReady===false){showUserActionToast('7일 정지 기간 설정 기능은 데이터베이스 적용 후 사용할 수 있습니다.');return;}
     const member = adminOperations.members.find((item) => item.id === id);
     if (!member) return;
-    const reason = await requestAdminActionInput({title:action === 'warn-member' ? '회원 경고' : '회원 이용 정지',message:`${member.nickname} 회원 ${action === 'warn-member' ? '경고' : '7일 이용 정지'} 사유를 기록해 주세요.`,confirmLabel:'사유 저장'});
+    const activeSuspension=['7일 정지','정지(기한 미설정)'].includes(member.status);
+    const effectNote=action==='warn-member'&&activeSuspension
+      ? ' 현재 이용 정지가 즉시 해제되고 경고 상태로 변경됩니다.'
+      : action==='suspend-member'&&member.status==='7일 정지'
+        ? ' 기존 종료 시각을 갱신해 지금부터 7일 뒤에 해제됩니다.'
+        : '';
+    const reason = await requestAdminActionInput({title:action === 'warn-member' ? '회원 경고' : '회원 이용 정지',message:`${member.nickname} 회원 ${action === 'warn-member' ? '경고' : '7일 이용 정지'} 사유를 기록해 주세요.${effectNote}`,confirmLabel:'사유 저장'});
     if (!reason?.trim()) return;
-    const {error} = await memberAuth.from('member_profiles').update({status:action==='warn-member'?'warned':'suspended'}).eq('user_id',member.id).select('user_id').single();
-    if (error) { showUserActionToast(`회원 조치를 저장하지 못했습니다: ${error.message}`); return; }
-    member.status = action === 'warn-member' ? '주의' : '7일 정지';
-    await logAdminAction(action === 'warn-member' ? '회원 경고' : '회원 7일 정지', member.nickname, reason.trim());
+    let result;
+    try {
+      result=await persistAdminMemberModeration({memberId:member.id,action,reason:reason.trim()});
+    } catch(error) { showUserActionToast(error.message);return; }
+    commitAdminMemberModeration(result);
   } else if (action === 'restore-member') {
     const member = adminOperations.members.find((item) => item.id === id);
-    if (!member || !await requestAdminActionInput({title:'회원 이용 정지 해제',message:`${member.nickname} 회원의 이용 정지를 해제할까요?`,confirmOnly:true,confirmLabel:'정지 해제'})) return;
-    const {error} = await memberAuth.from('member_profiles').update({status:'active'}).eq('user_id',member.id).select('user_id').single();
-    if (error) { showUserActionToast(`회원 조치를 저장하지 못했습니다: ${error.message}`); return; }
-    member.status = '정상';
-    await logAdminAction('회원 정지 해제', member.nickname, '운영자 확인');
+    if (!member) return;
+    const reason=await requestAdminActionInput({title:'회원 이용 정지 해제',message:`${member.nickname} 회원 정지 해제 사유를 남겨 주세요.`,confirmLabel:'정지 해제'});
+    if(!reason?.trim())return;
+    let result;
+    try {
+      result=await persistAdminMemberModeration({memberId:member.id,action:'restore-member',reason:reason.trim()});
+    } catch(error) { showUserActionToast(error.message);return; }
+    commitAdminMemberModeration(result);
   } else if (['hide-post', 'delete-post', 'restore-post', 'dismiss-report'].includes(action)) {
     const report = adminOperations.reports.find((item) => item.id === id);
     if (!report) return;
@@ -2738,6 +2820,13 @@ document.querySelector('.admin-sidebar').addEventListener('click', (event) => {
   if (button) { pushAppRoute('admin', { adminPage: button.dataset.adminPage }); renderAdminPage(button.dataset.adminPage); }
 });
 document.querySelector('#adminPageContent').addEventListener('click', async (event) => {
+  if (event.target.closest('#retryAdminLoad')) {
+    const button=event.target.closest('#retryAdminLoad');
+    button.disabled=true;button.textContent='운영 데이터를 다시 불러오는 중…';
+    try { await refreshAdminOperations();renderAdminDashboard();renderAdminPage(currentAdminPage); }
+    catch(error) { console.error('관리자 데이터 재조회 실패:',error);adminOperations.loadError='운영 데이터를 불러오지 못했습니다. 연결과 권한을 확인한 뒤 다시 시도해 주세요.';renderAdminPage(currentAdminPage);showUserActionToast(`운영 데이터를 불러오지 못했습니다: ${error.message}`); }
+    return;
+  }
   if (event.target.closest('#acknowledgeAuditWriteError')) {
     try { window.SISEON_ADMIN_OPERATIONS.setAuditWarning(window.sessionStorage, false); } catch {}
     adminOperations.auditWriteError = null;
@@ -2979,10 +3068,14 @@ document.querySelector('#adminPageContent').addEventListener('change', async (ev
     const member = adminOperations.members.find((item) => item.id === event.target.dataset.memberRole);
     if (!member) return;
     const previousRole = member.role || '일반 회원';
-    member.role = event.target.value;
-    const {error}=await memberAuth.from('member_profiles').update({trust_level:member.role==='신뢰 회원'?'trusted':'member'}).eq('user_id',member.id).select('user_id').single();
-    if(error){member.role=previousRole;showUserActionToast(`회원 권한을 저장하지 못했습니다: ${error.message}`);renderAdminPage('members');return;}
-    await logAdminAction('회원 권한 변경', member.nickname, `${previousRole} → ${member.role}`);
+    const nextRole=event.target.value;
+    const reason=await requestAdminActionInput({title:'회원 권한 변경',message:`${member.nickname} 회원의 권한을 ${nextRole}으로 변경하는 사유를 남겨 주세요.`,confirmLabel:'권한 저장'});
+    if(!reason?.trim()){renderAdminPage('members');return;}
+    let result;
+    try {
+      result=await persistAdminMemberModeration({memberId:member.id,action:'change-role',reason:reason.trim(),trustLevel:nextRole==='신뢰 회원'?'trusted':'member'});
+    } catch(error) { showUserActionToast(error.message);renderAdminPage('members');return; }
+    commitAdminMemberModeration(result);
     renderAdminPage('members');
   }
   if (event.target.id === 'inboxStatusFilter') {

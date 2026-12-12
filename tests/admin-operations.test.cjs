@@ -7,8 +7,14 @@ const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
 const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
 const contentAuditMigration = require('node:fs').existsSync(contentAuditMigrationPath) ? readFileSync(contentAuditMigrationPath, 'utf8') : '';
-const reportModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110003_admin_moderate_post.sql');
+const reportModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212020102_admin_moderate_post.sql');
 const reportModerationMigration = require('node:fs').existsSync(reportModerationMigrationPath) ? readFileSync(reportModerationMigrationPath, 'utf8') : '';
+const suspensionExpiryMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212020625_member_suspension_expiry.sql');
+const suspensionExpiryMigration = require('node:fs').existsSync(suspensionExpiryMigrationPath) ? readFileSync(suspensionExpiryMigrationPath, 'utf8') : '';
+const memberModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212020637_admin_moderate_member.sql');
+const memberModerationMigration = require('node:fs').existsSync(memberModerationMigrationPath) ? readFileSync(memberModerationMigrationPath, 'utf8') : '';
+const suspensionExpiryPreflightPath = path.resolve(__dirname, '..', 'docs/operations/admin-migrations-readonly-preflight-2026-12-12.sql');
+const suspensionExpiryPreflight = require('node:fs').existsSync(suspensionExpiryPreflightPath) ? readFileSync(suspensionExpiryPreflightPath, 'utf8') : '';
 
 test('failed server save leaves local state and audit untouched', async () => {
   const calls = [];
@@ -105,7 +111,7 @@ test('admin audit failures are surfaced and every completed admin action awaits 
   assert.match(logger, /onFailure:[\s\S]*?showUserActionToast/);
   assert.match(logger, /onSaved:[\s\S]*?adminOperations\.audit\.unshift/);
   const calls = app.split(/\r?\n/).filter((line) => /logAdminAction\(/.test(line) && !/function logAdminAction/.test(line));
-  assert.ok(calls.length >= 10);
+  assert.ok(calls.length >= 8);
   assert.ok(calls.every((line) => /await logAdminAction\(/.test(line)));
   assert.match(app, /hasAuditWarning\(window\.sessionStorage\)/);
   assert.match(app, /setAuditWarning\(window\.sessionStorage, true\)/);
@@ -176,6 +182,15 @@ test('admin operational tables use the shared paged reader', () => {
   assert.match(refresh, /adminOperations\.openTalkPosts=talk\.map/);
 });
 
+test('member expiry is optional in admin reads until the reviewed schema migration is applied', () => {
+  assert.match(app, /memberQuery\.select\('user_id,nickname,status,suspended_until,trust_level,created_at'/);
+  assert.match(app, /function isMissingSuspensionExpiryColumn\(error\)[\s\S]*?\['42703','PGRST204'\][\s\S]*?description\.includes\('suspended_until'\)/);
+  assert.match(app, /memberQuery\.select\('user_id,nickname,status,trust_level,created_at'/);
+  assert.match(app, /suspensionExpirySchemaReady=false/);
+  assert.match(app, /7일 정지 기간 설정 기능은 데이터베이스 적용 후 사용할 수 있습니다/);
+  assert.match(app, /if\(action==='suspend-member'&&adminOperations\.suspensionExpirySchemaReady===false\)/);
+});
+
 test('poll summary keeps decimal percentages intact and ends with a visible ellipsis when shortened', () => {
   const source = '두경부암 환자를 대상으로 한 임상시험에서 병용 요법이 29.3%의 병리학적 반응을 보였다. 전문가들은 표준 치료를 대체하려면 더 많은 근거가 필요하다고 설명했다.';
   assert.equal(summarizePollIntro(source), '두경부암 환자를 대상으로 한 임상시험에서 병용 요법이 29.3%의 병리학적 반응을 보였다.');
@@ -188,7 +203,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=admin-ai-cost-estimate-20261211/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /app\.js\?v=admin-moderation-rpc-20261211/);
+  assert.match(indexHtml, /app\.js\?v=member-suspension-expiry-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -216,11 +231,45 @@ test('discussion management awaits Supabase before changing local status', () =>
 });
 
 test('member moderation and role changes verify a returned row', () => {
-  assert.equal((app.match(/\.select\('user_id'\)\.single\(\)/g) || []).length, 3);
-  assert.match(app, /member_profiles'\)\.select\('user_id,nickname,status,trust_level,created_at',\{count:'exact'\}\)/);
+  assert.match(app, /memberQuery\.select\('user_id,nickname,status,suspended_until,trust_level,created_at',\{count:'exact'\}\)/);
   assert.match(app, /memberTotalCount=queries\[0\]\.count \?\? members\.length/);
-  assert.match(app, /id="memberStatusFilter"><option>전체<\/option><option>정상<\/option><option>주의<\/option><option>7일 정지<\/option><option>탈퇴<\/option>/);
-  assert.match(app, /\['주의','7일 정지'\]\.includes\(m\.status\)/);
+  assert.match(app, /id="memberStatusFilter"><option>전체<\/option><option>정상<\/option><option>주의<\/option><option>7일 정지<\/option><option>정지 기간 만료<\/option><option>정지\(기한 미설정\)<\/option><option>탈퇴<\/option>/);
+  assert.match(app, /\['주의','7일 정지','정지\(기한 미설정\)'\]\.includes\(m\.status\)/);
+});
+
+test('member moderation and role changes use the atomic moderation RPC before local commit', () => {
+  const memberActions=app.slice(app.indexOf('async function handleAdminAction(action, id)'),app.indexOf("document.querySelector('.admin-sidebar')"));
+  const memberSanctions=memberActions.slice(0,memberActions.indexOf("} else if (['hide-post'"));
+  const roleAction=app.match(/if \(event\.target\.matches\('\[data-member-role\]'\)\) \{[\s\S]*?(?=\n  if \(event\.target\.id === 'inboxStatusFilter')/)?.[0]||'';
+  assert.equal((memberSanctions.match(/persistAdminMemberModeration\(/g)||[]).length,2);
+  assert.match(memberSanctions,/commitAdminMemberModeration\(result\)/);
+  assert.match(memberSanctions,/showUserActionToast\(error\.message\)/);
+  assert.match(roleAction,/persistAdminMemberModeration\(/);
+  assert.ok(roleAction.indexOf('persistAdminMemberModeration')<roleAction.indexOf('commitAdminMemberModeration(result)'));
+  assert.match(roleAction,/showUserActionToast\(error\.message\)/);
+});
+
+test('member moderation and trust changes persist atomically with a required reason', () => {
+  const helper=app.match(/async function persistAdminMemberModeration\([\s\S]*?\n\}/)?.[0]||'';
+  const memberActions=app.slice(app.indexOf('async function handleAdminAction(action, id)'),app.indexOf("document.querySelector('.admin-sidebar')"));
+  const roleAction=app.match(/if \(event\.target\.matches\('\[data-member-role\]'\)\) \{[\s\S]*?(?=\n  if \(event\.target\.id === 'inboxStatusFilter')/)?.[0]||'';
+  assert.match(helper,/memberAuth\.rpc\('admin_moderate_member'/);
+  assert.match(helper,/audit_entry/);
+  assert.match(helper,/audit\?\.action!==expectedAuditAction/);
+  assert.match(helper,/audit\.reason!==reason\.trim\(\)/);
+  assert.match(memberModerationMigration,/security invoker/i);
+  assert.match(memberModerationMigration,/p_action not in \('warn-member','suspend-member','restore-member','change-role'\)/);
+  assert.match(memberModerationMigration,/insert into public\.admin_audit_log/i);
+  assert.match(memberModerationMigration,/grant execute on function public\.admin_moderate_member\(uuid,text,text,text\) to authenticated/i);
+  assert.equal((memberActions.match(/persistAdminMemberModeration\(/g)||[]).length,2);
+  assert.match(memberActions,/7일 이용 정지.*사유를 기록해 주세요/);
+  assert.match(memberActions,/현재 이용 정지가 즉시 해제되고 경고 상태로 변경됩니다/);
+  assert.match(memberActions,/기존 종료 시각을 갱신해 지금부터 7일 뒤에 해제됩니다/);
+  assert.match(memberActions,/회원 정지 해제 사유/);
+  assert.match(roleAction,/persistAdminMemberModeration\(/);
+  assert.match(roleAction,/변경하는 사유를 남겨 주세요/);
+  assert.doesNotMatch(memberActions,/\.from\('member_profiles'\)\.update/);
+  assert.doesNotMatch(roleAction,/\.from\('member_profiles'\)\.update/);
 });
 
 test('editorial queue history is not shadow-saved as operational state', () => {
@@ -258,6 +307,15 @@ test('audit source failure does not fail unrelated admin operations refresh', ()
   assert.doesNotMatch(refresh, /from\('admin_site_state'\)/);
 });
 
+test('admin core data failures replace empty or stale screens with a retry state', () => {
+  assert.match(app,/adminOperations\.loadError/);
+  assert.match(app,/운영 데이터를 불러오지 못했습니다/);
+  assert.match(app,/id="retryAdminLoad"/);
+  assert.match(app,/adminOperations\.loadError=null/);
+  assert.match(app,/if \(adminOperations\.loadError\) \{/);
+  assert.match(app,/badge\.textContent='!';badge\.setAttribute\('aria-label','목록을 불러오지 못했습니다'\)/);
+});
+
 test('content audit schema migration creates service writes and admin-only reads', () => {
   assert.match(contentAuditMigration, /create table if not exists public\.content_audit/i);
   assert.match(contentAuditMigration, /action text not null/i);
@@ -275,6 +333,40 @@ test('content audit schema migration creates service writes and admin-only reads
   assert.match(contentAuditMigration, /revoke all on public\.content_audit from service_role/i);
   assert.match(contentAuditMigration, /grant insert, select on public\.content_audit to service_role/i);
   assert.match(contentAuditMigration, /revoke all on public\.content_audit from public, anon, authenticated/i);
+});
+
+test('member activity RPC migration revokes anonymous execution but keeps member execution', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212023347_harden_member_activity_rpc_grants.sql'), 'utf8');
+  assert.match(sql, /revoke all on function public\.record_member_visit\(integer\) from public, anon/i);
+  assert.match(sql, /revoke all on function public\.record_member_active_seconds\(integer\) from public, anon/i);
+  assert.match(sql, /grant execute on function public\.record_member_visit\(integer\) to authenticated/i);
+  assert.match(sql, /grant execute on function public\.record_member_active_seconds\(integer\) to authenticated/i);
+  assert.doesNotMatch(sql, /record_site_visit(?:_detail)?\(/i);
+});
+
+test('content audit index cleanup removes only the duplicate index', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212033536_remove_duplicate_content_audit_index.sql'), 'utf8');
+  assert.match(sql, /drop index if exists public\.content_audit_recent_idx/i);
+  assert.doesNotMatch(sql, /drop index[^;]*content_audit_created_at_idx/i);
+});
+
+test('RLS initplan migration wraps only auth context calls and aborts on scope drift', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212034420_optimize_auth_rls_initplans.sql'), 'utf8');
+  assert.match(sql, /replace\(next_qual, 'auth\.uid\(\)', '\(select auth\.uid\(\)\)'\)/i);
+  assert.match(sql, /replace\(next_check, 'auth\.uid\(\)', '\(select auth\.uid\(\)\)'\)/i);
+  assert.match(sql, /'auth\.role\(\)', '\(select auth\.role\(\)\)'/i);
+  assert.match(sql, /if changed_count <> 27 then[\s\S]*raise exception/i);
+  assert.match(sql, /alter policy %I on %I\.%I/i);
+  assert.doesNotMatch(sql, /drop policy|create policy|grant |revoke /i);
+});
+
+test('announcement RLS migration preserves public reads and separates admin writes by command', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212035003_split_announcement_admin_policies.sql'), 'utf8');
+  assert.match(sql, /drop policy if exists announcements_admin_write on public\.announcements/i);
+  assert.match(sql, /announcements_admin_insert[\s\S]*for insert to authenticated[\s\S]*with check \(public\.is_siseon_admin\(\)\)/i);
+  assert.match(sql, /announcements_admin_update[\s\S]*for update to authenticated[\s\S]*using \(public\.is_siseon_admin\(\)\)[\s\S]*with check \(public\.is_siseon_admin\(\)\)/i);
+  assert.match(sql, /announcements_admin_delete[\s\S]*for delete to authenticated[\s\S]*using \(public\.is_siseon_admin\(\)\)/i);
+  assert.doesNotMatch(sql, /create policy[^;]*for select/i);
 });
 
 test('all admin post moderation uses one RPC for post and audit changes', () => {
@@ -297,7 +389,27 @@ test('all admin post moderation uses one RPC for post and audit changes', () => 
   assert.match(reportModerationMigration, /grant execute on function public\.admin_moderate_post/i);
   const helper = app.match(/async function persistAdminModeration\([\s\S]*?\n\}/)?.[0] || '';
   assert.match(helper, /memberAuth\.rpc\('admin_moderate_post'/);
-  assert.match(helper, /audit_entry/);
+  assert.match(helper, /isValidAdminModerationResponse\(result,\{targetType,targetId,reportId,action\}\)/);
+  const validatorSource=app.match(/function isValidAdminModerationResponse\([\s\S]*?\n\}/)?.[0]||'';
+  assert.ok(validatorSource);
+  const validate=new Function(`${validatorSource}; return isValidAdminModerationResponse;`)();
+  const response={report_id:'report-1',report_status:'resolved',target_type:'issue_post',target_id:'post-1',post_status:'hidden',audit_entry:{action:'게시글 숨김',target:'issue_post:post-1',created_at:'2026-12-12T00:00:00.000Z'}};
+  const request={targetType:'issue_post',targetId:'post-1',reportId:'report-1',action:'hide-post'};
+  assert.equal(validate(response,request),true);
+  const actionCases=[
+    ['hide-post','hidden','resolved','게시글 숨김'],
+    ['delete-post','removed','resolved','게시글 삭제(복구 가능)'],
+    ['restore-post','published','resolved','게시글 복구'],
+    ['dismiss-report',null,'dismissed','위반 아님 처리']
+  ];
+  for(const [action,postStatus,reportStatus,auditAction] of actionCases){
+    const actionResponse={...response,post_status:postStatus,report_status:reportStatus,audit_entry:{...response.audit_entry,action:auditAction}};
+    assert.equal(validate(actionResponse,{...request,action}),true,`${action} response should validate`);
+  }
+  assert.equal(validate({...response,target_id:'different-post'},request),false);
+  assert.equal(validate({...response,target_type:'open_talk_post'},request),false);
+  assert.equal(validate({...response,audit_entry:{...response.audit_entry,target:'issue_post:different-post'}},request),false);
+  assert.equal(validate({...response,audit_entry:{...response.audit_entry,created_at:'invalid'}},request),false);
   const auditCommit = app.match(/function commitAdminModerationAudit\(result\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(auditCommit, /adminOperations\.audit\.unshift/);
   const discussionAction = app.match(/const discussionAction = event\.target\.closest\('\[data-discussion-action\]'\)[\s\S]*?\n  \}/)?.[0] || '';
@@ -310,4 +422,42 @@ test('all admin post moderation uses one RPC for post and audit changes', () => 
   const reportsRenderer = app.match(/\} else if \(page === 'reports'\) \{[\s\S]*?(?=\n  \} else if \(page === 'inquiries')/)?.[0] || '';
   assert.match(reportsRenderer, /const actionable = \['미검토', '검토 중'\]\.includes\(report\.status\)/);
   assert.match(reportsRenderer, /처리가 완료된 신고입니다/);
+});
+
+test('seven-day member suspensions have an exact expiry across database gates and admin UI', () => {
+  assert.match(memberModerationMigration, /next_suspended_until := now\(\) \+ interval '7 days'/i);
+  assert.match(memberModerationMigration, /'suspended_until', next_suspended_until/i);
+  assert.match(app, /action==='suspend-member'&&!result\?\.suspended_until/);
+  assert.match(app, /정지 기간 만료/);
+  assert.match(app, /suspendedUntil:x\.suspended_until/);
+  assert.match(suspensionExpiryMigration, /add column if not exists suspended_until timestamptz/i);
+  assert.match(suspensionExpiryMigration, /old\.suspended_until\)/i);
+  assert.match(suspensionExpiryMigration, /profile_status = 'suspended'[\s\S]*profile_suspended_until is null or profile_suspended_until > now\(\)/i);
+  assert.match(suspensionExpiryMigration, /public\.change_topic_vote/i);
+  assert.match(suspensionExpiryMigration, /function private\.guard_issue_reaction_window\(\)[\s\S]*?security definer[\s\S]*?set search_path\s*=\s*''[\s\S]*?profile_status = 'suspended'[\s\S]*?profile_suspended_until > now\(\)/i);
+  assert.match(suspensionExpiryMigration, /revoke execute on function private\.guard_issue_reaction_window\(\) from public, anon, authenticated/i);
+  assert.match(suspensionExpiryMigration, /create trigger guard_issue_reaction_window before insert or update or delete on public\.post_reactions/i);
+  assert.match(suspensionExpiryMigration, /tgtype = 23/);
+  assert.match(suspensionExpiryMigration, /tgtype = 31/);
+  assert.match(suspensionExpiryMigration, /현재 계정으로는 반응을 남길 수 없습니다/);
+  assert.match(suspensionExpiryMigration, /m\.suspended_until<=now\(\)/i);
+  assert.match(suspensionExpiryMigration, /create policy interests_self_insert/i);
+  assert.match(suspensionExpiryMigration, /finish_member_suggestions/i);
+  assert.match(suspensionExpiryMigration, /expire_member_suspensions/i);
+  assert.match(suspensionExpiryMigration, /cron\.schedule/i);
+  assert.match(suspensionExpiryMigration, /revoke execute on function private\.guard_member_writes\(\) from public, anon, authenticated/i);
+  assert.match(suspensionExpiryMigration, /grant execute on function public\.change_topic_vote\(uuid,text\) to authenticated/i);
+  assert.match(suspensionExpiryPreflight, /where extname = 'pg_cron'/i);
+  assert.match(suspensionExpiryPreflight, /suspended_without_expiry/i);
+  assert.match(suspensionExpiryPreflight, /post_reactions/i);
+  assert.match(suspensionExpiryPreflight, /pg_catalog\.pg_trigger/);
+  const preflightSql=suspensionExpiryPreflight.split(/\r?\n/).filter(line=>!line.trimStart().startsWith('--')).join('\n');
+  assert.doesNotMatch(preflightSql, /\b(insert|update|delete|alter|drop|create|grant|revoke)\s/i);
+  assert.ok(preflightSql.split(';').map(statement=>statement.trim()).filter(Boolean).every(statement=>/^select\b/i.test(statement)));
+  assert.match(suspensionExpiryMigration, /회원 7일 정지 자동 해제/i);
+});
+
+test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
+  assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
+  assert.match(indexHtml, /app\.js\?v=member-suspension-expiry-20261212/);
 });

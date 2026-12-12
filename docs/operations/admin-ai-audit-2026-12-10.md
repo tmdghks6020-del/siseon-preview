@@ -5,7 +5,7 @@
 
 ## 요약
 
-- 실제 텍스트 경로는 **OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Groq `openai/gpt-oss-120b`**다. Groq는 유료 사용량 요금이 있다. Cloudflare도 유료 토큰 요금이다. OpenAI만 유료라는 가정은 맞지 않는다.
+- 실제 텍스트 경로는 **OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Groq `openai/gpt-oss-120b`**다. Groq는 Free tier 한도 내 무과금과 Developer tier 토큰 과금을 모두 제공한다. 사용자는 OpenAI 이외 공급자는 무료 tier/할당량을 사용한다고 설명했으며, 계정 콘솔을 확인하지 않아 실제 요금제·청구 여부는 검증되지 않았다.
 - Gemini는 이미지 검수 우선, OpenAI는 이미지 생성 전용과 Gemini 검수 실패 시 대체 경로다. EXAONE과 Cloudflare는 현재 운영 글 생성 순서에 포함되지 않는다.
 - 같은 관리자의 API 연결 상태와 실사용 여부는 별개다. 설정 화면의 `connected`는 최근 테스트 성공에 가깝고, 사용량·성공률·요금 또는 실제 경로 사용을 뜻하지 않는다.
 - 신고함의 시연 전용 문구, 문의/제안/게시글 실패 후 로컬 상태 갱신, EXAONE 시험 모델 ID를 이번 수정 대상으로 확인했다.
@@ -15,13 +15,13 @@
 
 | 기능 | 실제 코드 경로와 모델 | 비용·조건 및 대체 동작 | 입력/외부 전송·근거 |
 |---|---|---|---|
-| 뉴스/커뮤니티 소재 찾기 | `content-admin`의 RSS/DCInside 공개 페이지 수집; 기사 후보의 댓글 관점 검수는 Gemini/텍스트 라우터 경로 | RSS·공개 페이지 수집 자체에는 모델 호출 없음. `community` 검수는 댓글 텍스트 최대 30개를 외부 AI에 전송하고 별도 비용/한도가 적용될 수 있음 | 댓글은 작성자 이름 대신 번호로 보내지만 내용 자체에 개인정보가 섞일 수 있음. 코드가 PII를 판별·제거하지 않음 |
-| AI 안건 후보 생성 | `content-admin.generateTopics` → `runAi` → OpenRouter free Nemotron Ultra → Groq GPT-OSS 120B | OpenRouter 무료 변형은 요청 수 제한과 빈 응답/공급자 장애 위험. 실패 뒤 Groq로 넘어가면 유료 사용량이 발생할 수 있음. 재시도는 다음 공급자 failover이며 무제한 내부 재시도는 아님 | RSS에서 수집·운영자가 고른 제목, 요약·출처와 안건 지침을 전송. 프로덕션 순서에서 `search:true`여도 OpenAI가 빠져 있어 router의 내장 web search는 켜지지 않음. RSS는 별도 자료 수집 경로 |
+| 뉴스/커뮤니티 소재 찾기 | RSS 기사 `topic_news_screen`은 Groq `openai/gpt-oss-120b` 단독. DCInside `community_comment_review`는 OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Groq `openai/gpt-oss-120b` | RSS·공개 페이지 수집 자체에는 모델 호출 없음. 커뮤니티 검수는 제목·본문·공개 댓글 최대 30개를 외부 AI에 보냄. 보내기 전 이메일·전화번호·주민등록번호 형식·URL·`@계정표시` 패턴을 마스킹한다. 공급자별 무료 한도/요금은 별도 적용 | 작성자 이름 필드는 보내지 않는다. 패턴 마스킹은 한국어 실명, 문맥상 주소·직장 등 모든 식별 정보를 판별하지 못하므로 비식별을 보장하지 않는다. 민감한 본문이 남을 수 있는 공개 댓글을 전달하는 잔여 위험이 있음 |
+| AI 안건 후보 생성 | `content-admin.generateTopics` → `runAi` → OpenRouter free Nemotron Ultra → Groq GPT-OSS 120B | OpenRouter 무료 변형은 요청 수 제한과 빈 응답/공급자 장애 위험. 실패 뒤 Groq로 넘어감. Groq Free tier 한도 내는 무과금이며 한도 초과 요청은 거부되고, Developer tier는 공개 토큰 단가로 과금됨. 재시도는 다음 공급자 failover이며 무제한 내부 재시도는 아님 | RSS에서 수집·운영자가 고른 제목, 요약·출처와 안건 지침을 전송. 프로덕션 순서에서 `search:true`여도 OpenAI가 빠져 있어 router의 내장 web search는 켜지지 않음. RSS는 별도 자료 수집 경로 |
 | 안건 문안 재작성 | `topics-rewrite` → OpenRouter 직접 호출 | OpenRouter 단일 요청. 다른 공급자로 대체하지 않음. `:free` 결과는 JSON 모드 강제 대신 파서 검증 | 편집 중인 제목·사실·찬반 관점 전송. 코드상 사용자 게시물 전송은 확인되지 않음 |
 | 홍보/SNS/네이버 글 | `generate` → 동일한 OpenRouter → Groq 경로; 생성물은 검토 필요 상태 | Groq 대체 시 비용 발생 가능. 실제 외부 발행은 별도 승인·예약 경로 | 공개 투표 제목, 요약, 사실, 양측 의견, 출처 링크 전송. 출처는 프롬프트 입력자료이지 OpenRouter/Groq의 브라우저 검색이 아님 |
 | 이미지 생성 | `generateSocialImage`와 역할 시험: OpenAI 이미지 API. 역할 시험 페이지에는 Gemini, OpenRouter, Cloudflare 실제 이미지 테스트 경로도 구현됨 | OpenAI는 유료. 모델은 설정값에 따라 달라지며, 현 코드의 기본 대체 모델은 날짜 기준 `gpt-image-2.5-flare`/설정 모델. 이미지별 비용은 크기·품질·입력에 따라 변함. OpenAI 외 테스트 공급자도 무료가 보장되지 않음 | 프롬프트와 생성 이미지가 공급자에 전달됨. 운영 시안은 공개 Supabase Storage에 업로드될 수 있음 |
 | 이미지 검수 | `reviewSocialImage`: Gemini `gemini-3.5-flash-lite` → OpenAI `gpt-6-luna`; API 역할 시험 화면은 공급자별 별도 시험 모델 | Gemini 무료 사용량은 제한되고 초과 시 유료 요금제면 비용 발생; 실패 후 OpenAI 대체는 유료 | 이미지 URL을 함수가 내려받고 이미지와 안건 텍스트를 외부에 전송. 사회관계망 공개용 시안 외 사용자 업로드 이미지를 다루는지 런타임에서 확인하지 않음 |
-| 베타 AI 계정 글·댓글·제안 생성 | `beta-bot-runner` cron → OpenRouter Nemotron Ultra → Groq GPT-OSS 120B | Groq fallback 비용 발생 가능. DB가 실제 회원 1,000명 도달 시 봇 중단 flag를 설정하도록 migration에 구현됨; 현재 운영 여부는 확인 못함 | 안건의 공개 정보와 최근 AI 글 제목을 전송. 공개 글을 자동 저장하는 스케줄 경로이며 운영 로그·현 cron 상태 미확인 |
+| 베타 AI 계정 글·댓글·제안 생성 | `beta-bot-runner` cron → **Groq GPT-OSS 120B → OpenRouter Nemotron Ultra** (2026-12-12 v15 배포) | 사용자가 OpenAI 이외 공급자는 무료 tier를 쓴다고 확인. Groq Free 한도 내 무과금이며 초과 요청은 거부; 실제 계정 tier는 콘솔 미확인. 운영 계측상 Groq 5/6 성공, OpenRouter 0/6 성공 | 안건 공개 정보와 최근 봇 글 제목을 외부 AI에 보낸 뒤 공개 계정 글·댓글·제안을 예약 생성. 순서 변경 뒤 실제 예약 생성은 아직 기다리고 있으며, 생성 결과·지연 개선은 후속 계측 필요 |
 | 연결 테스트/모델 비교 | API settings `integration-test`, `ai-fallback-test`, `ai-api-test.html` → 실제 API 요청 | “테스트”는 모의 검증이 아님. OpenAI 연결 테스트는 저품질 이미지 1장을 실제 생성. 대체 경로 테스트는 OpenRouter/Groq 호출. 역할 비교의 OpenAI/Groq/Cloudflare/Gemini 등도 실제 요청 | 입력 텍스트·선택 이미지가 제공자에 전송됨. 사용량/요금·무료 할당량을 소모할 수 있음. 승인받지 않아 실행하지 않음 |
 
 ### 공개 사양과 모델 적합성 (확인일 2026-12-10)
@@ -31,12 +31,12 @@
 | OpenRouter Nemotron 3 Ultra `:free` | 공개 가격 0달러지만 free 모델은 기본 계정당 50 요청/일, 20 요청/분 한도(실패도 일일 한도에 반영). 무료 사용 데이터 처리 정책상 기밀·개인정보를 보내지 말라는 경고가 모델 페이지에 표시됨. 해당 무료 모델은 `response_format`을 지원하지 않아 앱은 JSON 파싱 검증에 의존 | 공개·비민감 기사 자료 기반의 값싼 초안 후보에는 적합할 수 있으나, 외부 댓글 원문에 개인정보가 있을 수 있는 경로에는 그대로 사용하지 말아야 함. 안정성/품질은 실제 비교 전 확정 불가. [OpenRouter 무료 한도](https://openrouter.ai/collections/free-models/), [Nemotron 모델 안내](https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b:free) |
 | Groq GPT-OSS 120B | 2026-12-11 공식 페이지 재확인: 입력 `$0.33/M`, 출력 `$0.71/M`; 131K context. 실제 운영 fallback 비용 발생. 이전 문서의 `$0.15/M`, `$0.60/M`은 현재 가격이 아니므로 계측 요율을 갱신함. [Groq 공식 모델 요금·한도](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
 | Gemini 3.5 Flash-Lite | Free tier 일부 사용 무료지만 제한; paid tier 입력 `$0.30/M`, 출력 `$2.50/M`. Free tier 입력은 제품 개선에 사용될 수 있음. [Google Gemini 요금](https://ai.google.dev/gemini-api/docs/pricing) |
-| Cloudflare Llama 3.3 70B | 입력 `$0.293/M`, 출력 `$2.253/M`; 24K context. 공짜가 아님. [Cloudflare 모델·요금](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) |
+| Cloudflare Llama 3.3 70B | Workers AI Free는 하루 10,000 Neurons까지 무상이고 한도 초과 요청은 실패한다. Workers Paid는 무상 할당량 초과분에 `$0.011/1,000 Neurons`를 청구한다. 모델 사용량 환산 단가는 입력 `$0.293/M`, 출력 `$2.253/M`이며 실제 계정 요금제는 확인하지 않았다. [플랫폼 요금·할당량](https://developers.cloudflare.com/workers-ai/platform/pricing/), [모델 안내](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) |
 | EXAONE API / K-EXAONE | 현 공개 API 문서는 `model: "k-exaone"`, text-only, 1,048,576 context. 공개 페이지에서 요금을 확인하지 못해 무료로 분류할 근거가 없음. 코드의 `k-exaone_v2.5`는 현재 문서에 나온 ID와 다르며 실호출 미검증. [EXAONE API 모델 문서](https://docs.exaone.ai/en/docs/k-exaone) |
 | OpenAI 텍스트 | 2026-12-11 공식 표준 요금 재확인: `gpt-6-luna` 입력 `$0.10/M`, 출력 `$0.50/M`; `gpt-6.2-astra` 입력 `$8/M`, 출력 `$40/M`(캐시/배치/Fast 등은 별도). 일반 운영 텍스트 순서에서는 제외되어 있음. [GPT-6 Luna 모델 요금](https://developers.openai.com/api/docs/models/gpt-6-luna), [OpenAI 가격](https://developers.openai.com/api/docs/pricing) |
 | OpenAI 이미지 | 이미지 생성은 별도 이미지 토큰 요금이 적용되므로 일반 텍스트 1회 가격으로 산정할 수 없음. 사전 호출 없이 고정 비용을 주장하지 않음. [OpenAI 이미지 가격표](https://developers.openai.com/api/docs/pricing) |
 
-**추천 결론:** 현재 시안/운영 코드의 공정한 한국어 품질·JSON 준수·사실성·균형성을 실제 같은 입력으로 비교하지 못했으므로 운영 모델 교체를 추천하지 않는다. 안전한 공개·익명 입력 평가집으로 형식 통과율, 근거 외 주장 수, 양측 길이 균형, 응답시간을 먼저 비교할 것. 그때까지는 무료 모델을 “항상 무료”로 취급하지 않고 Groq/Cloudflare 사용량을 유료로 예산 잡는다. OpenRouter free 또는 Gemini free를 쓸 때 개인정보가 들어갈 수 있는 외부 댓글/운영자료 입력을 차단·비식별화하는 서버 측 경계가 선행돼야 한다.
+**추천 결론:** 현재 시안/운영 코드의 공정한 한국어 품질·JSON 준수·사실성·균형성을 실제 같은 입력으로 비교하지 못했으므로 운영 모델 교체를 추천하지 않는다. 안전한 공개·익명 입력 평가집으로 형식 통과율, 근거 외 주장 수, 양측 길이 균형, 응답시간을 먼저 비교할 것. Groq와 Cloudflare Workers AI는 무료 한도 안에서 무상으로 사용할 수 있으나, 계정 요금제·사용량에 따라 초과 요청 거부 또는 유료 과금이 달라진다. OpenRouter free 또는 Gemini free를 쓸 때 개인정보가 들어갈 수 있는 외부 댓글/운영자료 입력을 차단·비식별화하는 서버 측 경계가 선행돼야 한다.
 
 ### 승인 전 안전 벤치마크 입력·채점 기준
 
@@ -208,7 +208,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 | OpenAI `gpt-6-luna` | `$0.00060` | 입력 1,000 + 출력 1,000 tokens 상한, 표준 입력 `$0.10/M`, 출력 `$0.50/M`; [GPT-6 Luna 공식 모델 요금](https://developers.openai.com/api/docs/models/gpt-6-luna) |
 | Gemini `gemini-3.5-flash` | `$0.01050` | 표준 입력 `$1.50/M`, 출력 `$9/M`; 무료 tier는 무료지만 입력이 제품 개선에 쓰일 수 있음. [Gemini 공식 요금표](https://ai.google.dev/gemini-api/docs/pricing) |
 | Groq `openai/gpt-oss-120b` | `$0.00104` | 입력 1,000 + 출력 1,000 tokens 상한, 2026-12-11 공식 가격 입력 `$0.33/M`, 출력 `$0.71/M`; [Groq 공식 모델 요금](https://console.groq.com/docs/model/openai/gpt-oss-120b) |
-| Cloudflare Llama 3.3 70B | `$0.002546` | 입력 `$0.293/M`, 출력 `$2.253/M`; [Cloudflare 공식 모델 요금](https://developers.cloudflare.com/ai/models/%40cf/meta/llama-3.3-70b-instruct-fp8-fast/) |
+| Cloudflare Llama 3.3 70B | Free 한도 내 `$0`; Free 한도 초과 요청은 실패. Paid 초과 사용량은 Neurons 기준 과금 | 모델 입력 `$0.293/M`, 출력 `$2.253/M` 환산치는 usage 비교용이다. 플랫폼 과금은 Free 하루 10,000 Neurons 및 Paid 초과분 `$0.011/1,000 Neurons` 기준. [플랫폼 요금](https://developers.cloudflare.com/workers-ai/platform/pricing/), [모델 안내](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/) |
 | OpenRouter Nemotron 3.5 Lightning `:free` | `$0` 모델 단가 | 역할 시험에서 쓰는 정확한 모델은 `nvidia/nemotron-3.5-lightning:free`. `:free`는 모델 토큰 요금 `$0`, 기본 20 req/min·50 req/day이며 실패도 일일 quota에 계산된다. 이 모델은 `response_format` JSON 강제를 지원하지 않아 파서 검증에 의존한다. OpenRouter 안내는 이 무료 endpoint에 개인정보·기밀자료를 올리지 말라고 명시한다. [모델 문서](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free), [무료 모델 한도](https://openrouter.ai/collections/free-models) |
 | EXAONE `k-exaone` | 산정 불가 | 공식 모델 문서에서 공개 가격을 확인하지 못해 이번 상한 계산에서 제외. [EXAONE API 모델 문서](https://docs.exaone.ai/en/docs/k-exaone) |
 
@@ -222,7 +222,7 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 
 - 승인된 설계에 따라 로컬에 `ai_usage_events` migration 초안, Edge Function 계측, `ai-usage-summary` 관리자 집계 action과 API 설정 화면의 사용 현황 표를 추가했다. 공급자가 주지 않는 사용량과 알려지지 않은 비용은 NULL/산정 불가로 표시하고, 프롬프트·결과·원본 오류·사용자 식별자는 저장하지 않도록 했다.
 - 운영 실행에서 `integration_connections.last_tested_at`/모델 라벨이 연결 테스트처럼 덮이는 동작을 막고 cooldown만 갱신하도록 했다. 최근 테스트 메타데이터와 런타임 사용 요약은 화면에서 구분된다.
-- 비용 이벤트는 제한된 날짜 버전의 텍스트 요금표 기준 추정치다. 실제 청구액이 아니며 이미지 가격 및 요금표에 없는 모델은 산정하지 않는다. 고정 `:free` 모델 단가만 사용량 여부와 무관하게 0으로 표시하고, 유료 텍스트 모델은 입력·출력 토큰이 모두 제공될 때 계산한다. 요금표 갱신 전 비용 열을 실제 청구액으로 해석하지 않는다.
+- 비용 이벤트는 제한된 날짜 버전의 텍스트 요금표 기준 추정치다. 실제 청구액이 아니며 무료 할당량·크레딧·계정 요금제를 반영하지 않는다. Cloudflare Workers AI 값은 토큰 단가의 비교용 환산치이며, 실제 과금은 10,000 Neurons/일 무료 할당량과 Paid 플랜의 Neurons 청구를 따른다. 이미지 가격 및 요금표에 없는 모델은 산정하지 않는다. 고정 `:free` 모델 단가만 사용량 여부와 무관하게 0으로 표시하고, 나머지 가격 있는 텍스트 모델은 입력·출력 토큰이 모두 제공될 때 계산한다. 요금표 갱신 전 비용 열을 실제 청구액으로 해석하지 않는다.
 - 로컬 검증 및 배포 업데이트 (2026-12-11): `node --test tests/*.test.cjs` 36/36 통과, 주요 browser JS `node --check`, `git diff --check` 통과. commit `95dccdcd3ad47e69f60e53006d9c37e9ccf38f69`가 GitHub Pages run `48702314270` 성공으로 배포됐다. 실제 Pages는 정적 파일 배포이며 Supabase Edge Function을 배포하지 않는다.
 - 사용자가 승인한 90일 보존을 반영해 telemetry migration 초안에 매일 `pg_cron` 정리 job을 추가했다. 적용 시 90일 초과 telemetry 행은 영구 삭제된다. 운영 migration은 미적용이므로 실제 보존 동작은 미검증이며, production의 동일 이름 job, 초과 행 수, cron/runtime와 권한 확인 및 적용 승인이 남아 있다.
 
@@ -279,6 +279,8 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 
 사용자가 승인한 5개 역할별 테스트 모델에 동일한 합성 주제(공공 도서관 운영시간)를 한 번씩 요청했다. 이 비교는 한 샘플씩의 탐색 결과이며, 운영 route 변경 근거가 아니다. 공급자에 저장되는 입력은 합성 정보뿐이다.
 
+**실행 구분:** [`ai-model-comparison-2026-12-11.md`](ai-model-comparison-2026-12-11.md)는 같은 날짜의 별도 역할 테스트로, “퇴근 뒤 메신저 업무 요청에 다음 날 답할지 즉시 답할지”라는 다른 합성 입력을 사용했다. 이 보고서의 도서관 입력 테스트는 telemetry 계측이 가능한 별도 실행이다. 두 입력의 응답시간·품질 결과를 한 표본으로 합산하거나 서로 재실행 결과로 간주하지 않는다. 두 보고서 모두 기능은 `topic_selection`이며, SNS·블로그·이미지 기능을 평가하지 않았다.
+
 | 공급자 / 시험 모델 | 호출 결과 | 지연 | 계측 토큰 | 품질 관찰 |
 |---|---:|---:|---:|---|
 | OpenAI `gpt-6-luna` | 실패, HTTP 401 | 2.1초 | 제공되지 않음 | API 키/권한 문제로 응답 생성 없음. 사용량 비용은 집계되지 않음. |
@@ -287,9 +289,9 @@ RLS 정의는 `supabase/migrations/202611240004_site_data_rls.sql` 및 후속 mi
 | OpenRouter `nvidia/nemotron-3.5-lightning:free` | 실패, 토큰 한도 잘림 | 13.0초 | 제공되지 않음 | 완료된 안건을 반환하지 못함. |
 | Cloudflare `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | API 성공 | 4.7초 | 343 입력 / 89 출력 | 형식과 핵심 질문은 유효하고 간결했으나, 선택지별 이유가 충분히 제시되지 않아 서비스 기준의 설명 밀도가 부족함. |
 
-세 성공 호출의 계측 비용 추정 합계는 **$0.00163659** (Cloudflare $0.00030102, Gemini $0.00069750, Groq $0.00063807)였다. OpenAI 실패는 비용 `NULL`, OpenRouter 실패는 $0으로 기록됐다. 이는 애플리케이션의 추정값이지 공급자 청구서 확인이 아니다. 총 추정치는 사전 승인 상한 $0.014686 이내다.
+세 성공 호출의 계측 비용 추정 합계는 **$0.00163659** (Cloudflare $0.00030102, Gemini $0.00069750, Groq $0.00063807)였다. Cloudflare 값은 모델의 공개 토큰 단가 환산치이며 실제 Workers AI 청구액은 아니다. Free 사용량은 매일 10,000 Neurons까지 무상이고, Free 한도 초과는 실패한다. Workers Paid 계정은 무상분 초과 사용에 Neurons 단가가 적용된다. 실제 계정 요금제와 해당 일자 잔여량은 확인하지 않았다. OpenAI 실패는 비용 `NULL`, OpenRouter 실패는 $0으로 기록됐다. 앱 계측 추정 총액은 사전 승인 상한 $0.014686 이내다.
 
-**권고:** 현재 운영 라우팅을 유지한다. 한 번의 호출만으로 모델 품질·안정성을 일반화할 수 없다. 특히 Groq 응답은 근거에 없는 세부사항을 덧붙였으므로 승인 없는 자동 게시에 사용하면 안 된다. Gemini와 OpenRouter는 이번 시험에서 포맷/완료 조건을 통과하지 못했다. Cloudflare는 추가 검증 후보로만 볼 수 있고, 충분한 설명과 사실성 기준을 다시 통과하기 전에는 운영 기본 모델로 승격하지 않는다. OpenAI는 이번 결과로 모델 품질을 판단할 수 없고 관리자 키/권한 설정을 별도 점검해야 한다.
+**기능별 적용 판단:** 안건 후보 생성·토론/SNS 문안의 현재 OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` 운영 기본 모델은 이번 role-test의 `nvidia/nemotron-3.5-lightning:free`와 다른 모델이므로 직접 비교 검증된 것으로 보지 않는다. Groq `openai/gpt-oss-120b`는 두 합성 입력의 관찰에서 범위가 넓어지거나 근거를 보탠 사례가 있어 가용성 fallback으로만 유지하고, 사람이 출처·사실을 검토하기 전 공개하지 않는다. Gemini `gemini-3.5-flash`와 Cloudflare Llama 3.3 70B는 `topic_selection`에서만 각각 출력 형식/완성도와 이유의 깊이를 추가 검증할 후보이며, 운영 기본값으로 승격할 근거가 부족하다. 이미지 검수에 쓰는 Gemini `gemini-3.5-flash-lite`, 이미지 생성의 OpenAI 경로, OpenRouter 단독 문안 재작성은 이 텍스트 안건 비교의 평가 대상이 아니므로 별도 평가 전에는 현 경로를 유지한다. OpenAI 시험은 401로 품질 판단 불가이며 키/권한은 별도로 확인해야 한다.
 
 DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계와 운영 cron은 정상이다. 사용량 이벤트에는 프롬프트/응답 본문이 저장되지 않았다. 호출은 각 모델 한 번으로 제한했으며 반복 벤치마크는 하지 않았다.
 
@@ -357,9 +359,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 ## AI 비용 표시의 계정 요금제 한정 — 2026-12-11
 
 - 관리자 사용 현황의 `추정 비용(USD)`은 공급자가 반환한 토큰·사용량에 공개 단가를 적용한 계산치다. 운영 계정의 무료 잔량, 요금제, 크레딧을 읽지 않으므로 청구액으로 해석하면 안 된다. 실제 계정 청구 내역은 공급자 콘솔에서 확인해야 한다.
-- 공식 문서 조회(2026-12-11): Groq `openai/gpt-oss-120b`의 공개 Developer 단가는 입력 $0.15/1M 토큰, 출력 $0.60/1M 토큰이며 Free tier에는 별도 제한이 있다. Cloudflare Workers AI는 하루 10,000 Neurons 무료 할당량, Paid 플랜에서 초과분 $0.011/1,000 Neurons로 안내한다. OpenRouter의 `:free` 모델은 계정 기준 분당 20회·일 50회 한도이며 실패 요청도 일일 한도에 포함된다. Google Gemini API 표준 무료 tier는 제공되지만 무료 요청 입력은 제품 개선에 사용될 수 있다고 표기한다.
+- 공식 문서 최신 확인(2026-12-12): Groq `openai/gpt-oss-120b`의 Developer 공개 단가는 입력 $0.33/1M, 출력 $0.71/1M 토큰이다. Groq Free tier는 모델별 사용 한도가 있고 한도 초과 요청은 거부되며, Developer tier 전환 시 결제 수단이 필요하다. Cloudflare Workers AI Free는 하루 10,000 Neurons를 제공하고 초과 요청은 실패한다. Workers Paid는 무료 할당량 초과분에 $0.011/1,000 Neurons를 청구한다. 실제 Cloudflare 계정 요금제·잔량은 확인하지 않았다. Gemini API도 별도 무료 tier/유료 조건을 둔다. OpenRouter의 `:free` 모델 기본 계정 한도는 분당 20회·일 50회이며 실패 요청도 일일 한도에 포함된다.
 - 앱에 저장된 계정이 어느 요금제인지, 실제 과금/크레딧이 있었는지는 비밀값을 읽지 않고 앱만으로 확정할 수 없다. 현재 AI 로그의 비용 칸도 청구 원장과 대조되지 않은 추정치다. 이 차이를 관리 화면의 사용량 설명에 추가했다.
-- 참고: [Groq GPT-OSS 120B 가격](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Cloudflare Workers AI 가격](https://developers.cloudflare.com/workers-ai/platform/pricing/), [OpenRouter 가격·무료 호출 한도](https://openrouter.ai/pricing), [Gemini API 가격](https://ai.google.dev/gemini-api/docs/pricing).
+- 참고: [Groq GPT-OSS 120B 모델·Developer 가격](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Groq 결제 안내](https://console.groq.com/docs/billing-faqs), [Cloudflare Workers AI 가격](https://developers.cloudflare.com/workers-ai/platform/pricing/), [OpenRouter 가격·무료 호출 한도](https://openrouter.ai/pricing), [Gemini API 가격](https://ai.google.dev/gemini-api/docs/pricing).
 
 ## 관리자 게시글 조치와 감사 기록 원자 처리 준비 — 2026-12-11
 
@@ -368,3 +370,82 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 정적 회귀 검사는 일반 게시글 메뉴의 직접 UPDATE가 다시 생기는 경우, RPC 응답 전에 화면 상태를 바꾸는 경우, 미처리 신고 연결이 빠지는 경우를 확인한다. 전체 `node --test tests/*.test.cjs` 53/53 및 세 브라우저 스크립트 구문 검사, `git diff --check` 통과.
 - 변경은 로컬 코드만이며 운영 DB migration 적용, GitHub 푸시, Pages 배포는 하지 않았다. DB 함수 ACL/RLS와 production 신고 target 값은 아직 읽기 전용 확인하지 못했다. 다음 절차의 개인정보 없는 조회 SQL은 [report-moderation-readonly-preflight-2026-12-11.sql](report-moderation-readonly-preflight-2026-12-11.sql)에 준비했다. 실행 결과와 별도 DB 적용 승인, 비운영 fixture 검증 뒤에만 클라이언트를 배포한다.
 - 원격 상태를 읽기 전용 재확인했다. GitHub `main`은 `0852700`에 머물고 Pages run `48745036435`는 성공했으며 공개 Pages는 HTTP 200으로 `app.js?v=audit-log-cap-20261211`을 제공했다. `.github/workflows/deploy-pages.yml`은 정적 사이트만 배포하고 Supabase migration을 실행하지 않는다. 현재 작업 환경에는 Supabase 연결 환경 변수 이름이 하나도 설정되지 않았다.
+
+## 회원 제재 저장 처리 보완 — 2026-12-12
+
+- 회원 경고·정지·복구와 권한 변경에서 네트워크 요청이 throw될 때도 오류를 관리자에게 표시하고, 서버가 저장한 행을 확인한 뒤에만 화면 상태를 반영하도록 공통 `persistBeforeCommit` 경로로 변경했다. 기존에는 반환형 Supabase 오류는 처리하지만 throw된 연결 오류는 사용자 메시지 없이 끝날 수 있었다.
+- `suspended_until` schema가 없는 경우 회원 조회 fallback과 7일 정지 차단은 로컬 변경에 포함되어 있다. 현재 미적용 RPC 초안은 경고 전환 시 기존 정지 종료 시각을 지우고 제재를 해제한다.
+- 당시 변경 후 `tests/admin-operations.test.cjs` 31/31, 전체 suite 58/58 통과했다. 최신 누적 변경 검증은 아래 2026-12-12 후속 기록을 참조한다.
+- 운영 회원 제재/권한은 변경하지 않았다. migration 003/004, Pages push와 관리자 live write는 실행하지 않았다. 운영 DB 사전점검 결과가 없어 원격 RPC 적용 상태는 미확인이다.
+- 핵심 운영 데이터 조회에 실패하면 이전/빈 관리자 화면 대신 오류와 다시 불러오기만 표시하고 관리자 메뉴 배지도 `!`로 바꾸도록 보완했다. 성공한 재조회만 오류 상태를 해제한다. 정적 회귀 검증은 추가했으며 전체 검사 결과는 후속으로 기록한다.
+
+## 2026-12-12 후속 점검
+
+- 현재 코드의 실제 text fallback은 OpenRouter free Nemotron Ultra → Groq `openai/gpt-oss-120b`다. Groq가 OpenAI의 open-weight 모델을 Groq API로 제공한다는 사실과, OpenAI API를 쓴다는 것은 다르다. 사용자는 OpenAI 외 연결은 무료 tier/할당량으로 운영한다고 설명했다. 관리자 설정 문구도 Groq Free tier 한도 내 무과금·한도 초과 요청 거부, Developer tier 전환 시 토큰 과금으로 구분한다. 공급자 콘솔을 읽지 않았으므로 실제 조직의 요금제/청구는 미확인이다.
+- 2026-12-12 공식 문서 확인에서 Groq GPT-OSS 120B의 Developer 단가는 입력 `$0.33/M`, 출력 `$0.71/M`이었다. 이는 Developer tier 가격이며 Free tier 사용이 자동 과금된다는 뜻이 아니다. [Groq 모델 요금](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Groq 결제 FAQ](https://console.groq.com/docs/billing-faqs). OpenRouter `:free` 기본 한도는 20회/분·50회/일이며 실패 요청도 일일 한도에 포함된다. [OpenRouter 무료 모델과 한도](https://openrouter.ai/collections/free-models/).
+-- 회원 제재·복구·신뢰 등급 변경은 migration 005의 `admin_moderate_member` RPC로 DB 저장과 감사 기록을 한 트랜잭션에서 처리한다. UI는 RPC의 회원·감사 반환값을 검증한 뒤 반영한다. migrations 004/005는 별도 승인을 받아 production에 적용했고 catalog/cron과 첫 만료 실행 성공을 확인했다. 실제 회원 조치와 UI 브라우저 실행은 하지 않았다.
+- migration 004는 `suspended_until`, self-write와 반응 권한의 만료 판단, 15분 자동 해제·감사 작업을 운영에 설치했다. 기존 정지 회원은 없었으며 12/12 02:15 UTC 첫 cron 실행은 성공했다.
+- migration 003의 신고/게시물 원자 조치 RPC와 migrations 004/005는 production preflight 이후 각각 별도 승인으로 적용했다. 적용 버전과 ACL은 아래 production 점검 기록을 참조한다.
+- 전체 테스트는 아래 2026-12-12 후속 기록 기준 62/62 통과했다. `node --check app.js`, `admin-operations.js`, `content-automation.js`, `git diff --check`도 통과했다. 이는 정적·mock 검증이며 운영 관리자 브라우저에서 실제 조치한 증거는 아니다.
+- `main`은 현재 `origin/main`보다 4개 커밋 앞서 있고 추적 파일 수정 및 비추적 작업 파일이 있다. GitHub Primary connector는 권한 scope가 비어 있고 `git ls-remote`는 DNS 실패로 push/Actions를 확인할 수 없다. 따라서 관리자 UI 변경은 Pages에 배포되지 않았다. Supabase `content-admin`의 개인정보 패턴 마스킹 수정은 별도 배포하여 v110 source를 확인했다.
+
+## 관리자 메뉴 정적 상태 갱신 — 2026-12-12
+
+아래 표는 현재 체크아웃의 코드 구조와 production schema/RPC 확인을 함께 정리했다. 운영 메뉴 CRUD를 실행한 결과로 해석하면 안 된다. migrations 003/004/005와 `content-admin` v110은 운영 반영됐지만 Pages의 UI 변경은 GitHub 권한 복구 전이라 미배포다.
+
+| 관리자 메뉴 | 현재 코드 상태 | 남은 확인·영향 |
+|---|---|---|
+| 대시보드 | 서버에서 집계한 회원 총수와 업무 요약을 렌더링한다. | 상세 목록 일부는 안전 조회 상한을 따르며 방문 통계 RPC의 운영 권한·오류 상태는 live 확인 필요. |
+| 공지사항 관리 | Supabase 저장 성공 후 화면을 반영하고 실패를 표시한다. 게시/내림·상단 고정·수정·삭제 경로가 있다. | 운영자 RLS와 실제 CRUD, 감사 기록 지속성 및 수정 이력 부재를 확인해야 한다. |
+| 투표 관리 | 서버 안건의 홍보 이동·보관·삭제와 투표 집계를 제공한다. 위험 조치에는 확인 절차가 있다. | Edge Function/RPC의 production 버전·권한, 마감·삭제 후 공개 페이지와 집계 일치 여부는 미검증. |
+| AI 안건 검토 | 후보 목록과 승인 전 편집 흐름을 사용한다. 자동 승인 없이 사람 검토 정책을 따른다. | Pages 및 `content-admin` 배포본의 동작, 출처 검토·예약 공개·롤백을 운영에서 검증하지 못함. |
+| API 설정·모델 사용량 | 연결 테스트, 저장된 설정, 기능 경로, 계측 요약을 별도 표시한다. 테스트 요청은 실제 공급자 호출이다. | 운영 migration/function 상태와 공급자 계정 요금제, 모델별 실제 비용·성공률을 재확인해야 한다. 비밀값은 점검 대상에서 제외. |
+| 홍보 콘텐츠·예약 발행 | 투표 상세에서 콘텐츠 초안·예약·발행 상태를 여는 서버 경로가 있다. | 게시 권한·예약 cron·실패 재시도·외부 게시 결과는 실제 호출 없이 검증되지 않음. 목록 상한도 확인 필요. |
+| 지난 투표 보관함 | 공개 보관 목록을 관리자 화면에 복제해 표시한다. | 별도 검색·페이지 이동이 없고, 운영 DB의 전체 보관 안건 및 읽기 전용 동작 미검증. |
+| 이용자 주제 제안 | 제안/반응과 후보 등록 상태를 읽고 AI 안건 검토로 연결한다. | 서버 반응 집계와 후보 등록 cron의 실제 적용·기한 안내가 운영에서 맞는지 확인 필요. |
+| 자유게시판 관리 | 게시글·댓글·신고 맥락을 표시하며 저장 후 로컬 상태를 갱신한다. 조치 RPC는 migration 003으로 운영 DB에 적용됐고 ACL을 catalog로 검증했다. | RPC action별 실제 실행/실패 경로, 페이지네이션, 운영 브라우저 RLS, 댓글 개인정보 최소화는 미검증. |
+| 회원 관리 | 전체 회원 수와 최근 관리 가능한 회원 목록을 구분하고, 경고·7일 정지·복구·신뢰 등급 변경 UI를 제공한다. DB 만료 컬럼, 원자 RPC, 자동 해제 cron은 migration 004/005로 운영에 적용됐으며 메타데이터를 확인했다. | 실제 관리자 브라우저 동작, 비운영 fixture, cron 첫 실행·감사 결과는 미검증. |
+| 탈퇴 회원 관리 | 관리자 RPC로 최근 탈퇴 요청을 제한된 기간·페이지 단위로 조회한다. | 탈퇴 사유 원문 최소 노출, 90일 정리 cron·권한·실행 결과와 이의 처리 절차를 운영환경에서 확인하지 못함. |
+| 이슈 토론 글 | 숨김·복구 시 신고함의 미처리 건과 연결하고, 서버 RPC 저장 뒤 화면을 바꾸도록 개선했다. | RPC migration 003이 production에 적용되고 함수 ACL을 catalog로 확인했다. 실제 조치·실패 흐름과 운영 화면은 미검증. 오래된 글 검색·페이지 이동도 부족하다. |
+| 신고·게시글 | 신고·대상 게시글 조치를 `admin_moderate_post` 한 번의 요청으로 처리한다. 화면 반영 전에 반환된 target type/ID, 신고·게시글 상태, 감사 action/target/time이 요청과 맞는지도 확인한다. | migration 003이 적용됐고 `SECURITY INVOKER`, authenticated 실행·anon 차단을 확인했다. 운영 조치와 RLS 시나리오는 실행하지 않았다. |
+| 회원 문의 | 접수 본문·상태·답변/메모를 서버 저장 후 반영한다. 답변은 회원 페이지 기록이며 이메일 발송이 아니다. | 운영 저장·RLS와 계정에 연결되지 않은 문의의 응답 절차, 목록 검색·페이지 이동이 미검증/부족. |
+| 제휴 문의 | 내부 검토 상태와 메모를 서버에 저장한다. | 외부 이메일/CRM 연동은 없으며, 운영 RLS·응답 절차·검색/페이지 이동은 미검증 또는 미구현. |
+| 운영 기록 | `admin_audit_log`와 `content_audit` 원천을 구분해 합산 조회·내보내기하고 일부 조회 실패를 표시한다. | 각 원천 상한을 넘는 오래된 기록은 생략될 수 있음. 운영자 실세션 읽기, 감사 insert 실패·원자성, pagination은 추가 확인 필요. |
+
+이 메뉴 점검은 코드 수준의 현황표다. 이 문서의 완료 기준을 만족하려면 Supabase에서 [통합 읽기 전용 사전점검](admin-migrations-readonly-preflight-2026-12-12.sql) 결과를 확보하고, 승인된 DB 변경 이후 관리자 브라우저에서 권한별·읽기 전용 동작을 다시 검증해야 한다.
+
+## Supabase production 재점검 — 2026-12-12
+
+- 연결된 Supabase `siseon` 프로젝트에서 migration history를 읽기 전용으로 확인했다. AI 계측/감사 `202612110001`, `202612110002`에 이어 관리자 RPC와 회원 정지 migration이 `20261212020102`, `20261212020625`, `20261212020637` 버전으로 기록돼 있다. migration history에는 `inserted_at` 컬럼이 없어 첫 점검 쿼리는 실패했다. 이후 실제 컬럼에 맞춰 version/name만 조회했다.
+- 운영 `ai_usage_events`와 `content_audit`은 RLS enabled이며 각각 19행·372행이다. 행 내용은 열지 않았다. `content_audit`에는 `authenticated` SELECT 허용 정책과 `public.is_siseon_admin()` restrictive gate가 함께 있고, service_role은 INSERT/SELECT만 가진다. PostgreSQL은 permissive 정책을 OR로 결합한 뒤 restrictive 정책을 AND 적용하므로 이 정책 조합은 의도상 비관리자 SELECT를 gate 한다. 실제 역할별 SELECT 시뮬레이션은 아직 실행하지 않았다. migration SQL은 append-only라고 설명하면서 service_role SELECT도 허용한다. content_audit에는 별도 보존 정리 트리거가 없으며, 행 수만으로 보존·삭제 정책은 확인되지 않는다.
+- 관리자 원자 처리 preflight에서 신고 target 1건(`issue_post`, dismissed), 운영 회원 2명(active), suspended 0명을 집계했다. 게시물·회원 개인정보와 신고 사유는 조회하지 않았다. 회원 관리자 RLS와 `admin_audit_log` insert 정책도 확인했다.
+- 사용자의 별도 승인 후 migration 003, 004, 005를 차례로 적용했다. Supabase 버전은 각각 `20261212020102`, `20261212020625`, `20261212020637`이다. 두 public RPC는 `SECURITY INVOKER`, 빈 `search_path`, authenticated 실행 가능·anon/service_role 불가로 확인됐다. `private.expire_member_suspensions`는 postgres만 실행 가능하다.
+- `suspended_until`은 nullable timestamptz로 생성됐고 정지 만료 job은 `*/15 * * * *`, active, postgres 실행자로 등록됐다. 12/12 02:15 UTC 첫 실행은 `succeeded`로 기록됐으며 실행 메시지와 회원 행은 열지 않았다. 당시 정지 회원 집계는 0명이었다. AI telemetry 04:27 UTC 정리 job도 active이며 현재 run history에서는 성공 1회를 확인했다.
+- production AI integration status 메타데이터에서 `openrouter`는 `status=error`, `enabled=true`, cooldown 없음이고, `groq`는 connected/enabled다. `loadAi`는 `status`가 아니라 `enabled`와 cooldown만 검사하므로 error 표시여도 OpenRouter를 먼저 호출한 뒤 실패 시 Groq로 넘어간다. 공급자 인증정보 값은 읽지 않았다. 연결 메타데이터는 개별 API가 현재 성공한다는 증거가 아니다.
+- AI 사용량 테이블은 최신 aggregate 기준 20건이고 행 내용은 열지 않았다. 12/11 role comparison에서 OpenAI `gpt-6-luna` 1회는 `auth_error`, OpenRouter Lightning 1회는 provider error, Groq GPT-OSS는 성공했다. 운영 생성에서 OpenRouter Nemotron Ultra는 8회 실패, Groq GPT-OSS는 6회 성공·1회 실패를 기록했고, v15 배포 후 별도 자동 예약 1회가 Groq로 `completed`됐다. 집계는 개별 실행 결과일 뿐 공급자 청구 tier/invoice는 입증하지 않는다. 사용자는 OpenAI 외 공급자는 free tier를 쓴다고 확인했다.
+- `content-admin`은 version 110으로 배포했고 원격 bundle에 `privacy-redaction.ts` 및 제목·본문·댓글 마스킹 호출을 확인했다. Deno 별도 CLI와 비운영 fixture는 없지만 Supabase 배포 성공 및 사후 source 확인을 마쳤다. 실제 댓글을 수집하거나 외부 AI로 전송하는 동작은 실행하지 않았다. GitHub Primary 연결은 scope가 비어 있고 `git ls-remote`도 DNS 실패로 push/Actions 결과는 미확인이다.
+- 배포 소스와 최신 로컬 소스의 `content-admin` 인증 경계를 대조했다. `verify_jwt=false`지만 `OPTIONS` 외 공개 action은 공개 승인 안건 읽기 1개와 scheduler secret 검증 경로 1개뿐이며, 그 밖의 actions는 모두 bearer token의 Supabase 사용자 검증과 `user_roles.role='admin'` 확인 뒤 실행된다. source-regression test도 이 예외 allowlist와 순서를 검사한다. 실제 비관리자 HTTP 요청은 실행하지 않았다.
+
+## Supabase Advisor·최근 함수 응답 집계 — 2026-12-12
+
+- 최초 Advisor 점검 때 anon SECURITY DEFINER 경고는 16개였고, 회원 전용 RPC ACL migration 적용 뒤 14개로 줄었다. duplicate index와 RLS initplan migration 뒤 마지막 남은 `announcements` permissive SELECT 경고도 공지 정책 분리로 해소됐다. 현재 critical 0건, Advisor performance warning 0건이며 security warning은 anon SECURITY DEFINER 14개(공개 읽기·방문통계와 trigger 함수 포함), authenticated SECURITY DEFINER 29개, public schema `pg_net` 1개, leaked-password protection 비활성 1개다.
+- SECURITY DEFINER 접근 수치는 그 자체로 취약점 확정이 아니다. 함수 source와 ACL을 확인한 결과 public read RPC는 투표 완료·보관·공개 조건을 검사하고, admin RPC는 `is_siseon_admin()`을 검사한다. trigger-return 함수들은 직접 RPC endpoint로 호출할 수 없다. `record_member_visit` 및 `record_member_active_seconds`의 과도한 익명 실행 권한은 별도 승인 migration `20261212023347`로 회수했고 authenticated 실행 권한을 확인했다.
+- 최신 catalog에서 로그인 역할에 EXECUTE가 있는 SECURITY DEFINER 함수 29개를 반환 형식·ACL과 함께 대조했다. 관리자 전용 `admin_beta_poll_breakdown`, `admin_today_site_visits`, `admin_today_site_visit_details`, `get_siseon_withdrawals`는 각 함수 본문에서 관리자 역할을 확인한다. `get_my_siseon_inquiries`, vote/reaction/withdraw 계열은 세션 사용자로 범위를 제한한다. 공개 보관 결과·마감 토론·공개 커뮤니티 요약과 제안 집계 함수는 서비스가 공개하도록 설계된 읽기 결과를 제공한다. 나머지 14개 anon 경고에는 trigger-return 함수 4개, `is_siseon_admin()`의 단일 boolean 응답, 그리고 공개 방문 통계/공개 결과 함수가 포함된다. 본문/권한을 확인한 범위에서 새로 발견한 무조건적 비관리자 민감정보 노출은 없었으며 비관리자 브라우저 로그인 테스트는 아직 하지 않았다.
+- 현재 Supabase 조직 요금제는 `free`이며 Auth leaked-password protection은 꺼져 있다. Supabase 공식 문서상 HaveIBeenPwned 기반 유출 비밀번호 차단 기능은 Pro 이상에서 제공되므로 현재 요금제에서는 Dashboard에서 켤 수 없다. 이 보안 기능이 필요하면 유료 요금제 비용을 사용자가 검토·승인한 뒤 Dashboard의 Auth password security에서 설정해야 한다. 요금제를 변경하거나 설정을 조작하지 않았다. [Supabase password security 문서](https://supabase.com/docs/guides/auth/password-security)
+- RLS initplan 27건은 26개 정책의 `auth.uid()`와 1개 정책의 `auth.role()`이 행마다 재평가될 수 있다는 성능 lint였다. 조건 의미를 유지하면서 `(select auth.uid())`/`(select auth.role())`로 감싸는 migration `20261212034420_optimize_auth_rls_initplans.sql`을 승인 후 적용했다. 대상 정책이 27개임을 확인하고 `ALTER POLICY`로 기존 역할·명령·qual/check를 보존했으며, 사후에는 27개 전부 initplan 형태·직접 미감싼 표현 0건 및 Advisor 해당 finding 해소를 확인했다. 익명 세션은 공지 5행·공개 자유게시판 글 149행만 보였고, synthetic non-admin authenticated 세션은 `is_siseon_admin=false`, 본인 프로필 0건, 감사·신고·content audit·AI telemetry 0건을 확인했다. 모두 읽기 전용 트랜잭션을 ROLLBACK했다. 실제 관리자 로그인 테스트는 아직 하지 않았다. [Supabase RLS 성능 안내](https://supabase.com/docs/guides/database/postgres/row-level-security#call-functions-with-select)
+- `content_audit_created_at_idx`와 `content_audit_recent_idx`는 완전히 동일한 btree `(created_at DESC)` index이며 앱 코드가 이름을 참조하지 않는다. 승인에 따라 migration `20261212033536_remove_duplicate_content_audit_index.sql`로 duplicate `recent_idx`만 제거했다. 사후 catalog에는 canonical `created_at_idx`, content_id partial index와 primary key만 남았다. `pg_net` schema 이동은 extension 사용처/지원 조건을 확인한 뒤 판단한다. `announcements` 정책은 조건이 서로 달라 권한 범위 검증 없이 합치지 않는다.
+- 최근 24시간 Supabase 함수 로그는 민감 payload/error 내용을 열지 않고 status별 건수만 집계했다. `content-admin`: 200 1,772건, 400 4건, 403 1건, 500 1건. `beta-bot-runner`: 200 11건, 401 1건, 502 1건. `publish-scheduled`: 200 285건. 비정상 status의 원인은 개인정보·요청 본문을 보지 않은 상태라 미분류다.
+- 베타 봇 AI telemetry의 변경 전 운영 시도는 OpenRouter Nemotron Ultra 6건 전부 `provider_error`(평균 28.009초), Groq GPT-OSS 6건 중 5건 성공(평균 6.353초)이었다. 사용자는 비-OpenAI 공급자는 free tier라고 확인했으며 공급자 콘솔의 현재 tier·청구서는 확인하지 않았다. 승인 후 `beta-bot-runner` v15를 Groq → OpenRouter 순서로 배포하고 원격 bundle에서 순서·기존 JWT 설정을 확인했다. 배포 후 기존 cron이 03:00:09 UTC에 실행해 beta bot run 1건이 `completed`됐고 Groq 사용 성공, 평균 latency 4.994초가 계측됐다. 이 예약 실행은 실제로 자동 생성 콘텐츠 저장을 수행했으나 콘텐츠 본문은 열지 않았고 수정하지 않았다. 표본 1건이므로 장기 성공률·품질 개선은 추가 관측이 필요하다.
+- 최신 권한 재점검에서 `record_member_visit(integer)`와 `record_member_active_seconds(integer)`는 ACL에 `PUBLIC EXECUTE`가 남아 있었으나 본문은 `auth.uid()` 없는 요청을 쓰기 전에 거부했다. 앱 호출은 로그인 회원 활동 추적뿐이다. 공개 방문 통계 `record_site_visit*`는 유지하고, 승인 migration `20261212023347_harden_member_activity_rpc_grants.sql`로 두 회원 전용 함수의 `PUBLIC`·`anon` 실행을 회수한 뒤 authenticated 실행을 재확인했다.
+- 사용자의 별도 승인 후 해당 권한 migration을 production에 적용했다. Supabase history 버전은 `20261212023347`; 사후 catalog에서 두 함수 모두 anon 실행 false·authenticated 실행 true, `record_site_visit`와 `record_site_visit_detail`은 anon/authenticated 모두 true임을 확인했다. 회원 활동 데이터는 쓰거나 읽지 않았다.
+- 권한 migration 회귀 테스트를 추가했다. 전체 테스트는 61/61 통과했고 브라우저 JavaScript 구문 검사 및 `git diff --check`가 통과했다.
+- 승인 후 migration `20261212033536`을 적용해 중복 index를 제거하고 catalog 정의를 확인했다. Advisor의 duplicate index finding이 해소됐다.
+- 승인 후 RLS initplan migration `20261212034420`을 적용해 대상 27개 중 감싸지 않은 auth 함수 호출 0건 및 Advisor finding 해소를 확인했다. anon과 synthetic non-admin 역할의 대표 조회 권한을 데이터 없이 집계했고 각 트랜잭션을 ROLLBACK했다. 전체 회귀 테스트는 정적 migration 검사를 포함해 63/63 통과했다.
+- 승인 후 migration `20261212035003_split_announcement_admin_policies.sql`을 적용해 공개 SELECT와 관리자 전용 INSERT/UPDATE/DELETE 정책을 분리했다. 사후 catalog의 명령·역할·조건을 확인했고 Advisor의 permissive-policy warning을 해소했다. synthetic non-admin 세션에서 `is_siseon_admin=false`, 게시 공지 5건·미게시 공지 0건을 확인하고 트랜잭션을 ROLLBACK했다. 실제 관리자 로그인·미게시 공지 조회 및 쓰기는 실행하지 않았다.
+
+## 공개 댓글 AI 입력의 직접 식별자 마스킹 — 2026-12-12
+
+- 코드 대조에서 커뮤니티 댓글 검수의 실제 경로가 Gemini가 아니라 OpenRouter free Nemotron Ultra → Groq GPT-OSS였음을 확인했다. RSS 기사 판정은 별도이며 Groq 단독 호출이다.
+- `reviewCommunityTopic`가 보내는 제목·본문·공개 댓글에서 이메일, 한국 전화번호, 주민등록번호 형식, URL, `@계정` 패턴을 공통 마스킹한 다음 AI 요청을 구성하도록 로컬 코드에 추가했다. 원본 게시글이나 Supabase 데이터는 변경하지 않는다.
+- 회귀 테스트는 각 입력 패턴이 가려지고 전송 prompt가 정제된 값만 사용하도록 검사한다. 최신 전체 `node --test tests/*.test.cjs`는 65/65, 세 브라우저 JS 구문 검사와 `git diff --check` 통과.
+- 이 정규식은 이름, 문맥상 주소, 간접 식별자를 모두 제거하지 못한다. 개인정보 유출 방지의 완전한 경계로 보지 않으며, 민감 댓글을 외부 AI로 보내지 않도록 정책적으로 비활성화할지 검토가 남는다. 변경은 `content-admin` v110으로 production에 배포됐고 bundle source로 확인했다. 실제 AI 호출은 하지 않았다.

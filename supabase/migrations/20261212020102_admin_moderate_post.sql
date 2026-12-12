@@ -1,5 +1,5 @@
 -- Atomic administrator post moderation and optional report decision.
--- This migration is prepared for review and has not been applied to production.
+-- Applied to production as migration version 20261212020102.
 create or replace function public.admin_moderate_post(
   p_target_type text,
   p_target_id uuid,

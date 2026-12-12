@@ -18,6 +18,22 @@ const telemetryModulePath = path.resolve(__dirname, '..', 'supabase/functions/_s
 const telemetryRuntime = existsSync(telemetryModulePath) ? import(pathToFileURL(telemetryModulePath).href) : Promise.resolve({});
 const routerRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-router.ts')).href);
 const betaContentPolicy = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/beta-content-policy.ts')).href);
+const privacyRedactionRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/privacy-redaction.ts')).href);
+
+test('community comment review redacts common direct identifiers before provider submission', async () => {
+  const { redactPublicTextForAi } = await privacyRedactionRuntime;
+  const sourceText = '010-1234-5678 / 02 123 4567 / 900101-1234567 / person@example.com / @member_22 / https://example.com/profile';
+  const redacted = redactPublicTextForAi(sourceText);
+  assert.match(redacted, /\[전화번호\]/);
+  assert.match(redacted, /\[식별번호\]/);
+  assert.match(redacted, /\[이메일\]/);
+  assert.match(redacted, /\[계정표시\]/);
+  assert.match(redacted, /\[링크\]/);
+  assert.doesNotMatch(redacted, /010-1234-5678|02 123 4567|900101-1234567|person@example\.com|@member_22|https:\/\//);
+  assert.match(contentAdmin, /prompt:JSON\.stringify\(\{title:redactPublicTextForAi\(title\),body:redactPublicTextForAi\(body\),comments:comments\.map\(\(text,i\)=>\(\{id:i\+1,text:redactPublicTextForAi\(text\)\}\)\)\}\)/);
+  assert.match(contentAdmin, /taskName:'community_comment_review'/);
+  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['openrouter', 'groq'\]/);
+});
 
 test('beta content policy rejects AI-authored first-person experience claims', async () => {
   const { containsUnattributedPersonalExperience } = await betaContentPolicy;
@@ -46,6 +62,8 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(automation, /Free tier는 제공 한도 내 무과금이며 한도를 넘으면 요청이 거부됩니다/);
   assert.match(automation, /Developer tier는 모델별 토큰 단가로 청구됩니다/);
   assert.match(automation, /Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다/);
+  assert.match(automation, /하루 10,000 Neurons까지 무료이며 초과 요청은 거부됩니다/);
+  assert.match(automation, /Paid 요금제는 무료 할당량 초과분에 \$0\.011\/1,000 Neurons가 적용됩니다/);
   assert.match(automation, /운영 설정 ON\/OFF와 연결 테스트 결과를 따로 표시합니다/);
   assert.match(automation, /OFF 공급자는 서버 실행 순서에서 건너뜁니다/);
   assert.match(automation, /summarizeIntegrationStates/);
@@ -72,11 +90,11 @@ test('EXAONE test model uses the provider documented model ID', () => {
   assert.match(testPage, /exaone:'k-exaone'/);
 });
 
-test('admin and beta text generation explicitly use the documented OpenRouter to Groq route', () => {
+test('admin text route stays separate while beta generation starts with the currently reliable provider', () => {
   assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['openrouter',\s*'groq'\]/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*openrouter:\s*'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:\s*'openai\/gpt-oss-120b'/);
   assert.match(contentAdmin, /order,record:/);
-  assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['openrouter','groq'\]/);
+  assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['groq','openrouter'\]/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*openrouter:'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:'openai\/gpt-oss-120b'/);
   assert.match(betaRunner, /order:BETA_TEXT_ORDER/);
 });
@@ -335,6 +353,20 @@ test('AI usage summary action is admin-only and accepts only 7, 30, or 90 days',
   assert.match(route, /p_since/);
   assert.match(route, /p_until/);
   assert.match(route, /rows:\s*data\s*\|\|\s*\[\]/);
+});
+
+test('content-admin exposes only approved-topic reads and the scheduler-secret route before the admin guard', () => {
+  const handler = contentAdmin.slice(contentAdmin.indexOf('async function handle(request: Request)'));
+  const actionStart = handler.indexOf('const action = body.action;');
+  const guard = handler.indexOf('actor = await requireAdmin(request)');
+  assert.ok(actionStart >= 0 && guard > actionStart);
+  const preGuard = handler.slice(actionStart, guard);
+  const publicActions = [...preGuard.matchAll(/if \(action === '([^']+)'\)/g)].map((match) => match[1]);
+  assert.deepEqual(publicActions, ['topics-public', 'topic-scheduler-tick']);
+  assert.match(preGuard, /x-scheduler-secret/);
+  assert.match(preGuard, /provided !== expected/);
+  assert.match(contentAdmin, /service\.auth\.getUser\(token\)/);
+  assert.match(contentAdmin, /role\?\.role !== 'admin'/);
 });
 
 test('AI usage settings panel exposes bounded periods and labels connection tests separately', () => {
