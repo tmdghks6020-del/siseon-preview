@@ -852,12 +852,12 @@ async function runTopicSchedule() {
   if (expireReadError) throw expireReadError;
   let expiredCount = 0;
   for (const row of expiredRows || []) {
-    const { data: archived, error } = await service.from('topic_candidates').update({ status: 'archived', archived_at: row.expires_at })
-      .eq('id', row.id).eq('status', 'approved').lte('expires_at', nowIso).select('id').maybeSingle();
+    const { data: archived, error } = await service.rpc('admin_manage_topic_lifecycle', {
+      p_action: 'expire', p_topic_id: row.id, p_actor: null, p_note: ''
+    });
     if (error) throw error;
     if (archived) {
       expiredCount++;
-      await service.from('content_audit').insert({ action: 'topic_expired_archived', content_id: row.id, details: { title: row.title, archived_at: row.expires_at } });
     }
   }
   summary.expired = expiredCount;
@@ -873,14 +873,12 @@ async function runTopicSchedule() {
         .eq('status', 'approved').is('published_at', null).lte('scheduled_for', nowIso).order('scheduled_for').limit(1).maybeSingle();
       if (dueError) throw dueError;
       if (due) {
-        const publishedAt = new Date().toISOString();
-        const expiresAt = seoulBoundary(shiftDay(today, 30));
-        const { data: published, error } = await service.from('topic_candidates').update({ published_at: publishedAt, expires_at: expiresAt })
-          .eq('id', due.id).eq('status', 'approved').is('published_at', null).select('id').maybeSingle();
+        const { data: published, error } = await service.rpc('admin_manage_topic_lifecycle', {
+          p_action: 'publish-scheduled', p_topic_id: due.id, p_actor: null, p_note: ''
+        });
         if (error) throw error;
         if (published) {
           summary.publishedTopic = due.id;
-          await service.from('content_audit').insert({ action: 'topic_published', content_id: due.id, details: { title: due.title, category: due.category, published_at: publishedAt, expires_at: expiresAt } });
         }
       }
     }
@@ -1082,19 +1080,10 @@ async function handle(request: Request) {
         .eq('id', id).eq('status', 'pending').maybeSingle();
       if (candidateError || !candidate) throw candidateError || new Error('검토 대기 안건을 찾지 못했습니다. 새로고침해 주세요.');
       if (await topicTitleAlreadyApproved(candidate.title, candidate.id)) throw new Error('같은 제목의 안건이 이미 승인되었거나 진행·보관 중입니다. 중복 등록할 수 없습니다.');
-      const publishedAt = new Date();
-      const expiresAt = seoulBoundary(shiftDay(seoulDay(publishedAt), 30));
-      const { data, error } = await service.from('topic_candidates').update({
-        status: 'approved', decided_at: publishedAt.toISOString(), scheduled_for: null,
-        published_at: publishedAt.toISOString(), expires_at: expiresAt,
-        decision_note: '운영자 즉시 등록', updated_at: publishedAt.toISOString()
-      }).eq('id', id).eq('status', 'pending').is('published_at', null).select('id,title,category,published_at,expires_at').maybeSingle();
-      if (error || !data) throw error || new Error('즉시 등록할 후보를 찾지 못했습니다. 후보 목록을 새로고침해 주세요.');
-      const { error: auditError } = await service.from('content_audit').insert({
-        action: 'topic_published_immediately', content_id: data.id, actor: actor.id,
-        details: { title: data.title, category: data.category, published_at: data.published_at, expires_at: data.expires_at }
+      const { data, error } = await service.rpc('admin_manage_topic_lifecycle', {
+        p_action: 'publish-now', p_topic_id: id, p_actor: actor.id, p_note: ''
       });
-      if (auditError) throw auditError;
+      if (error || !data) throw error || new Error('즉시 등록할 후보를 찾지 못했습니다. 후보 목록을 새로고침해 주세요.');
       return respond({ ok: true, status: 'approved', topic: data });
     }
     if (action === 'topics-manage') {
@@ -1111,21 +1100,12 @@ async function handle(request: Request) {
         if (error || !data) throw error || new Error('안건 공개 상태를 변경하지 못했습니다.');
         return respond({ ok: true, ...data });
       }
-      const now = new Date().toISOString();
-      const nextStatus = managementAction === 'archive' ? 'archived'
-        : 'deleted';
-      const update = managementAction === 'archive' ? { status: nextStatus, archived_at: now }
-        : { status: nextStatus, archived_at: null };
-      const { data, error } = await service.from('topic_candidates').update(update)
-        .eq('id', id).eq('status', 'approved')
-        .select('id,title,category').maybeSingle();
-      if (error || !data) throw error || new Error('현재 공개 중인 안건을 찾지 못했습니다. 이미 처리됐는지 새로고침해 주세요.');
-      const { error: auditError } = await service.from('content_audit').insert({
-        action: managementAction === 'archive' ? 'topic_archived' : 'topic_deleted',
-        content_id: data.id, actor: actor.id, details: { title: data.title, category: data.category }
+      const nextAction = managementAction === 'archive' ? 'archive' : 'delete';
+      const { data, error } = await service.rpc('admin_manage_topic_lifecycle', {
+        p_action: nextAction, p_topic_id: id, p_actor: actor.id, p_note: ''
       });
-      if (auditError) throw auditError;
-      return respond({ ok: true, status: nextStatus });
+      if (error || !data) throw error || new Error('현재 공개 중인 안건을 찾지 못했습니다. 이미 처리됐는지 새로고침해 주세요.');
+      return respond({ ok: true, status: data.status });
     }
     if (action === 'topics-review') {
       const decision = body.decision === 'approve' ? 'approved' : body.decision === 'reject' ? 'rejected' : null;
@@ -1139,14 +1119,11 @@ async function handle(request: Request) {
         const firstDay = shiftDay(seoulDay(new Date()), 1);
         item = await approveScheduledTopic(candidate, actor.id, firstDay, note || '관리자 승인 · 다음 공개일 오전 07:00 예약');
       } else {
-        const { data: rejected, error } = await service.from('topic_candidates').update({ status: decision, decided_at: new Date().toISOString(), decision_note: note })
-          .eq('id', body.id).eq('status', 'pending').select('id,batch_id,title').maybeSingle();
+        const { data: rejected, error } = await service.rpc('admin_manage_topic_lifecycle', {
+          p_action: 'reject', p_topic_id: body.id, p_actor: actor.id, p_note: note
+        });
         if (error || !rejected) throw error || new Error('검토 대기 안건을 찾지 못했습니다.');
         item = rejected;
-      }
-      if (decision === 'rejected') {
-        const { error: auditError } = await service.from('content_audit').insert({ action: 'topic_rejected', content_id: item.id, actor: actor.id, details: { title: item.title, note } });
-        if (auditError) throw auditError;
       }
       return respond({ ok: true, status: decision, scheduledFor: item.scheduled_for || null });
     }

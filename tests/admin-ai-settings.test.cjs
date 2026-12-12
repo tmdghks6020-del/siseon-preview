@@ -77,7 +77,7 @@ test('API settings show every provider and the actual production routes', () => 
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /content-automation\.js\?v=reversible-topic-hide-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
 });
 
 test('integration cards label saved AI account labels as test records, not active routing', () => {
@@ -451,7 +451,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /연결 테스트 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=reversible-topic-hide-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {

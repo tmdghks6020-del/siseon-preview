@@ -517,7 +517,7 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 | 도시형 생활주택 규제 완화와 실수요자 이익 (11/25) | 저장된 머니투데이 링크는 규제 완화와 공급 목표를 보도한다. 이 자료만으로 실수요자에게 실제 이익인지 결론낼 수는 없고, 주거 품질·가격·주차·금융 접근성과 공급 효과를 다룬 반대 관점이 필요하다. `primarySources`는 비어 있다. | **중간** — 정책 목표와 실수요자 결과를 분리하고 별도 근거를 보완. [머니투데이](https://www.mt.co.kr/estate/2026/05/26/2026052613114935119) |
 
 - 독립적인 공개 기사 대조는 네 건에서 해당 사건/발언의 일부 사실을 확인했으며, 과거 AI 양측 이유의 품질이나 공개 당시 출처 검증 여부까지 증명하지는 않는다. 특히 촉법소년 안건은 현행 절차 설명과 선택지의 모순이 분명하다. 시선 운영원칙의 “누가 무엇을 결정하는지 확인” 및 원문 사실관계 확인 기준에 부합하지 않는다.
-- **승인 대기:** 공개 투표를 숨기거나 수정·종료하는 조치는 진행하지 않았다. 이는 진행 중인 투표와 공개 콘텐츠를 바꾸므로 운영 영향이 있다. 우선 권장안은 촉법소년 안건을 관리자가 신속히 검토할 수 있도록 임시 숨김 또는 정정하는 것이다. 나머지 4건도 각 사실관계·선택지와 양측 이유를 사람이 검수한 뒤 유지·수정 여부를 결정해야 한다. 이 보고서는 사용자 승인 전 콘텐츠 변경을 수행하지 않는다.
+- **승인 및 조치 완료:** 사용자가 되돌릴 수 있는 별도 임시 숨김 기능의 구현과 적용을 승인했다. 촉법소년 안건은 표·게시물·마감 시각을 보존한 채 임시 숨김 처리되어 있다. 다른 네 안건의 정정·유지 판단은 별도 운영 검토 대상이다.
 - 이 검토의 기사 확인은 2026-12-12 현재 공개된 보도 내용을 대조한 것이며 법률 자문이 아니다. 소년사법 안건을 다시 공개할 경우 운영자는 최신 법령과 제도를 추가 확인해야 한다.
 - 사용자는 기존 보관이 진행 중 투표를 조기 종료하고 복구 UI가 없다는 설명을 확인한 뒤, 표를 보존하는 별도 임시 숨김 기능 구현과 적용을 승인했다. migration `20261212051034_reversible_topic_moderation`을 production에 적용했고 `content-admin` v112를 배포했다. `hidden_at`과 `hidden` status, 상태 일관성 제약, 관리자 검증 후 호출되는 원자적 service-role RPC, hidden 안건의 투표 결과·토론 읽기 차단, 관리자 전용 복구, 복구 시 중복 신규 투표 알림 방지를 추가했다. 숨김 상태는 진행 투표 목록·직접 공개 조회·신규 투표·토론 작성에서 빠지고, 기존 투표·댓글·게시글 행과 원래 `expires_at`은 보존된다. 공개 목록은 익명 경로에서 hidden 상태를 반환하지 않는다.
 - 승인된 대상 안건은 Pages 배포 성공 확인 후 `admin_set_topic_visibility(..., 'hide', ...)` RPC로 임시 숨김 처리했다. 사후 조회에서 상태 `hidden`, `hidden_at` 존재, 원래 게시·마감 시각 유지, 기존 투표 1건 유지, `topic_temporarily_hidden` 감사 행 1건을 확인했다. 기존 표·게시글을 삭제하거나 투표를 종료하지 않았다.
@@ -537,19 +537,23 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - OpenRouter `:free`는 현재 20 RPM·50 RPD이고, 계정에 $10 크레딧 구매 시 일일 1,000건으로 증가하며 실패도 하루 한도에 포함된다. [OpenRouter 무료 모델 한도](https://openrouter.ai/collections/free-models/). OpenRouter는 자체 입력·출력을 학습에 쓰지 않는다고 하지만, 입력은 선택 모델 제공자에게 전달되고 provider별 보존·학습 정책은 다를 수 있다. 따라서 댓글 검수 경로의 식별자 마스킹은 충분하지 않으며 민감한 회원 콘텐츠를 보낼 때는 전송 최소화와 모델/provider별 정책 확인이 필요하다. [OpenRouter 개인정보 안내](https://openrouter.ai/privacy)
 - 벤치마크는 공급자·모델마다 1개의 합성 요청인 탐색 표본이며, 한국어 사실성·균형성·schema·실서비스 latency를 통계적으로 입증하지 않는다. 현재 확인 결과는 적절한 후보를 가리는 데만 쓰고, 품질 우승 모델을 확정하거나 운영 라우팅의 안전성을 주장하는 근거로 쓰지 않는다.
 
-## 관리자 공지 저장과 감사의 원자성 — 구현 초안, DB 승인 대기
+## 관리자 공지 저장과 감사의 원자성 — DB 적용, Pages 배포 검증 대기
 
 - 최신 공지 schema/RLS를 읽기 전용 확인했다. `announcements`는 6행이며 `updated_at`이 있고 authenticated 관리자에게만 쓰기 정책이 있다. 기존 브라우저는 공지 insert/update/delete 뒤에 `admin_audit_log`를 별도 요청하므로 본문 변경 성공과 감사 저장 실패가 동시에 발생할 수 있다.
 - 초안 `20261212070000_admin_manage_announcement.sql`은 authenticated 관리자 역할을 함수 안에서 재확인하고 공지 create/update/publish toggle/pin toggle/delete와 audit insert를 단일 트랜잭션으로 묶는다. edit/delete/toggle은 요청 당시 `updated_at`을 비교해 동시 편집에 따른 조용한 덮어쓰기를 막는다. 두 번째 `20261212070100_lock_announcement_writes_to_rpc.sql`은 새 UI 배포 후에만 직접 테이블 DML 권한을 회수한다. 공개 SELECT 권한은 건드리지 않는다.
-- 아직 어떤 production schema나 데이터도 변경하지 않았고 code도 배포하지 않았다. 70000 적용 전 rollback은 UI를 이전 버전으로 되돌린 뒤 함수를 drop하는 절차이며 데이터 변경은 없다. 새 UI 배포·검증 후 70100을 적용하는 절차를 분리해, 기존 화면이 RPC가 준비되기 전에 쓰기 권한을 잃는 상황을 막는다. 70100까지 적용했다면 authenticated DML grants를 먼저 복구하고 UI를 이전 버전으로 되돌린 뒤 함수를 drop한다. 두 번째 migration은 아직 승인받지 않았다.
-- 작업 트리 회귀 테스트 69/69 통과, JS syntax 및 `git diff --check` 통과. RPC의 실제 관리자 성공·실패, 동시 편집/삭제 runtime 검증은 아직 하지 않았다. 70000 production 적용 승인과 이후 70100 적용 승인이 필요하다.
+- 사용자가 70000 및 70200 적용과 관련 배포를 승인했다. `admin_manage_announcement`는 migration history `20261212055336`으로 적용됐고 `admin_manage_topic_lifecycle`은 `20261212055350`으로 적용됐다. 두 migration은 DB 함수를 추가했으며 기존 콘텐츠 행은 직접 바꾸지 않았다. 함수 권한 조회에서 공지 RPC는 authenticated만 실행 가능, 안건 lifecycle RPC는 service_role만 실행 가능하고 anon 실행은 둘 다 거부됨을 확인했다.
+- `content-admin` v113을 배포했다. 최신 function inventory에서 ACTIVE/v113을 확인했다. 첫 업로드는 파일 전달이 잘려 번들 오류로 거절됐고 활성 버전은 그대로였으며, 전체 소스를 다시 전달한 두 번째 배포가 성공했다. 운영 UI에서는 아직 Pages 배포 및 실제 호출 경계 확인이 남아 있다.
+- 로컬 회귀 테스트 70/70 통과, JS syntax 및 `git diff --check` 통과. RPC의 관리자 성공 경로와 동시 편집/삭제 runtime 검증은 아직 하지 않았다. rollback은 Pages를 구버전으로 되돌리고 Edge Function을 이전 코드로 재배포한 뒤, 해당 함수를 제거하는 순서이며 콘텐츠 행은 보존된다.
+- `20261212070100_lock_announcement_writes_to_rpc.sql`은 아직 적용하지 않았다. UI를 먼저 배포·검증하고 직접 DML 권한 회수는 별도 승인받는다.
 
-## 안건 상태 변경의 감사 원자성 — 후속 수정 범위 확인
+## 안건 상태 변경의 감사 원자성 — DB 적용·Edge Function 배포, Pages 검증 대기
 
 - 코드 경로를 추적한 결과 `admin_approve_topic` 예약 승인은 DB 함수 안에서 후보 상태·같은 묶음의 나머지 후보·`content_audit`를 하나의 트랜잭션으로 처리한다. 반면 아래 안건 상태 변경은 현재 앱/Edge Function에서 상태 쓰기 후 별도 감사 insert를 한다.
-- `topics-publish-now`: pending → approved/즉시 공개 update 뒤 `topic_published_immediately` 감사 insert. 감사 실패 시 안건은 이미 공개 상태로 남고 함수는 500을 반환할 수 있다.
-- `topics-review` 반려: pending → rejected update 뒤 `topic_rejected` 감사 insert. update와 audit 사이 실패 시 상태만 반려로 바뀔 수 있다.
-- `topics-manage` 보관/삭제: approved → archived/deleted update 뒤 audit insert. update 이후 audit 실패는 공개 상태 변경을 되돌리지 않는다. 같은 action의 임시 숨김/복구는 `admin_set_topic_visibility` RPC에 이미 원자 처리된다.
-- `topic-scheduler-tick` 만료 자동 보관: approved → archived update 후 `content_audit` insert 결과를 확인하지 않아 감사 실패가 성공 응답에서 누락될 수 있다.
+- `topics-publish-now`: pending → approved/즉시 공개 update 뒤 `topic_published_immediately` 감사 insert. 감사 실패 시 안건은 이미 공개 상태로 남고 함수는 500을 반환할 수 있었다.
+- `topics-review` 반려: pending → rejected update 뒤 `topic_rejected` 감사 insert. update와 audit 사이 실패 시 상태만 반려로 바뀔 수 있었다.
+- `topics-manage` 보관/삭제: approved → archived/deleted update 뒤 audit insert. update 이후 audit 실패는 공개 상태 변경을 되돌리지 않았다. 같은 action의 임시 숨김/복구는 `admin_set_topic_visibility` RPC에서 이미 원자 처리된다.
+- `content-admin`의 예약 작업: 만료 자동 보관 후 감사 insert 오류를 무시했고, 예약 공개도 상태 변경과 감사 insert를 나눠 실행했다.
 - 수동 안건 생성은 후보 insert와 audit insert가 별도이며, audit 오류 때 후보 delete를 보상 시도하지만 그 delete 오류는 확인하지 않는다. 편집 저장(`topics-save`)도 별도의 편집 이력을 기록하지 않는다.
-- **우선순위 높음:** 공개·마감·삭제 상태 전환과 감사기록을 통합하는 서버 RPC 경계가 필요하다. 상태 전환을 DB 트랜잭션으로 옮겨야 하므로 production migration 승인이 필요하며, 아직 초안이나 운영 변경은 만들지 않았다. 현재 관리자 UI를 누르거나 scheduler를 추가 실행하지 않았다.
+- **수정 초안:** `20261212070200_atomic_topic_lifecycle_actions.sql`의 `admin_manage_topic_lifecycle` RPC에 거절·즉시 공개·보관·삭제·만료 보관·예약 공개와 감사 insert를 단일 트랜잭션으로 묶었다. 동일 행 잠금, 관리자 actor 확인, 서버 전용 실행 권한과 경쟁하는 승인·예약 공개를 위한 advisory lock을 포함한다. `content-admin` route와 scheduler가 이 RPC를 사용하도록 로컬 수정했다. 예약 승인(`admin_approve_topic`)과 이미 적용된 임시 숨김/복구 RPC는 기존 원자 경로를 유지한다.
+- **검증:** migration 70200은 운영 기록 `20261212055350`으로 적용됐고, `content-admin` v113에서 ACTIVE임을 확인했다. 회귀 테스트 70/70과 브라우저 JS 구문 검사, `git diff --check`가 통과했다. 함수 자체의 관리자 성공 경로와 실제 예약 만료 처리는 운영 데이터 변경을 수반하므로 실행하지 않았다. Pages 자동 배포와 보호 경계 테스트가 남아 있다.
+- 사용자가 70000·70200 적용과 Pages/Edge Function 배포를 승인했다. 코드 커밋/Pages 배포 후 공개 읽기, 익명 차단, 관리자 기능의 읽기 경계를 확인한다. 관리자로 실제 공지 저장이나 투표 상태를 변경하는 동작은 별도 검증 대상이며, 승인 없이 fixture/운영 데이터를 만들지 않는다.
