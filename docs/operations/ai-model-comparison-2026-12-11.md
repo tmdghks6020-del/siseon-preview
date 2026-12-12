@@ -34,10 +34,16 @@
 
 - AI 테스트 페이지에서 OpenRouter 모델명이 실제 Edge Function 요청(`Nemotron 3.5 Lightning`)과 다르게 보이던 불일치를 바로잡았다.
 - 예약 배치의 무작위 후보 자동 승인 경로를 제거했다. 자동 후보 생성·만료 및, 사람이 승인해 예약한 안건의 공개 시각 처리는 유지한다.
-- AI 테스트 페이지 모델명 수정 및 예약 자동 승인 중지는 로컬이며 GitHub 원격 DNS 오류로 배포하지 못했다. 운영 사이트 테스트 결과는 기존 배포 버전에서 받은 값이며, OpenRouter 모델 표시만 당시 Edge Function 실제 실행 모델을 기준으로 기록했다. 베타 봇의 공급자 우선순위는 2026-12-12 운영 계측에서 OpenRouter 6/6 실패(각 약 28초), Groq 5/6 성공이 확인되어 로컬에서 Groq 우선으로 준비했다. 이 변경은 예약 생성 경로의 공급자 선택을 바꾸므로 별도 배포 승인이 필요하다.
+- 당시 작성 시점에는 AI 테스트 페이지 수정과 예약 자동 승인 중지가 미배포였다. 이후 사용자가 배포 및 Groq 우선 전환을 승인했고 commit `dfb75cca2e75f585885f16d2e94fa7ef01ee3403`에 포함해 Pages에 배포했다. Actions run `48927927068`은 성공했고, beta-bot-runner는 Supabase v15로 별도 배포했다.
 
 ## 남은 검증
 
 - Supabase 로그인 뒤 운영 schema, ACL/RLS, `content_audit`, `ai_usage_events`, `pg_cron` 상태를 읽기 전용 확인한다.
 - telemetry와 content audit migration은 로컬 초안이다. 운영 적용은 별도 승인 전 실행하지 않는다. telemetry 보존 migration 첫 실행은 90일 초과 이벤트를 영구 삭제할 수 있다.
-- GitHub 배포 및 배포된 자동 승인 차단 함수 검증은 원격 접속 복구 후 수행한다.
+- 자동 승인 차단은 배포 후 정적 회귀 테스트로 확인했다. 관리자 브라우저에서 예약 경로를 직접 실행하는 검증은 아직 하지 않았다.
+
+## 배포 후 상태 — 2026-12-12
+
+- GitHub Pages commit `dfb75cca2e75f585885f16d2e94fa7ef01ee3403` 및 Actions run [48927927068](https://github.com/tmdghks6020-del/siseon-preview/actions/runs/48927927068)은 성공했다. GitHub Pages 주소와 `https://siseontalk.com/`은 모두 HTTPS 200이며, 주요 앱 asset blob이 배포 commit과 일치했다.
+- GitHub 플러그인의 connection scope는 현재 빈 목록으로 보인다. 이는 별도 로컬 Git 인증 경로로 push/Actions 배포가 성공한 사실과 다르다.
+- 운영 관리자 CRUD와 역할별 RLS의 실제 브라우저 검증은 미완료다.

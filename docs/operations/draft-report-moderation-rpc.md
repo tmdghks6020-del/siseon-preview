@@ -1,6 +1,6 @@
 # 신고·게시글 원자 처리 RPC 초안
 
-상태: migration은 production에 적용되어 권한 catalog를 검증했다. 클라이언트 수정은 아직 GitHub Pages에 배포되지 않았다. 실제 조치 동작은 비운영 fixture에서 별도로 검증해야 한다.
+상태: migration은 production에 적용되어 권한 catalog를 검증했고 클라이언트 수정도 GitHub Pages에 배포됐다. 실제 조치 동작은 비운영 fixture에서 별도로 검증해야 한다.
 
 ## 해결할 문제
 
@@ -21,8 +21,8 @@
 - `public.admin_moderate_post(text,uuid,text,text,uuid)`는 기본 `security invoker`로 실행되고, `auth.uid()`와 `public.is_siseon_admin()`을 먼저 검사한다. 허용된 조치 4종, 신고 상태·대상 일치, 처리 사유 길이를 검증한다. 신고함에서 호출할 때 신고 UUID를 전달하고 일반 게시글 관리에서는 `NULL`을 전달한다. 서비스 역할을 사용하지 않고 실행 권한은 `authenticated`로만 부여한다.
 - 하나의 Postgres 함수 호출 안에서 대상 글 상태, 신고 상태·검토자·시각, 관리자 감사 기록을 기록한다. 어느 단계에서 예외가 나면 함수 호출의 트랜잭션 전체가 롤백된다.
 - 관리자 화면의 로컬 코드는 신고 조치와 일반 게시글 숨김·복구 모두 RPC 응답을 받은 뒤에만 화면 상태를 바꾼다. RPC 실패/응답 유실 때 확인 후 새로고침하도록 안내한다. 여러 신고가 같은 글을 가리키면 글 상태 표시는 함께 갱신하며 신고 상태는 선택한 신고만 바꾼다. 미처리 신고가 있는 게시글 관리 메뉴는 별도 조치를 제공하지 않고 신고함으로 연결한다. RPC 안에서 감사 행을 넣으므로 별도 클라이언트 감사 요청은 중복 실행하지 않는다.
-- migration은 production에 적용됐고 함수의 `SECURITY INVOKER`, 빈 `search_path`, authenticated 허용 및 anon 차단을 catalog로 확인했다. 실제 운영 신고·게시글 조치는 시험하지 않았다. 새 클라이언트 코드는 아직 Pages에 배포되지 않았다. 비운영 환경에서 각 조치·권한 거부·롤백을 검증해야 한다.
-- DB 적용 승인과 적용은 완료됐다. 실제 RPC 성공·실패 동작은 비운영 fixture로 먼저 검증한다. 그 뒤 GitHub Pages 배포 및 실제 관리자 읽기 전용 확인을 진행한다.
+- migration은 production에 적용됐고 함수의 `SECURITY INVOKER`, 빈 `search_path`, authenticated 허용 및 anon 차단을 catalog로 확인했다. 실제 운영 신고·게시글 조치는 시험하지 않았다. 새 클라이언트 코드는 Actions run `48927927068`로 배포됐지만 브라우저 실사용 확인은 남아 있다. 비운영 환경에서 각 조치·권한 거부·롤백을 검증해야 한다.
+- DB 적용 및 Pages 배포는 완료됐다. 실제 RPC 성공·실패 동작은 비운영 fixture에서 검증하고 관리자 세션의 읽기 전용 UI 확인을 진행한다.
 ## 검토상 위험
 
 - RLS가 `security invoker` 호출의 각 테이블 update/insert를 허용하는지 운영 migration과 함께 확인해야 한다. 함수 안의 역할 검사는 RLS를 대체하지 않는다.

@@ -387,11 +387,11 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - migration 004는 `suspended_until`, self-write와 반응 권한의 만료 판단, 15분 자동 해제·감사 작업을 운영에 설치했다. 기존 정지 회원은 없었으며 12/12 02:15 UTC 첫 cron 실행은 성공했다.
 - migration 003의 신고/게시물 원자 조치 RPC와 migrations 004/005는 production preflight 이후 각각 별도 승인으로 적용했다. 적용 버전과 ACL은 아래 production 점검 기록을 참조한다.
 - 전체 테스트는 아래 2026-12-12 후속 기록 기준 62/62 통과했다. `node --check app.js`, `admin-operations.js`, `content-automation.js`, `git diff --check`도 통과했다. 이는 정적·mock 검증이며 운영 관리자 브라우저에서 실제 조치한 증거는 아니다.
-- `main`은 현재 `origin/main`보다 4개 커밋 앞서 있고 추적 파일 수정 및 비추적 작업 파일이 있다. GitHub Primary connector는 권한 scope가 비어 있고 `git ls-remote`는 DNS 실패로 push/Actions를 확인할 수 없다. 따라서 관리자 UI 변경은 Pages에 배포되지 않았다. Supabase `content-admin`의 개인정보 패턴 마스킹 수정은 별도 배포하여 v110 source를 확인했다.
+- 이 단락은 당시 점검의 배포 전 상태다. 이후 변경을 commit `dfb75cca2e75f585885f16d2e94fa7ef01ee3403`으로 push했고 Pages 배포가 성공했다(아래 `GitHub Pages 배포 확인` 참조). Supabase `content-admin` 개인정보 마스킹 수정은 v110으로 배포했다.
 
 ## 관리자 메뉴 정적 상태 갱신 — 2026-12-12
 
-아래 표는 현재 체크아웃의 코드 구조와 production schema/RPC 확인을 함께 정리했다. 운영 메뉴 CRUD를 실행한 결과로 해석하면 안 된다. migrations 003/004/005와 `content-admin` v110은 운영 반영됐지만 Pages의 UI 변경은 GitHub 권한 복구 전이라 미배포다.
+아래 표는 코드 구조와 production schema/RPC 확인을 함께 정리했다. 운영 메뉴 CRUD를 실행한 결과로 해석하면 안 된다. migrations 003/004/005, `content-admin` v110, Pages UI 변경은 배포됐지만 운영 메뉴 CRUD의 브라우저 검증은 미완료다.
 
 | 관리자 메뉴 | 현재 코드 상태 | 남은 확인·영향 |
 |---|---|---|
@@ -423,7 +423,7 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - `suspended_until`은 nullable timestamptz로 생성됐고 정지 만료 job은 `*/15 * * * *`, active, postgres 실행자로 등록됐다. 12/12 02:15 UTC 첫 실행은 `succeeded`로 기록됐으며 실행 메시지와 회원 행은 열지 않았다. 당시 정지 회원 집계는 0명이었다. AI telemetry 04:27 UTC 정리 job도 active이며 현재 run history에서는 성공 1회를 확인했다.
 - production AI integration status 메타데이터에서 `openrouter`는 `status=error`, `enabled=true`, cooldown 없음이고, `groq`는 connected/enabled다. `loadAi`는 `status`가 아니라 `enabled`와 cooldown만 검사하므로 error 표시여도 OpenRouter를 먼저 호출한 뒤 실패 시 Groq로 넘어간다. 공급자 인증정보 값은 읽지 않았다. 연결 메타데이터는 개별 API가 현재 성공한다는 증거가 아니다.
 - AI 사용량 테이블은 최신 aggregate 기준 20건이고 행 내용은 열지 않았다. 12/11 role comparison에서 OpenAI `gpt-6-luna` 1회는 `auth_error`, OpenRouter Lightning 1회는 provider error, Groq GPT-OSS는 성공했다. 운영 생성에서 OpenRouter Nemotron Ultra는 8회 실패, Groq GPT-OSS는 6회 성공·1회 실패를 기록했고, v15 배포 후 별도 자동 예약 1회가 Groq로 `completed`됐다. 집계는 개별 실행 결과일 뿐 공급자 청구 tier/invoice는 입증하지 않는다. 사용자는 OpenAI 외 공급자는 free tier를 쓴다고 확인했다.
-- `content-admin`은 version 110으로 배포했고 원격 bundle에 `privacy-redaction.ts` 및 제목·본문·댓글 마스킹 호출을 확인했다. Deno 별도 CLI와 비운영 fixture는 없지만 Supabase 배포 성공 및 사후 source 확인을 마쳤다. 실제 댓글을 수집하거나 외부 AI로 전송하는 동작은 실행하지 않았다. GitHub Primary 연결은 scope가 비어 있고 `git ls-remote`도 DNS 실패로 push/Actions 결과는 미확인이다.
+- `content-admin`은 version 110으로 배포했고 원격 bundle에 `privacy-redaction.ts` 및 제목·본문·댓글 마스킹 호출을 확인했다. Deno 별도 CLI와 비운영 fixture는 없지만 Supabase 배포 성공 및 사후 source 확인을 마쳤다. 실제 댓글을 수집하거나 외부 AI로 전송하는 동작은 실행하지 않았다. 당시 GitHub connector/DNS 점검은 실패했으나 이후 로컬 Git 인증 경로를 이용한 push와 Pages 배포가 성공했다.
 - 배포 소스와 최신 로컬 소스의 `content-admin` 인증 경계를 대조했다. `verify_jwt=false`지만 `OPTIONS` 외 공개 action은 공개 승인 안건 읽기 1개와 scheduler secret 검증 경로 1개뿐이며, 그 밖의 actions는 모두 bearer token의 Supabase 사용자 검증과 `user_roles.role='admin'` 확인 뒤 실행된다. source-regression test도 이 예외 allowlist와 순서를 검사한다. 실제 비관리자 HTTP 요청은 실행하지 않았다.
 
 ## Supabase Advisor·최근 함수 응답 집계 — 2026-12-12
@@ -449,3 +449,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - `reviewCommunityTopic`가 보내는 제목·본문·공개 댓글에서 이메일, 한국 전화번호, 주민등록번호 형식, URL, `@계정` 패턴을 공통 마스킹한 다음 AI 요청을 구성하도록 로컬 코드에 추가했다. 원본 게시글이나 Supabase 데이터는 변경하지 않는다.
 - 회귀 테스트는 각 입력 패턴이 가려지고 전송 prompt가 정제된 값만 사용하도록 검사한다. 최신 전체 `node --test tests/*.test.cjs`는 65/65, 세 브라우저 JS 구문 검사와 `git diff --check` 통과.
 - 이 정규식은 이름, 문맥상 주소, 간접 식별자를 모두 제거하지 못한다. 개인정보 유출 방지의 완전한 경계로 보지 않으며, 민감 댓글을 외부 AI로 보내지 않도록 정책적으로 비활성화할지 검토가 남는다. 변경은 `content-admin` v110으로 production에 배포됐고 bundle source로 확인했다. 실제 AI 호출은 하지 않았다.
+
+## GitHub Pages 배포 확인 — 2026-12-12
+
+- 변경을 commit `dfb75cca2e75f585885f16d2e94fa7ef01ee3403`으로 `main`에 push했다. GitHub Actions run [48927927068](https://github.com/tmdghks6020-del/siseon-preview/actions/runs/48927927068)은 성공했다.
+- GitHub Pages 주소와 `https://siseontalk.com/`은 HTTPS 200을 반환했고 `index.html`, `app.js`, `admin-operations.js`, `content-automation.js`, `styles.css` 라이브 blob이 배포 commit과 일치했다.
+- GitHub 플러그인의 현재 granted scopes는 비어 있다. 다만 로컬 Git 인증 및 승인된 네트워크 경로를 이용한 push/Actions 배포는 성공했다.
+- 관리자 브라우저의 CRUD/RLS 검증은 미완료다. 정적 회귀 테스트 65/65, 세 브라우저 JS 구문 검사, `git diff --check`는 통과했으나 실제 관리자 인터랙션 검증을 대신하지 않는다.
