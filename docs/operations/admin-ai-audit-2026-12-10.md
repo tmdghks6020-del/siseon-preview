@@ -673,3 +673,11 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - Supabase catalog에서 `announcements`의 anon/authenticated SELECT 권한은 유지되고 INSERT/UPDATE/DELETE 권한은 anon/authenticated에 부여되지 않음을 확인했다. `admin_manage_announcement` EXECUTE는 authenticated만 보유한다.
 - synthetic non-admin authenticated JWT로 트랜잭션 안에서 RLS를 확인하고 ROLLBACK했다. 비관리자 판정은 false였고, 공개 공지 5건만 보이며 미게시 공지·신고·문의·제휴 문의·admin/content audit·AI usage는 각각 0건 보였다. 실제 데이터 행의 본문은 조회하지 않았고 변경하지 않았다.
 - 현재 체크아웃에서 `node --test tests/*.test.cjs`는 79/79 통과했다. 이 SQL 역할 시뮬레이션은 DB RLS의 런타임 증거지만, 실제 관리자 로그인 브라우저에서 공지 생성·수정·게시 성공 경로를 검증한 것은 아니다. 그 브라우저 CRUD 및 관리자 UI 검증은 계속 미완료다.
+
+## Supabase Advisor 보안 경고 분류와 trigger 권한 초안 — 2026-12-12 08:06 UTC
+
+- Supabase Security Advisor는 anon 실행 SECURITY DEFINER 14건, authenticated 실행 SECURITY DEFINER 31건, `pg_net`의 public schema 설치 1건, leaked-password protection 비활성 1건을 보고했다. Advisor 경고는 API 노출만으로 취약점이라고 단정하지 않고, 실제 사용 목적과 함수 내부 guard를 확인해야 한다.
+- anon 목록 중 `create_siseon_member_profile()`와 `notify_topic_published()`, `notify_issue_comment()`, `notify_open_talk_comment()` 네 함수는 auth-user 생성 또는 데이터 변경 trigger 전용이다. 나머지 중 `is_siseon_admin()`, 방문 집계, 공개 안건/투표 결과와 제안 집계 등은 현행 기능 경로에서 사용되므로 이번 변경에 포함하지 않았다.
+- trigger 함수 네 개의 `EXECUTE`를 PUBLIC/anon/authenticated에서 회수하는 `20261212080500_revoke_trigger_function_api_execution.sql` 초안을 추가했다. PostgreSQL trigger 실행은 호출자에게 함수 `EXECUTE` 권한을 요구하지 않으므로 trigger 동작은 유지되어야 한다. 로컬 migration-contract 회귀 테스트를 추가했다. 운영 적용 전 함수 ACL과 연결된 trigger를 다시 확인하고, 적용 후 Auth 회원 생성 및 알림 경로를 검증해야 한다.
+- 운영 DB migration 적용은 아직 하지 않았다. 이 정확한 migration 적용 전 승인 대기다. `pg_net` schema 이동은 의존성과 cron/HTTP 사용 경로를 더 조사하지 않고 진행하지 않는다. leaked-password protection은 현재 Supabase Free 요금제의 기능 제한 때문에 Dashboard에서 활성화할 수 없다는 기존 점검 결과가 있으며, 플랜 변경은 별도 제품/비용 결정이다.
+- 검증: 관리자 작업 회귀 48/48, AI 설정/라우팅 회귀 32/32, browser JS 세 파일의 `node --check`, `git diff --check` 통과. 실제 Supabase 권한/trigger 동작은 운영 DB 적용 전이므로 아직 미검증이다.

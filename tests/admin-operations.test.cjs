@@ -499,6 +499,20 @@ test('announcement RLS migration preserves public reads and separates admin writ
   assert.doesNotMatch(sql, /create policy[^;]*for select/i);
 });
 
+test('trigger-only SECURITY DEFINER functions are not directly executable through the API', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212080500_revoke_trigger_function_api_execution.sql'), 'utf8');
+  const normalized = sql.replace(/\s+/g, ' ').toLowerCase();
+  for (const signature of [
+    'create_siseon_member_profile()',
+    'notify_topic_published()',
+    'notify_issue_comment()',
+    'notify_open_talk_comment()',
+  ]) {
+    assert.ok(normalized.includes(`revoke execute on function public.${signature} from public, anon, authenticated`));
+  }
+  assert.doesNotMatch(sql, /grant execute/i);
+});
+
 test('temporary topic hiding preserves data, blocks member access, and supports audited restoration', () => {
   assert.match(reversibleTopicMigration, /add column if not exists hidden_at timestamptz/i);
   assert.match(reversibleTopicMigration, /'archived',\s*'hidden'/i);
