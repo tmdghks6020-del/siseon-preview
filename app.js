@@ -1175,7 +1175,7 @@ async function refreshAdminOperations() {
     memberRows,
     paged(()=>memberAuth.from('user_reports').select('id,target_type,target_id,reason,details,status,created_at').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('user_inquiries').select('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
-    paged(()=>memberAuth.from('partnership_inquiries').select('id,category,title,organization,message,status,admin_note,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
+    paged(()=>memberAuth.from('partnership_inquiries').select('id,category,title,organization,user_id,message,status,admin_note,admin_reply,replied_at,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
     paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at,updated_at').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false})),
@@ -2641,7 +2641,7 @@ function adminListOlderMarkup(key, label) {
 
 function mapSupportRecord(key, row) {
   if (key === 'inquiries') return { id: row.id, type: row.category, title: row.title, sender: row.sender, memberId: row.user_id, received: new Date(row.created_at).toLocaleString('ko-KR'), status: ({ pending: '미답변', answered: '답변 완료', closed: '완료' })[row.status], message: row.message, reply: row.admin_note, answeredAt: row.answered_at, createdAt: row.created_at };
-  return { id: row.id, type: row.category, title: row.title, sender: row.organization, received: new Date(row.created_at).toLocaleString('ko-KR'), status: ({ pending: '미확인', reviewing: '검토 중', answered: '답변 중', closed: '완료' })[row.status], message: row.message, reply: row.admin_note, createdAt: row.created_at };
+  return { id: row.id, type: row.category, title: row.title, sender: row.organization, memberId: row.user_id, received: new Date(row.created_at).toLocaleString('ko-KR'), status: row.status === 'answered' ? (row.replied_at ? '답변 완료' : '답변 상태 확인') : ({ pending: '미확인', reviewing: '검토 중', closed: '완료' })[row.status], message: row.message, note: row.admin_note, reply: row.admin_reply, repliedAt: row.replied_at, createdAt: row.created_at };
 }
 
 async function loadOlderSupportRecords(key) {
@@ -2661,7 +2661,7 @@ async function loadOlderSupportRecords(key) {
     const table = key === 'inquiries' ? 'user_inquiries' : 'partnership_inquiries';
     const columns = key === 'inquiries'
       ? 'id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at'
-      : 'id,category,title,organization,message,status,admin_note,created_at';
+      : 'id,category,title,organization,user_id,message,status,admin_note,admin_reply,replied_at,created_at';
     const cursorDate = cursorRow.createdAt;
     const { data, error } = await memberAuth.from(table).select(columns)
       .or(`created_at.lt.${cursorDate},and(created_at.eq.${cursorDate},id.lt.${cursorRow.id})`)
@@ -2814,11 +2814,11 @@ function renderAdminPage(page = currentAdminPage) {
     const isInquiry = page === 'inquiries'; const items = isInquiry ? adminOperations.inquiries : adminOperations.partnerships;
     const inboxState = adminListViews[page];
     const statusItems = items.filter((item) => inboxState.status === '전체' || item.status === inboxState.status);
-    const inboxView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(statusItems, { query: inboxState.query, fields: ['title', 'type', 'sender', 'message', 'reply', 'status', 'id'], page: inboxState.page, pageSize: adminListPageSize });
+    const inboxView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(statusItems, { query: inboxState.query, fields: ['title', 'type', 'sender', 'message', 'reply', 'note', 'status', 'id'], page: inboxState.page, pageSize: adminListPageSize });
     inboxState.page = inboxView.page;
-    const statusOptions = (isInquiry ? ['전체', '미답변', '답변 완료', '완료'] : ['전체', '미확인', '검토 중', '답변 중', '완료']).map((value) => `<option value="${escapeAdminHtml(value)}" ${inboxState.status === value ? 'selected' : ''}>${escapeAdminHtml(value)}</option>`).join('');
+    const statusOptions = (isInquiry ? ['전체', '미답변', '답변 완료', '완료'] : ['전체', '미확인', '검토 중', '답변 상태 확인', '답변 완료', '완료']).map((value) => `<option value="${escapeAdminHtml(value)}" ${inboxState.status === value ? 'selected' : ''}>${escapeAdminHtml(value)}</option>`).join('');
     const totalSupportRows = Number.isFinite(inboxState.totalRows) ? inboxState.totalRows : items.length;
-    content.innerHTML = `${header(isInquiry ? 'SUPPORT INBOX' : 'PARTNERSHIPS', isInquiry ? '회원 문의' : '제휴 문의', isInquiry ? '접수 내용을 확인하고 답변 진행 상태를 관리하세요.' : '협력 목적과 기대 효과를 확인하고 내부 검토 상태를 기록하세요.')}<div class="table-toolbar"><span>검색 결과 <b>${inboxView.total}</b>건 · 전체 ${totalSupportRows.toLocaleString('ko-KR')}건</span><input type="search" data-admin-list-search="${page}" aria-label="${isInquiry ? '회원 문의' : '제휴 문의'} 검색" placeholder="제목·분류·보낸 사람 검색" value="${escapeAdminHtml(inboxState.query)}" /><select id="inboxStatusFilter" aria-label="상태 필터">${statusOptions}</select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>접수 내용</th><th>분류</th><th>보낸 사람</th><th>접수 시각</th><th>상태·처리</th></tr></thead><tbody>${inboxView.rows.map((item) => `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>접수번호 ${escapeAdminHtml(item.id)}</small><details class="inbox-message"><summary>접수 내용${item.reply ? ' · 답변/메모 확인' : ' 보기'}</summary><p>${escapeAdminHtml(item.message || '상세 내용이 저장되지 않은 문의입니다. 추가 확인이 필요합니다.')}</p>${item.reply ? `<p class="saved-reply"><b>운영 답변·메모</b>${escapeAdminHtml(item.reply)}</p>` : ''}</details></td><td>${escapeAdminHtml(item.type)}</td><td>${escapeAdminHtml(item.sender)}</td><td>${escapeAdminHtml(item.received)}</td><td><span class="admin-status status-warn">${escapeAdminHtml(item.status)}</span><div class="row-actions"><button data-admin-action="progress-${page}" data-id="${item.id}">검토 시작</button><button data-admin-action="${isInquiry ? 'reply-inquiries' : 'note-partnerships'}" data-id="${item.id}">${isInquiry ? '답변하기' : '내부 메모'}</button><button data-admin-action="complete-${page}" data-id="${item.id}">완료 처리</button></div></td></tr>`).join('') || '<tr><td colspan="5" class="table-empty">조건에 맞는 접수가 없습니다.</td></tr>'}</tbody></table></div>${adminListPaginationMarkup(page, inboxView, isInquiry ? '회원 문의' : '제휴 문의')}${adminListOlderMarkup(page, isInquiry ? '회원 문의' : '제휴 문의')}`;
+    content.innerHTML = `${header(isInquiry ? 'SUPPORT INBOX' : 'PARTNERSHIPS', isInquiry ? '회원 문의' : '제휴 문의', isInquiry ? '접수 내용을 확인하고 답변 진행 상태를 관리하세요.' : '회원에게 마이페이지 답변을 보내거나 내부 검토 메모를 남기세요.')}<div class="table-toolbar"><span>검색 결과 <b>${inboxView.total}</b>건 · 전체 ${totalSupportRows.toLocaleString('ko-KR')}건</span><input type="search" data-admin-list-search="${page}" aria-label="${isInquiry ? '회원 문의' : '제휴 문의'} 검색" placeholder="제목·분류·보낸 사람 검색" value="${escapeAdminHtml(inboxState.query)}" /><select id="inboxStatusFilter" aria-label="상태 필터">${statusOptions}</select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>접수 내용</th><th>분류</th><th>보낸 사람</th><th>접수 시각</th><th>상태·처리</th></tr></thead><tbody>${inboxView.rows.map((item) => `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>접수번호 ${escapeAdminHtml(item.id)}</small><details class="inbox-message"><summary>접수 내용${item.reply || item.note ? ' · 답변/메모 확인' : ' 보기'}</summary><p>${escapeAdminHtml(item.message || '상세 내용이 저장되지 않은 문의입니다. 추가 확인이 필요합니다.')}</p>${item.note ? `<p class="saved-reply"><b>내부 검토 메모</b>${escapeAdminHtml(item.note)}</p>` : ''}${item.reply ? `<p class="saved-reply"><b>운영자 답변</b>${escapeAdminHtml(item.reply)}</p>` : ''}${!isInquiry && !item.memberId ? '<p class="member-caption">기존 비회원 접수라 마이페이지 회신을 전달할 회원 계정이 없습니다.</p>' : ''}</details></td><td>${escapeAdminHtml(item.type)}</td><td>${escapeAdminHtml(item.sender)}</td><td>${escapeAdminHtml(item.received)}</td><td><span class="admin-status status-warn">${escapeAdminHtml(item.status)}</span><div class="row-actions"><button data-admin-action="progress-${page}" data-id="${item.id}">검토 시작</button>${isInquiry ? `<button data-admin-action="reply-inquiries" data-id="${item.id}">답변하기</button>` : `<button data-admin-action="reply-partnerships" data-id="${item.id}" ${item.memberId && item.status !== '완료' ? '' : 'disabled title="회원 계정 연결 또는 문의 재검토가 필요합니다"'}>답변하기</button><button data-admin-action="note-partnerships" data-id="${item.id}">내부 메모</button>`}<button data-admin-action="complete-${page}" data-id="${item.id}">완료 처리</button></div></td></tr>`).join('') || '<tr><td colspan="5" class="table-empty">조건에 맞는 접수가 없습니다.</td></tr>'}</tbody></table></div>${adminListPaginationMarkup(page, inboxView, isInquiry ? '회원 문의' : '제휴 문의')}${adminListOlderMarkup(page, isInquiry ? '회원 문의' : '제휴 문의')}`;
   } else if (page === 'announcements') {
     const edit = adminOperations.announcements.find((item) => item.id === editingAnnouncementId);
     const sortedAnnouncements = [...adminOperations.announcements].sort((a,b) => new Date(b.createdAt)-new Date(a.createdAt));
@@ -3061,21 +3061,22 @@ async function handleAdminAction(action, id) {
       openInquiryReply(item);
       return;
     }
+    if (action === 'reply-partnerships') { openPartnershipReply(item); return; }
     const table=action.endsWith('inquiries')?'user_inquiries':'partnership_inquiries';
     if (action.startsWith('note-')) {
-      const reply = await requestAdminActionInput({title:action.startsWith('reply-')?'회원 문의 답변 저장':'내부 검토 메모',message:action.startsWith('reply-')?'회원 마이페이지 문의 내역에 표시할 답변을 작성해 주세요. 이메일은 발송되지 않습니다.':'검토 내용을 운영 기록에 남겨 주세요.',initialValue:item.reply||'',confirmLabel:'저장'});
+      const reply = await requestAdminActionInput({title:'내부 검토 메모',message:'내부 검토 내용을 운영 기록에 남겨 주세요. 문의자에게 공개되지 않습니다.',initialValue:item.note||'',confirmLabel:'저장'});
       if (!reply?.trim()) return;
       const nextReply=reply.trim();
       try {
         await window.SISEON_ADMIN_OPERATIONS.persistBeforeCommit({
-          persist:()=>memberAuth.from(table).update({status:action.startsWith('reply-')?'answered':'reviewing',admin_note:nextReply}).eq('id',item.id).select('id').single(),
-          commit:()=>{item.reply=nextReply;item.status=action.startsWith('reply-')?'답변 중':'검토 중';}
+          persist:()=>memberAuth.from(table).update({admin_note:nextReply}).eq('id',item.id).select('id').single(),
+          commit:()=>{item.note=nextReply;}
         });
       } catch(error) { showUserActionToast(`저장하지 못했습니다. 운영 기록은 변경되지 않았습니다: ${error.message||'연결 오류'}`); return; }
-      await logAdminAction(action.startsWith('reply-') ? '문의 답변 초안 저장' : '제휴 검토 메모 저장', item.title, `${item.sender} · ${item.id}`);
+      await logAdminAction('제휴 검토 메모 저장', item.title, `${item.sender} · ${item.id}`);
     } else {
-      const nextStatus=action.startsWith('complete-') ? '완료' : (action.endsWith('inquiries') ? (item.answeredAt ? '답변 완료' : '미답변') : '검토 중');
-      const status=action.startsWith('complete-')?'closed':action.endsWith('inquiries')?(item.answeredAt?'answered':'pending'):'reviewing';
+      const nextStatus=action.startsWith('complete-') ? '완료' : (action.endsWith('inquiries') ? (item.answeredAt ? '답변 완료' : '미답변') : (item.repliedAt ? '답변 완료' : '검토 중'));
+      const status=action.startsWith('complete-')?'closed':action.endsWith('inquiries')?(item.answeredAt?'answered':'pending'):(item.repliedAt?'answered':'reviewing');
       try {
         await window.SISEON_ADMIN_OPERATIONS.persistBeforeCommit({
           persist:()=>memberAuth.from(table).update({status}).eq('id',item.id).select('id').single(),
@@ -3816,8 +3817,11 @@ document.querySelector('footer').addEventListener('click', (event) => {
   event.preventDefault();
   activeContactMode = contactButton.dataset.userContact;
   const isPartnership = activeContactMode === 'partnerships';
-  if (!isPartnership && !isMemberSignedIn()) { openLogin(() => contactButton.click()); return; }
+  if (!isMemberSignedIn()) { openLogin(() => contactButton.click()); return; }
   document.querySelector('#contactDialogTitle').textContent = isPartnership ? '제휴 문의 접수' : '회원 문의 접수';
+  document.querySelector('#contactDialogHint').textContent = isPartnership
+    ? '로그인 회원 전용 접수입니다. 답변은 마이페이지의 내 제휴 문의에서 확인할 수 있으며 이메일은 발송되지 않습니다.'
+    : '로그인 회원 전용 접수입니다. 답변은 마이페이지의 내 문의에서 확인할 수 있으며 이메일은 발송되지 않습니다.';
   document.querySelector('#contactSenderLabel').textContent = isPartnership ? '기관·회사명' : '닉네임';
   document.querySelector('#contactSender').placeholder = isPartnership ? '기관 또는 회사 이름' : '닉네임 또는 담당자명';
   const typeSelect = document.querySelector('#contactType');
@@ -3834,14 +3838,14 @@ document.querySelector('#contactForm').addEventListener('submit', async (event) 
   const form = event.currentTarget;
   const values = Object.fromEntries(new FormData(form).entries());
   const isPartnership = activeContactMode === 'partnerships';
-  if (!isPartnership && !isMemberSignedIn()) { showUserActionToast('로그인 후 회원 문의를 접수해 주세요.'); return; }
+  if (!isMemberSignedIn()) { showUserActionToast('로그인 후 문의를 접수해 주세요.'); return; }
   const table=isPartnership?'partnership_inquiries':'user_inquiries';
   const payload=isPartnership?{user_id:memberSession?.user?.id||null,category:values.type,title:values.title.trim(),organization:values.sender.trim(),message:values.message.trim()}:{user_id:memberSession?.user?.id||null,category:values.type,title:values.title.trim(),sender:values.sender.trim(),message:values.message.trim()};
   const {error}=await memberAuth.from(table).insert(payload);
   if(error){showUserActionToast(`접수하지 못했습니다: ${error.message}`);return;}
   document.querySelector('#contactDialog').close();
   form.reset();
-  showUserActionToast(isPartnership ? '제휴 문의를 접수했습니다.' : '문의가 접수됐습니다. 답변은 마이페이지의 내 문의에서 확인할 수 있습니다.');
+  showUserActionToast(isPartnership ? '제휴 문의가 접수됐습니다. 답변은 마이페이지의 내 제휴 문의에서 확인할 수 있습니다.' : '문의가 접수됐습니다. 답변은 마이페이지의 내 문의에서 확인할 수 있습니다.');
   if (!document.querySelector('#memberView').classList.contains('hidden')) renderMemberPage();
 });
 
@@ -3969,7 +3973,7 @@ function renderMemberPage() {
   view.innerHTML = `${back}<h1>${profile ? '내 정보 수정' : '마이페이지'}</h1><p class="member-caption">${profile ? '시선에서 사용할 정보를 관리하세요.' : '내가 참여한 이야기와 나의 기록'}</p>
     <section class="member-card"><div class="member-avatar" aria-hidden="true">${escapeSiteText([...getMemberNickname()][0] || '시')}</div><h2>${nickname}</h2><p>${kakao ? '카카오 계정으로 연결됨' : '회원 계정으로 연결됨'}</p>
     ${profile ? `<dl class="member-details"><div><dt>닉네임</dt><dd>${nickname} <button data-member="nickname">변경</button></dd></div><div><dt>가입일</dt><dd>${new Date(user.created_at).toLocaleDateString('ko-KR')}</dd></div><div><dt>로그인 방식</dt><dd>${kakao ? '카카오 로그인' : '이메일 로그인'}</dd></div></dl>` : '<button class="member-row" data-member="profile">내 정보 수정 <span>→</span></button>'}</section>
-    ${profile ? '' : '<section class="member-card"><h2>내 문의</h2><button class="member-row" data-member="contact">회원 문의 접수 <span>→</span></button><div id="memberInquiries" aria-live="polite">문의 내역을 불러오고 있습니다.</div></section><section class="member-card"><h2>내 활동</h2><p class="member-caption">최근 참여 기록을 확인하세요.</p><div id="memberActivity" role="status">기록을 불러오고 있습니다.</div></section><section class="member-card"><h2>알림 설정</h2><p class="member-caption">알림 수신 선호를 저장합니다. 기기 푸시 알림은 앱 연결 후 제공됩니다.</p><div id="memberPreferences" role="status">설정을 불러오고 있습니다.</div></section>'}
+    ${profile ? '' : '<section class="member-card"><h2>내 문의</h2><button class="member-row" data-member="contact">회원 문의 접수 <span>→</span></button><div id="memberInquiries" aria-live="polite">문의 내역을 불러오고 있습니다.</div></section><section class="member-card"><h2>내 제휴 문의</h2><button class="member-row" data-member="partnership-contact">제휴 문의 접수 <span>→</span></button><div id="memberPartnershipInquiries" aria-live="polite">제휴 문의 내역을 불러오고 있습니다.</div></section><section class="member-card"><h2>내 활동</h2><p class="member-caption">최근 참여 기록을 확인하세요.</p><div id="memberActivity" role="status">기록을 불러오고 있습니다.</div></section><section class="member-card"><h2>알림 설정</h2><p class="member-caption">알림 수신 선호를 저장합니다. 기기 푸시 알림은 앱 연결 후 제공됩니다.</p><div id="memberPreferences" role="status">설정을 불러오고 있습니다.</div></section>'}
     <section class="member-card"><h2>도움 및 계정</h2><button class="member-row" data-member="contact">회원 문의 <span>→</span></button><button class="member-row" data-member="logout">로그아웃 <span>→</span></button><button class="member-row" data-member="withdraw">탈퇴 요청 <span>→</span></button></section>`;
   if (!profile) {
     loadMemberPageData(user.id, request);
@@ -4034,6 +4038,7 @@ document.querySelector('#memberView').addEventListener('click',async event=>{
     case 'profile': showMemberPage('profile');break;
     case 'nickname': openNicknameSetup();break;
     case 'contact': document.querySelector('footer [data-user-contact="inquiries"]')?.click();break;
+    case 'partnership-contact': document.querySelector('footer [data-user-contact="partnerships"]')?.click();break;
     case 'logout': await signOutMember(button); break;
     case 'withdraw': document.querySelector('#withdrawForm').reset(); document.querySelector('#withdrawMessage').textContent=''; document.querySelector('#withdrawDialog').showModal(); break;
   }
@@ -4090,16 +4095,32 @@ document.querySelector('#topicGenerationMode').addEventListener('change',event=>
 
 async function loadMyInquiries(userId, request) {
   const target = document.querySelector('#memberInquiries');
-  const { data, error } = await memberAuth.rpc('get_my_siseon_inquiries');
-  if (!target.isConnected || request !== memberPageLoad || memberSession?.user?.id !== userId) return;
-  if (error) { target.textContent = '문의 내역을 불러오지 못했습니다. 마이페이지를 다시 열어 주세요.'; return; }
-  target.innerHTML = (data || []).map(item => `<details class="member-activity"><summary>${escapeSiteText(item.title)} · ${item.answered_at ? '답변 완료' : '답변 대기'}</summary><p class="member-caption">${new Date(item.created_at).toLocaleString('ko-KR')}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.message)}</p>${item.answered_at ? `<div class="member-record"><strong>[운영자]</strong><small>${new Date(item.answered_at).toLocaleString('ko-KR')}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.reply)}</p></div>` : ''}</details>`).join('') || '<p class="member-caption">접수한 문의가 없습니다.</p>';
+  const partnershipTarget = document.querySelector('#memberPartnershipInquiries');
+  const [inquiries, partnerships] = await Promise.all([
+    memberAuth.rpc('get_my_siseon_inquiries'),
+    memberAuth.rpc('get_my_siseon_partnership_inquiries')
+  ]);
+  if (request !== memberPageLoad || memberSession?.user?.id !== userId) return;
+  const renderRows = (result, target, emptyText) => {
+    if (!target?.isConnected) return;
+    if (result.error) { target.textContent = '내역을 불러오지 못했습니다. 마이페이지를 다시 열어 주세요.'; return; }
+    target.innerHTML = (result.data || []).map(item => {
+      const repliedAt = item.replied_at || item.answered_at;
+      return `<details class="member-activity"><summary>${escapeSiteText(item.title)} · ${repliedAt ? '답변 완료' : '답변 대기'}</summary><p class="member-caption">${new Date(item.created_at).toLocaleString('ko-KR')}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.message)}</p>${repliedAt ? `<div class="member-record"><strong>[운영자]</strong><small>${new Date(repliedAt).toLocaleString('ko-KR')}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.reply || '')}</p></div>` : ''}</details>`;
+    }).join('') || `<p class="member-caption">${emptyText}</p>`;
+  };
+  renderRows(inquiries, target, '접수한 문의가 없습니다.');
+  renderRows(partnerships, partnershipTarget, '접수한 제휴 문의가 없습니다.');
 }
 
 function openInquiryReply(item) {
   const dialog = document.querySelector('#inquiryReplyDialog');
   const form = dialog.querySelector('form');
   const message = dialog.querySelector('[role=status]');
+  dialog.querySelector('#inquiryReplyTitle').textContent = '회원 문의 답변 저장';
+  dialog.querySelector('.action-dialog-hint').textContent = '회원의 마이페이지 문의 내역에 저장됩니다. 이메일은 발송되지 않습니다.';
+  dialog.querySelector('label[for="inquiryReplyText"]').textContent = '[운영자] 답변';
+  form.querySelector('[type=submit]').textContent = '답변 저장';
   form.elements.reply.value = item.answeredAt ? item.reply : '';
   message.textContent = '';
   form.onsubmit = async event => {
@@ -4120,6 +4141,42 @@ function openInquiryReply(item) {
       showUserActionToast('회원의 마이페이지 문의 내역에 답변을 저장했습니다. 이메일은 발송되지 않았습니다.');
     } catch (error) {
       message.textContent = '답변 저장 실패: ' + error.message;
+    } finally { saveButton.disabled = false; }
+  };
+  dialog.showModal();
+}
+
+function openPartnershipReply(item) {
+  if (!item.memberId) { showUserActionToast('회원 계정과 연결되지 않은 기존 제휴 문의에는 마이페이지 답변을 보낼 수 없습니다.'); return; }
+  const dialog = document.querySelector('#inquiryReplyDialog');
+  const title = dialog.querySelector('#inquiryReplyTitle');
+  const hint = dialog.querySelector('.action-dialog-hint');
+  const label = dialog.querySelector('label[for="inquiryReplyText"]');
+  const submit = dialog.querySelector('[type=submit]');
+  const form = dialog.querySelector('form');
+  const message = dialog.querySelector('[role=status]');
+  title.textContent = '제휴 문의 답변 저장';
+  hint.textContent = '회원 마이페이지의 내 제휴 문의에 저장됩니다. 이메일은 발송되지 않습니다.';
+  label.textContent = '[운영자] 제휴 문의 답변';
+  submit.textContent = '답변 저장';
+  form.elements.reply.value = item.reply || '';
+  message.textContent = '';
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const reply = form.elements.reply.value.trim();
+    if (!reply) { message.textContent = '답변 내용을 입력해 주세요.'; return; }
+    const saveButton = form.querySelector('[type=submit]');
+    saveButton.disabled = true;
+    try {
+      const { data, error } = await memberAuth.rpc('admin_reply_partnership_inquiry', {p_inquiry_id:item.id,p_reply:reply});
+      if (error) throw error;
+      if (!data || data.id !== item.id || data.status !== 'answered' || !data.replied_at) throw new Error('저장 결과를 확인할 수 없습니다. 새로고침 후 상태를 확인해 주세요.');
+      Object.assign(item, {reply, repliedAt:data.replied_at, status:'답변 완료'});
+      dialog.close();
+      renderAdminPage(currentAdminPage);
+      showUserActionToast('회원의 마이페이지에 제휴 답변을 저장했습니다. 이메일은 발송되지 않았습니다.');
+    } catch (error) {
+      message.textContent = '제휴 답변 저장 실패: ' + error.message;
     } finally { saveButton.disabled = false; }
   };
   dialog.showModal();

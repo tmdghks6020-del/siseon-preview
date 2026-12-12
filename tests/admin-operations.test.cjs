@@ -14,6 +14,8 @@ const suspensionExpiryMigrationPath = path.resolve(__dirname, '..', 'supabase/mi
 const suspensionExpiryMigration = require('node:fs').existsSync(suspensionExpiryMigrationPath) ? readFileSync(suspensionExpiryMigrationPath, 'utf8') : '';
 const memberModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212020637_admin_moderate_member.sql');
 const memberModerationMigration = require('node:fs').existsSync(memberModerationMigrationPath) ? readFileSync(memberModerationMigrationPath, 'utf8') : '';
+const partnershipReplyMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212084624_partnership_member_replies.sql');
+const partnershipReplyMigration = require('node:fs').existsSync(partnershipReplyMigrationPath) ? readFileSync(partnershipReplyMigrationPath, 'utf8') : '';
 const reversibleTopicMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212051034_reversible_topic_moderation.sql');
 const reversibleTopicMigration = require('node:fs').existsSync(reversibleTopicMigrationPath) ? readFileSync(reversibleTopicMigrationPath, 'utf8') : '';
 const suspensionExpiryPreflightPath = path.resolve(__dirname, '..', 'docs/operations/admin-migrations-readonly-preflight-2026-12-12.sql');
@@ -150,7 +152,7 @@ test('support queues expose older server pages with a stable created-at and ID c
   const refresh = app.slice(app.indexOf('async function refreshAdminOperations()'), app.indexOf('function saveEditorialState()'));
   const loader = app.slice(app.indexOf('async function loadOlderSupportRecords(key)'), app.indexOf('function rerenderAdminList(key)'));
   assert.match(refresh, /user_inquiries'\)\.select\('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',\{count:'exact'\}\)\.order\('created_at',\{ascending:false\}\)\.order\('id',\{ascending:false\}\)/);
-  assert.match(refresh, /partnership_inquiries'\)\.select\('id,category,title,organization,message,status,admin_note,created_at',\{count:'exact'\}\)\.order\('created_at',\{ascending:false\}\)\.order\('id',\{ascending:false\}\)/);
+  assert.match(refresh, /partnership_inquiries'\)\.select\('id,category,title,organization,user_id,message,status,admin_note,admin_reply,replied_at,created_at',\{count:'exact'\}\)\.order\('created_at',\{ascending:false\}\)\.order\('id',\{ascending:false\}\)/);
   assert.match(loader, /created_at\.lt\.\$\{cursorDate\},and\(created_at\.eq\.\$\{cursorDate\},id\.lt\.\$\{cursorRow\.id\}\)/);
   assert.match(loader, /const cursorDate = cursorRow\.createdAt/);
   assert.doesNotMatch(loader, /new Date\(cursorRow\.createdAt\)\.toISOString\(\)/);
@@ -280,7 +282,7 @@ test('admin safety and contact queues select only fields used by the interface',
   const refresh = app.slice(app.indexOf('async function refreshAdminOperations()'), app.indexOf('const adminActionDialog ='));
   assert.match(refresh, /from\('user_reports'\)\.select\('id,target_type,target_id,reason,details,status,created_at'\)/);
   assert.match(refresh, /from\('user_inquiries'\)\.select\('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',\{count:'exact'\}\)/);
-  assert.match(refresh, /from\('partnership_inquiries'\)\.select\('id,category,title,organization,message,status,admin_note,created_at',\{count:'exact'\}\)/);
+  assert.match(refresh, /from\('partnership_inquiries'\)\.select\('id,category,title,organization,user_id,message,status,admin_note,admin_reply,replied_at,created_at',\{count:'exact'\}\)/);
   for (const table of ['user_reports', 'user_inquiries', 'partnership_inquiries']) {
     assert.doesNotMatch(refresh, new RegExp(`from\\('${table}'\\)\\.select\\('\\*'\\)`));
   }
@@ -307,7 +309,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=admin-inquiry-save-copy-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-partnership-member-replies-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -332,6 +334,35 @@ test('member inquiry replies are described as saved in My Page and not sent by e
   assert.match(handler, /마이페이지 문의 내역에 답변을 저장했습니다\. 이메일은 발송되지 않았습니다\./);
   assert.match(handler, /답변 저장 실패/);
   assert.doesNotMatch(handler, /답변 전송/);
+});
+
+test('partnership inquiries require a member account and expose replies only through the member page', () => {
+  const contactOpen = app.slice(app.indexOf("document.querySelector('footer').addEventListener('click'"), app.indexOf("document.querySelector('#contactForm').addEventListener('submit'"));
+  const contactSubmit = app.slice(app.indexOf("document.querySelector('#contactForm').addEventListener('submit'"), app.indexOf("document.querySelectorAll('[data-close-dialog]')"));
+  assert.match(contactOpen, /if\s*\(!isMemberSignedIn\(\)\)\s*\{\s*openLogin\(\(\)\s*=>\s*contactButton\.click\(\)\)/);
+  assert.match(contactSubmit, /if\s*\(!isMemberSignedIn\(\)\)\s*\{\s*showUserActionToast\('로그인 후 문의를 접수해 주세요\.'/);
+  assert.match(contactSubmit, /partnership_inquiries/);
+  assert.match(app, /rpc\('get_my_siseon_partnership_inquiries'\)/);
+  assert.match(app, /rpc\('admin_reply_partnership_inquiry',\s*\{p_inquiry_id:item\.id,p_reply:reply\}\)/);
+  assert.match(app, /memberPartnershipInquiries/);
+  assert.match(app, /data-admin-action="reply-partnerships"[^>]*\$\{item\.memberId && item\.status !== '완료' \? '' : 'disabled/);
+  assert.match(app, /member-caption">기존 비회원 접수라 마이페이지 회신을 전달할 회원 계정이 없습니다\./);
+});
+
+test('partnership reply migration is owner-scoped and saves admin reply with audit atomically', () => {
+  assert.match(partnershipReplyMigration, /add column if not exists admin_reply text not null default ''/i);
+  assert.match(partnershipReplyMigration, /add column if not exists replied_at timestamptz/i);
+  assert.match(partnershipReplyMigration, /create or replace function private\.guard_public_form\(\)/i);
+  assert.match(partnershipReplyMigration, /coalesce\(payload->>'admin_reply',''\) <> '' or payload->>'replied_at' is not null/i);
+  assert.match(partnershipReplyMigration, /max_submissions integer := case when actor is null then 60 else 12 end/i);
+  assert.match(partnershipReplyMigration, /where \(select auth\.uid\(\)\) is not null\s+and i\.user_id = \(select auth\.uid\(\)\)/i);
+  assert.match(partnershipReplyMigration, /if auth\.uid\(\) is null or not public\.is_siseon_admin\(\)/i);
+  assert.match(partnershipReplyMigration, /for update/i);
+  assert.match(partnershipReplyMigration, /insert into public\.admin_audit_log/i);
+  assert.match(partnershipReplyMigration, /revoke all on function public\.get_my_siseon_partnership_inquiries\(\) from public, anon/i);
+  assert.match(partnershipReplyMigration, /grant execute on function public\.get_my_siseon_partnership_inquiries\(\) to authenticated/i);
+  assert.match(partnershipReplyMigration, /revoke all on function public\.admin_reply_partnership_inquiry\(uuid, text\) from public, anon/i);
+  assert.match(partnershipReplyMigration, /grant execute on function public\.admin_reply_partnership_inquiry\(uuid, text\) to authenticated/i);
 });
 
 test('discussion management awaits Supabase before changing local status', () => {
@@ -414,7 +445,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /rerenderReviewQueuePreservingEditor/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=admin-inquiry-save-copy-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-partnership-member-replies-20261212/);
 });
 
 test('audit view queries both server audit sources and keeps errors separate from empty results', () => {
@@ -672,5 +703,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-inquiry-save-copy-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-partnership-member-replies-20261212/);
 });
