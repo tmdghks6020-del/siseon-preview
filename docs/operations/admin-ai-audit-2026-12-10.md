@@ -709,3 +709,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 현재 `app.js`는 익명 일일 집계에 `record_site_visit`만 사용한다. `record_site_visit_detail(uuid,text,text)`는 저장소의 앱·Edge Function·cron 호출처가 없고, caller가 visitor UUID 및 referrer host를 입력한다. 운영 정의는 referrer host의 형식/길이를 제한하지만 임의 UUID 생성은 막지 않는다.
 - 이 미사용 RPC의 EXECUTE를 PUBLIC/anon/authenticated에서 회수하는 `20261212082400_revoke_legacy_visit_detail_rpc.sql`과 계약 테스트를 준비했다. 현재 사용 중인 `record_site_visit`, `site_daily_visitors` 스키마와 관리자 통계 함수는 변경하지 않는다.
 - 이 변경은 RPC 소비자가 repository 외부에 별도로 있는지 확인할 수 없으므로 운영 적용 전 승인 대기다. 적용 후 함수 ACL, 사이트 aggregate RPC 권한, anon/authenticated 직접 테이블 접근을 재검증할 예정이다.
+
+## 방문 상세 RPC 권한 회수 사후 확인 — 2026-12-12 08:25 UTC
+
+- 사용자가 승인한 legacy `record_site_visit_detail(uuid,text,text)` 권한 회수를 production에 적용했다. Supabase history version은 `20261212082510`이며 저장소 migration도 같은 version으로 정리했다.
+- 사후 catalog에서 PUBLIC/anon/authenticated 실행은 모두 false, `record_site_visit` 익명 aggregate RPC는 anon/authenticated 실행 true, `site_daily_visitors` 직접 SELECT는 두 역할 모두 false였다. 함수 정의를 변경하거나 방문 기록 행을 추가·수정하지 않았다.
+- Security Advisor anon SECURITY DEFINER 경고는 10건에서 9건으로 감소했다. 외부 저장소 밖의 연동 소비자가 있는지는 확인할 수 없어 해당 legacy endpoint에 의존하던 별도 클라이언트가 있다면 직접 집계 RPC로 전환해야 한다.
