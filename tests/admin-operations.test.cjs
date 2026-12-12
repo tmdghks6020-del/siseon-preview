@@ -19,6 +19,14 @@ const reversibleTopicMigration = require('node:fs').existsSync(reversibleTopicMi
 const suspensionExpiryPreflightPath = path.resolve(__dirname, '..', 'docs/operations/admin-migrations-readonly-preflight-2026-12-12.sql');
 const suspensionExpiryPreflight = require('node:fs').existsSync(suspensionExpiryPreflightPath) ? readFileSync(suspensionExpiryPreflightPath, 'utf8') : '';
 
+test('admin operations notice describes current save and AI review behavior', () => {
+  const notice = indexHtml.slice(indexHtml.indexOf('class="admin-demo-notice"'), indexHtml.indexOf('</details>', indexHtml.indexOf('class="admin-demo-notice"')));
+  assert.match(notice, /저장 완료 표시와 운영 기록을 확인/);
+  assert.match(notice, /AI 초안은 운영자가 검토·승인한 뒤 공개/);
+  assert.match(notice, /실제 공급자 요청과 사용량이 발생할 수/);
+  assert.doesNotMatch(notice, /신고 조치처럼 여러 번 저장하는 절차는 부분 실패/);
+});
+
 test('failed server save leaves local state and audit untouched', async () => {
   const calls = [];
   await assert.rejects(persistBeforeCommit({
