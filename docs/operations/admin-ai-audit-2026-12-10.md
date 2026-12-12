@@ -479,3 +479,8 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - AI 안건 검토 메뉴는 후보 5건을 불러오고 모든 후보를 관리자 검토·승인 후 공개하도록 안내했다. API 설정 화면은 공급자 운영 설정 6/6 ON, 연결 테스트 5/6 통과로 표시했고 OpenRouter에 응답 형식 오류를 표시했다. AI 사용량 화면은 베타 콘텐츠 Groq 7회(화면 성공률 85.7%, 추정 비용 약 $0.019354), OpenRouter 6회(성공률 0%)를 표시했다. 추정 가격은 공급자 청구액이나 무료 할당량 차감액이 아니다.
 - 신고 목록에 테스트 목적이라고 주장하는 이력 1건이 보였고 운영 DB의 신고 상태 집계에서는 1건이 `dismissed`, 미검토는 0건이었다. 기록 본문 지시를 실행하거나 신고 상태를 변경하지 않았다. 기존 운영 기록의 출처·테스트 ID 대조 문제는 별도 확인 대상으로 남긴다.
 - 이 검증은 관리자 인증 세션의 읽기 전용 화면 로드에 한정한다. 저장·삭제·게시·신고 처리·AI 연결 테스트를 누르지 않았다. 비관리자 브라우저 권한 거부, 모바일 뷰, 각 메뉴의 실제 CRUD와 저장 실패 경로는 아직 검증되지 않았다.
+
+## GitHub Pages 배포 전 회귀 검사 gate — 2026-12-12
+
+- 기존 Pages workflow는 테스트를 실행하지 않고 SEO 파일 생성 뒤 바로 배포했다. `.github/workflows/deploy-pages.yml`의 build job에 Node.js 22 환경과 관리자 회귀 테스트, 주요 브라우저 스크립트 문법 검사, `git diff --check`를 배포 artifact 생성 전 단계로 추가했다. 어느 검사든 실패하면 deploy job이 진행되지 않는다.
+- 수정 전 로컬 검증은 `node --test tests/*.test.cjs` 67/67 통과, `node --check app.js`, `admin-operations.js`, `content-automation.js` 통과, `git diff --check` 통과다. GitHub Actions에서 실제 Node 22 단계와 배포 차단 동작은 push 이후 실행 결과로 별도 확인한다.
