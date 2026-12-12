@@ -1140,12 +1140,12 @@ async function logAdminAction(action, target, reason = '') {
 
 async function refreshAnnouncementsFromSupabase(admin=false) {
   if(!memberAuth)return false;
-  let query=memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at').order('pinned',{ascending:false}).order('created_at',{ascending:false});
+  let query=memberAuth.from('announcements').select(admin?'id,category,title,summary,body,published,pinned,created_at,updated_at':'id,category,title,summary,body,published,pinned,created_at').order('pinned',{ascending:false}).order('created_at',{ascending:false});
   if(!admin)query=query.eq('published',true);
   const {data,error}=await query;
   if(error){console.warn('공지 동기화 실패:',error.message);return false;}
   if (!admin && isVerifiedAdmin) return true;
-  adminOperations.announcements=(data||[]).map(row=>({id:row.id,category:row.category,title:row.title,summary:row.summary,body:row.body,published:row.published,pinned:row.pinned,createdAt:row.created_at}));
+  adminOperations.announcements=(data||[]).map(row=>({id:row.id,category:row.category,title:row.title,summary:row.summary,body:row.body,published:row.published,pinned:row.pinned,createdAt:row.created_at,updatedAt:row.updated_at}));
   renderAnnouncementTicker();renderAnnouncementList();
   return true;
 }
@@ -1172,7 +1172,7 @@ async function refreshAdminOperations() {
     paged(()=>memberAuth.from('user_reports').select('*').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('user_inquiries').select('*').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('partnership_inquiries').select('*').order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at,updated_at').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}))
@@ -1211,7 +1211,7 @@ async function refreshAdminOperations() {
   adminOperations.reports=reports.map(x=>{const target=targetMap.get(x.target_id)||{};return {id:x.id,memberId:target.owner||'',nickname:target.nickname||'익명 작성자',area:x.target_type==='open_talk_post'?'자유게시판':'토론 게시글',summary:x.details,reason:x.reason,count:1,status:({pending:'미검토',reviewing:'검토 중',resolved:'조치 완료',dismissed:'위반 아님'})[x.status],postStatus:({published:'공개',hidden:'숨김',removed:'삭제됨'})[target.status]||'공개',postId:x.target_id,postTitle:target.title,issueId:x.target_type==='open_talk_post'?'open-talk':`topic-${posts.find(p=>p.id===x.target_id)?.topic_id||''}`,reportedAt:x.created_at};});
   adminOperations.inquiries=inquiries.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.sender,memberId:x.user_id,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'미답변',answered:'답변 완료',closed:'완료'})[x.status],message:x.message,reply:x.admin_note,answeredAt:x.answered_at,createdAt:x.created_at}));
   adminOperations.partnerships=partners.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.organization,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'미확인',reviewing:'검토 중',answered:'답변 중',closed:'완료'})[x.status],message:x.message,reply:x.admin_note,createdAt:x.created_at}));
-  adminOperations.announcements=notices.map(x=>({id:x.id,category:x.category,title:x.title,summary:x.summary,body:x.body,published:x.published,pinned:x.pinned,createdAt:x.created_at}));
+  adminOperations.announcements=notices.map(x=>({id:x.id,category:x.category,title:x.title,summary:x.summary,body:x.body,published:x.published,pinned:x.pinned,createdAt:x.created_at,updatedAt:x.updated_at}));
   adminOperations.openTalkPosts=talk.map(x=>({id:x.id,category:x.category,title:x.title,body:x.body,author:x.author_nickname,memberRef:x.author_id,status:({published:'공개',hidden:'숨김',removed:'삭제됨'})[x.status],createdAt:x.created_at,comments:[]}));
   adminOperations.topicSuggestions=suggestions.map(x=>({id:x.id,category:x.category,title:x.title,rationale:x.rationale,forText:x.for_text,againstText:x.against_text,sender:x.author_nickname || '참여자',memberRef:x.author_id,interestCount:suggestionMemberCountsAvailable?(suggestionMemberCounts.get(x.id)||0):null,status:x.status==='pending'?(x.qualified_at?'후보 등록됨':'반응 모집 중'):x.status==='approved'?'투표 등록됨':x.status==='rejected'?(x.review_note==='기간 만료 · 목표 미달'?x.review_note:'반려'):x.status==='withdrawn'?'철회':x.status,createdAt:x.created_at,reviewNote:x.review_note,qualifiedAt:x.qualified_at,candidateId:x.candidate_id}));
   adminDiscussionPosts=posts.map(x=>({id:x.id,issueId:`topic-${x.topic_id}`,stance:x.stance,kind:x.kind,title:x.title,content:x.body,author:x.author_nickname,createdAt:x.created_at,status:x.status==='published'?'공개':x.status==='hidden'?'숨김':'삭제됨'}));
@@ -3029,28 +3029,34 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     }
     if (!item) return;
     if (action === 'delete' && !await requestAdminActionInput({title:'공지 삭제',message:'삭제한 공지는 복구할 수 없습니다. 삭제할까요?',confirmOnly:true,confirmLabel:'공지 삭제'})) return;
-    const fields = action === 'toggle-publish' ? {published:!item.published} : {pinned:!item.pinned};
     announcementAction.disabled = true;
     try {
-      const query = memberAuth.from('announcements');
-      const change = action === 'delete' ? query.delete() : query.update(fields);
-      const {error} = await change.eq('id',item.id).select('id').single();
+      const rpcAction = action === 'delete' ? 'delete' : action === 'toggle-publish' ? 'toggle-publish' : 'toggle-pin';
+      const {data,error} = await memberAuth.rpc('admin_manage_announcement', {
+        p_action: rpcAction,
+        p_announcement_id: item.id,
+        p_expected_updated_at: item.updatedAt,
+        p_category: null,
+        p_title: null,
+        p_summary: null,
+        p_body: null,
+        p_pinned: null
+      });
       if (error) throw error;
-      let auditSaved = true;
+      if (!data?.id || !data?.updated_at) throw new Error('저장 결과를 확인할 수 없습니다. 새로고침 후 다시 확인해 주세요.');
       if (action === 'delete') {
         adminOperations.announcements = adminOperations.announcements.filter(entry => entry.id !== item.id);
         if (editingAnnouncementId === item.id) editingAnnouncementId = null;
-        auditSaved = await logAdminAction('공지 삭제',item.title);
       } else {
-        Object.assign(item,fields);
-        auditSaved = await logAdminAction(action === 'toggle-publish' ? (item.published ? '공지 게시' : '공지 게시 내림') : (item.pinned ? '공지 상단 고정' : '공지 고정 해제'),item.title);
+        Object.assign(item,{published:data.published,pinned:data.pinned,updatedAt:data.updated_at});
       }
       renderAnnouncementTicker();
       renderAnnouncementList();
       if (currentAdminPage === 'announcements') renderAdminPage('announcements');
-      if (action === 'delete' && auditSaved) showUserActionToast('공지를 삭제했습니다.');
+      if (action === 'delete') showUserActionToast('공지를 삭제했습니다.');
     } catch (error) {
-      showUserActionToast('공지를 변경하지 못했습니다: ' + error.message);
+      const message=error?.code==='40001'?'다른 관리자가 먼저 변경했습니다. 새로고침 후 다시 시도해 주세요.':error.message;
+      showUserActionToast('공지를 변경하지 못했습니다: ' + message);
     } finally {
       announcementAction.disabled = false;
     }
@@ -3085,19 +3091,27 @@ document.querySelector('#adminPageContent').addEventListener('submit', async (ev
   submit.disabled = true;
   let result;
   try {
-    const table = memberAuth.from('announcements');
-    const save = existing ? table.update(payload).eq('id',existing.id) : table.insert({...payload,created_by:memberSession.user.id});
-    result = await save.select('id,created_at').single();
+    result = await memberAuth.rpc('admin_manage_announcement', {
+      p_action: existing ? 'update' : 'create',
+      p_announcement_id: existing?.id || null,
+      p_expected_updated_at: existing?.updatedAt || null,
+      p_category: payload.category,
+      p_title: payload.title,
+      p_summary: payload.summary,
+      p_body: payload.body,
+      p_pinned: payload.pinned
+    });
     if (result.error) throw result.error;
+    if (!result.data?.id || !result.data?.created_at || !result.data?.updated_at) throw new Error('저장 결과를 확인할 수 없습니다. 새로고침 후 다시 확인해 주세요.');
   } catch (error) {
-    showUserActionToast('공지를 저장하지 못했습니다: ' + error.message);
+    const message=error?.code==='40001'?'다른 관리자가 먼저 수정했습니다. 새로고침 후 다시 시도해 주세요.':error.message;
+    showUserActionToast('공지를 저장하지 못했습니다: ' + message);
     return;
   } finally {
     submit.disabled = false;
   }
-  const item={id:result.data.id,...payload,createdAt:result.data.created_at};
+  const item={id:result.data.id,category:result.data.category,title:result.data.title,summary:result.data.summary,body:result.data.body,published:result.data.published,pinned:result.data.pinned,createdAt:result.data.created_at,updatedAt:result.data.updated_at};
   if (existing) Object.assign(existing,item); else adminOperations.announcements.unshift(item);
-  await logAdminAction(existing ? '공지 수정' : '공지 작성·게시', item.title);
   editingAnnouncementId = null; renderAnnouncementTicker(); renderAnnouncementList();
   if (currentAdminPage === 'announcements') renderAdminPage('announcements');
 });

@@ -113,7 +113,7 @@ test('admin audit failures are surfaced and every completed admin action awaits 
   assert.match(logger, /onFailure:[\s\S]*?showUserActionToast/);
   assert.match(logger, /onSaved:[\s\S]*?adminOperations\.audit\.unshift/);
   const calls = app.split(/\r?\n/).filter((line) => /logAdminAction\(/.test(line) && !/function logAdminAction/.test(line));
-  assert.ok(calls.length >= 8);
+  assert.ok(calls.length >= 5);
   assert.ok(calls.every((line) => /await logAdminAction\(/.test(line)));
   assert.match(app, /hasAuditWarning\(window\.sessionStorage\)/);
   assert.match(app, /setAuditWarning\(window\.sessionStorage, true\)/);
@@ -121,10 +121,28 @@ test('admin audit failures are surfaced and every completed admin action awaits 
   assert.match(app, /setAuditWarning\(window\.sessionStorage, false\)/);
 });
 
-test('announcement deletion does not replace an audit warning with a success toast', () => {
+test('announcement writes use the atomic audited RPC and reject stale versions', () => {
   const actions = app.slice(app.indexOf("const announcementAction = event.target.closest('[data-announcement-action]')"), app.indexOf("const pageButton = event.target.closest('[data-admin-page]')"));
-  assert.match(actions, /auditSaved = await logAdminAction\('공지 삭제'/);
-  assert.match(actions, /if \(action === 'delete' && auditSaved\) showUserActionToast\('공지를 삭제했습니다\.'\)/);
+  const submitStart = app.indexOf("if (event.target.id !== 'announcementEditor')");
+  const submit = app.slice(submitStart, app.indexOf("document.querySelector('#reviewQueueList').addEventListener('click'", submitStart));
+  const migration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212070000_admin_manage_announcement.sql'), 'utf8');
+  const permissionMigration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212070100_lock_announcement_writes_to_rpc.sql'), 'utf8');
+  assert.match(actions, /rpc\('admin_manage_announcement'/);
+  assert.match(actions, /p_expected_updated_at: item\.updatedAt/);
+  assert.match(actions, /if \(error\) throw error;[\s\S]*?if \(!data\?\.id \|\| !data\?\.updated_at\)/);
+  assert.match(actions, /error\?\.code==='40001'[\s\S]*?새로고침 후 다시 시도해 주세요/);
+  assert.match(submit, /p_action: existing \? 'update' : 'create'/);
+  assert.match(submit, /await memberAuth\.rpc\('admin_manage_announcement'/);
+  assert.match(submit, /error\?\.code==='40001'[\s\S]*?새로고침 후 다시 시도해 주세요/);
+  assert.doesNotMatch(submit, /await logAdminAction/);
+  assert.match(migration, /insert into public\.admin_audit_log[\s\S]*?return jsonb_build_object/i);
+  assert.match(migration, /updated_at = p_expected_updated_at/);
+  assert.match(migration, /updated_at = greatest\(clock_timestamp\(\), updated_at \+ interval '1 microsecond'\)/);
+  assert.match(migration, /grant execute on function public\.admin_manage_announcement[\s\S]*to authenticated/i);
+  assert.match(permissionMigration, /revoke insert, update, delete on public\.announcements from public, anon, authenticated/i);
+  assert.match(permissionMigration, /after the website has deployed/i);
+  assert.match(app, /created_at,updated_at/);
+  assert.match(app, /updatedAt:x\.updated_at/);
 });
 
 test('admin comment query errors remain distinguishable from a legitimately empty comment list', () => {
@@ -203,9 +221,9 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 });
 
 test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=reversible-topic-hide-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /app\.js\?v=reversible-topic-hide-20261212/);
+  assert.match(indexHtml, /app\.js\?v=atomic-announcement-audit-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -388,6 +406,24 @@ test('temporary topic hiding preserves data, blocks member access, and supports 
   assert.match(app, /투표 기간 중 공개 복구/);
 });
 
+test('topic lifecycle state changes use one audited database transaction', () => {
+  const migration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212070200_atomic_topic_lifecycle_actions.sql'), 'utf8');
+  const handler = readFileSync(path.resolve(__dirname, '../supabase/functions/content-admin/index.ts'), 'utf8');
+  assert.match(migration, /create or replace function public\.admin_manage_topic_lifecycle/i);
+  assert.match(migration, /for update/i);
+  assert.match(migration, /insert into public\.content_audit[\s\S]*?return jsonb_build_object/i);
+  assert.match(migration, /grant execute on function public\.admin_manage_topic_lifecycle[\s\S]*to service_role/i);
+  assert.match(migration, /p_action in \('reject', 'publish-now', 'archive', 'delete'\)[\s\S]*?role = 'admin'/i);
+  assert.match(migration, /p_action = 'expire'[\s\S]*?v_topic\.expires_at > v_now/i);
+  assert.match(handler, /p_action: 'publish-now', p_topic_id: id, p_actor: actor\.id/);
+  assert.match(handler, /p_action: nextAction, p_topic_id: id, p_actor: actor\.id/);
+  assert.match(handler, /p_action: 'reject', p_topic_id: body\.id, p_actor: actor\.id/);
+  assert.match(handler, /p_action: 'expire', p_topic_id: row\.id, p_actor: null/);
+  assert.match(handler, /p_action: 'publish-scheduled', p_topic_id: due\.id, p_actor: null/);
+  const lifecycle = handler.slice(handler.indexOf('async function runTopicSchedule()'), handler.indexOf('async function markScheduleRun'));
+  assert.doesNotMatch(lifecycle, /from\('content_audit'\)\.insert/);
+});
+
 test('all admin post moderation uses one RPC for post and audit changes', () => {
   const handler = app.match(/async function handleAdminAction\(action, id\) \{[\s\S]*?\n\}/)?.[0] || '';
   const branch = handler.match(/else if \(\['hide-post', 'delete-post', 'restore-post', 'dismiss-report'\]\.includes\(action\)\) \{[\s\S]*?(?=\n  \} else if \(action\.startsWith\()/)?.[0] || '';
@@ -478,5 +514,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=reversible-topic-hide-20261212/);
+  assert.match(indexHtml, /app\.js\?v=atomic-announcement-audit-20261212/);
 });
