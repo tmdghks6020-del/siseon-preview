@@ -5,11 +5,11 @@
 
 ## 요약
 
-- 2026-12-12 `content-admin` v111부터 일반 텍스트 경로는 **Groq `openai/gpt-oss-120b` → OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`**다. 베타 봇은 별도 함수 v15에서 같은 공급자 우선순위를 쓴다. 사용자는 OpenAI 외 공급자는 무료 tier/할당량을 사용한다고 설명했으며, 공급자 콘솔을 읽지 않아 실제 계정 요금제·청구 여부는 검증되지 않았다.
+- 현재 production 확인 시 `content-admin` v115부터 일반 텍스트 경로는 **Groq `openai/gpt-oss-120b` → OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`**다. 베타 봇 v15도 같은 우선순위를 사용한다. 사용자는 OpenAI 외 공급자는 무료 tier/할당량을 사용한다고 설명했으며, 공급자 콘솔을 읽지 않아 실제 계정 요금제·청구 여부는 검증되지 않았다.
 - Gemini는 이미지 검수 우선, OpenAI는 이미지 생성 전용과 Gemini 검수 실패 시 대체 경로다. EXAONE과 Cloudflare는 현재 운영 글 생성 순서에 포함되지 않는다.
 - 같은 관리자의 API 연결 상태와 실사용 여부는 별개다. 설정 화면의 `connected`는 최근 테스트 성공에 가깝고, 사용량·성공률·요금 또는 실제 경로 사용을 뜻하지 않는다.
 - 신고함의 시연 전용 문구, 문의/제안/게시글 실패 후 로컬 상태 갱신, EXAONE 시험 모델 ID를 이번 수정 대상으로 확인했다.
-- AI가 만든 뉴스 후보 중 일부를 자정에 임의로 자동 승인 예약하는 코드가 운영 원칙의 사람 검토 절차와 충돌할 수 있다. 배치 공개 동작 변경이므로 이번에는 수정하지 않고 정책 승인을 요청한다.
+- 과거 배치 코드에는 일부 후보를 무작위 자동 승인 예약하는 경로가 있었으나, 사용자 승인 뒤 제거·배포했다. 현재 후보 생성은 유지하고 안건 공개 전 운영자 검토·승인을 요구한다. 예약 공개는 사람이 승인한 일정에 한해 실행한다.
 
 ## AI 경로·공급자 현황
 
@@ -387,7 +387,7 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 ## 2026-12-12 후속 점검
 
-- 현재 코드의 실제 text fallback은 OpenRouter free Nemotron Ultra → Groq `openai/gpt-oss-120b`다. Groq가 OpenAI의 open-weight 모델을 Groq API로 제공한다는 사실과, OpenAI API를 쓴다는 것은 다르다. 사용자는 OpenAI 외 연결은 무료 tier/할당량으로 운영한다고 설명했다. 관리자 설정 문구도 Groq Free tier 한도 내 무과금·한도 초과 요청 거부, Developer tier 전환 시 토큰 과금으로 구분한다. 공급자 콘솔을 읽지 않았으므로 실제 조직의 요금제/청구는 미확인이다.
+- 현재 production text 우선순위는 Groq `openai/gpt-oss-120b` → OpenRouter free Nemotron Ultra다. Groq가 OpenAI의 open-weight 모델을 Groq API로 제공한다는 사실과, OpenAI API를 쓴다는 것은 다르다. 사용자는 OpenAI 외 연결은 무료 tier/할당량으로 운영한다고 설명했다. 관리자 설정 문구도 Groq Free tier 한도 내 무과금·한도 초과 요청 거부, Developer tier 전환 시 토큰 과금으로 구분한다. 공급자 콘솔은 확인하지 않았으므로 실제 조직의 요금제/청구는 미확인이다.
 - 2026-12-12 공식 문서 확인에서 Groq GPT-OSS 120B의 Developer 단가는 입력 `$0.33/M`, 출력 `$0.71/M`이었다. 이는 Developer tier 가격이며 Free tier 사용이 자동 과금된다는 뜻이 아니다. [Groq 모델 요금](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Groq 결제 FAQ](https://console.groq.com/docs/billing-faqs). OpenRouter `:free` 기본 한도는 20회/분·50회/일이며 실패 요청도 일일 한도에 포함된다. [OpenRouter 무료 모델과 한도](https://openrouter.ai/collections/free-models/).
 -- 회원 제재·복구·신뢰 등급 변경은 migration 005의 `admin_moderate_member` RPC로 DB 저장과 감사 기록을 한 트랜잭션에서 처리한다. UI는 RPC의 회원·감사 반환값을 검증한 뒤 반영한다. migrations 004/005는 별도 승인을 받아 production에 적용했고 catalog/cron과 첫 만료 실행 성공을 확인했다. 실제 회원 조치와 UI 브라우저 실행은 하지 않았다.
 - migration 004는 `suspended_until`, self-write와 반응 권한의 만료 판단, 15분 자동 해제·감사 작업을 운영에 설치했다. 기존 정지 회원은 없었으며 12/12 02:15 UTC 첫 cron 실행은 성공했다.
@@ -395,9 +395,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 전체 테스트는 아래 2026-12-12 후속 기록 기준 62/62 통과했다. `node --check app.js`, `admin-operations.js`, `content-automation.js`, `git diff --check`도 통과했다. 이는 정적·mock 검증이며 운영 관리자 브라우저에서 실제 조치한 증거는 아니다.
 - 이 단락은 당시 점검의 배포 전 상태다. 이후 변경을 commit `dfb75cca2e75f585885f16d2e94fa7ef01ee3403`으로 push했고 Pages 배포가 성공했다(아래 `GitHub Pages 배포 확인` 참조). Supabase `content-admin` 개인정보 마스킹 수정은 v110으로 배포했다.
 
-## 관리자 메뉴 정적 상태 갱신 — 2026-12-12
+## 관리자 메뉴 정적 상태 갱신 — 2026-12-12 (이력)
 
-아래 표는 코드 구조와 production schema/RPC 확인을 함께 정리했다. 운영 메뉴 CRUD를 실행한 결과로 해석하면 안 된다. migrations 003/004/005, `content-admin` v110, Pages UI 변경은 배포됐지만 운영 메뉴 CRUD의 브라우저 검증은 미완료다.
+아래 표는 당시의 코드 구조와 production schema/RPC 확인을 정리한 이력이다. 현재 상태는 앞쪽의 최신 관리자 메뉴 점검표와 뒤쪽 시간순 후속 기록을 기준으로 한다. 운영 메뉴 CRUD를 실행한 결과로 해석하면 안 된다.
 
 | 관리자 메뉴 | 현재 코드 상태 | 남은 확인·영향 |
 |---|---|---|
@@ -622,3 +622,15 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 관리자 시작 화면의 안내문이 신고 조치의 예전 다중 저장/부분 실패를 강조해, 현재의 `admin_moderate_post` 단일 원자 RPC와 맞지 않았다. 범용 안내를 저장 완료·운영 기록 확인, AI 안건의 사람 승인, API 테스트의 실요청/사용량 가능성으로 정정했다. 신고 정책·데이터 경로는 변경하지 않았다.
 - 탈퇴 메뉴 운영 검증 결과는 위 “탈퇴 회원 기록 권한·90일 보존 런타임 확인” 항목을 현행 기준으로 사용한다. 앞부분의 날짜가 오래된 메뉴 표는 당시 상태의 이력이며 공지 RPC, cursor 페이지, 운영권한/보존 상태 등 후속 변경이 이를 대체한다.
 - 안내 문구 일치 회귀 테스트를 추가했다. Node admin operations 46/46, AI settings 32/32, JS syntax 검사 3개와 `git diff --check`가 통과했다. 실제 관리자 인증 세션을 가진 브라우저를 실행할 수 없어 브라우저 화면 검증은 미완료다.
+
+## 관리자 RPC 실행 권한 inventory — 2026-12-12 07:42 UTC
+
+- Production catalog에서 이름이 `admin_`으로 시작하는 public 함수 18개를 집계했다. anon EXECUTE 0개, authenticated EXECUTE 6개, service_role EXECUTE 12개다. SECURITY DEFINER는 16개다.
+- 익명 실행 가능 또는 authenticated 실행인데 함수 본문에서 `is_siseon_admin()`·`user_roles` 중 관리자 역할 확인 흔적이 없는 함수를 찾는 read-only 검사 결과는 0개였다. authenticated 6개 모두 관리자 predicate 또는 role-table 검사 코드가 있다. 서비스 전용 작업은 Edge Function의 관리자 인증 경로가 actor를 확인하는지 별도로 소스 대조해야 하며, catalog만으로 해당 Edge 호출 경계까지 증명되는 것은 아니다.
+- 함수 본문 전체와 운영 데이터를 조회·실행하지 않았다. 이는 정적 권한 inventory이며, 실제 authenticated admin/non-admin 세션별 호출 결과와 RLS 전체 표의 runtime 시뮬레이션은 여전히 미검증이다.
+
+## 운영 RPC inventory 및 관리자 안내 배포 확인 — 2026-12-12 07:45 UTC
+
+- catalog 집계는 위의 18개 `admin_` 함수 결과를 참조한다. 서비스 전용 함수는 함수 ACL만으로 Edge Function의 인증 호출자도 증명되지 않으므로, `content-admin` 자체 `requireAdmin()`와 actor-role 검사 경로를 함께 보아야 한다. 실제 role별 실행 테스트는 하지 않았다.
+- 2026-12-12 07:44 UTC 현재 Pages run `48948466416`은 success다. `https://siseontalk.com/?verify=69460dd`는 HTTP 200이며 최신 운영 안내 문구를 포함하고 이전 “신고 조치 ... 부분 실패” 문구는 포함하지 않는다. 같은 HTML에서 문의·제휴 cursor cache key도 확인했다.
+- 같은 날짜에 쌓인 과거 메뉴 표는 당시 상태 기록으로 표시하고, 최신 메뉴 상태 표와 후속 section을 현행으로 명시했다. 따라서 완료된 공지 원자 저장, 문의/제휴 cursor, 탈퇴 보존 점검을 오래된 pending 상태로 오인하지 않도록 했다.
