@@ -222,6 +222,16 @@ test('admin operational tables use the shared paged reader', () => {
   assert.match(refresh, /adminOperations\.openTalkPosts=talk\.map/);
 });
 
+test('admin safety and contact queues select only fields used by the interface', () => {
+  const refresh = app.slice(app.indexOf('async function refreshAdminOperations()'), app.indexOf('const adminActionDialog ='));
+  assert.match(refresh, /from\('user_reports'\)\.select\('id,target_type,target_id,reason,details,status,created_at'\)/);
+  assert.match(refresh, /from\('user_inquiries'\)\.select\('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at'\)/);
+  assert.match(refresh, /from\('partnership_inquiries'\)\.select\('id,category,title,organization,message,status,admin_note,created_at'\)/);
+  for (const table of ['user_reports', 'user_inquiries', 'partnership_inquiries']) {
+    assert.doesNotMatch(refresh, new RegExp(`from\\('${table}'\\)\\.select\\('\\*'\\)`));
+  }
+});
+
 test('member expiry is optional in admin reads until the reviewed schema migration is applied', () => {
   assert.match(app, /memberQuery\.select\('user_id,nickname,status,suspended_until,trust_level,created_at'/);
   assert.match(app, /function isMissingSuspensionExpiryColumn\(error\)[\s\S]*?\['42703','PGRST204'\][\s\S]*?description\.includes\('suspended_until'\)/);
@@ -243,7 +253,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=archive-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=archive-cursor-fix-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-minimal-inbox-fields-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -534,5 +544,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=archive-cursor-fix-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-minimal-inbox-fields-20261212/);
 });
