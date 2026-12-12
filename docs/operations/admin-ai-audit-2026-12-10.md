@@ -659,3 +659,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 커밋 `bfe1507`의 GitHub Actions run `48949603430`이 success로 완료됐다. `https://siseontalk.com/?verify=bfe1507`와 `app.js?v=admin-review-search-pagination-20261212`는 HTTP 200이며, 공개 번들에 검색, 10행 페이지, 편집 입력 보존 코드를 확인했다.
 - `topic_candidates`의 status별 row count만 읽은 결과 `pending` 15, `approved` 22, `deleted` 6, `hidden` 1, `not_selected` 39건이었다. 제목·내용·작성자 데이터는 읽지 않았다. 관리자 대기 목록의 서버 100건 제한은 현재 미도달이며, 검색·페이지 이동은 현재 최대 100건 응답 안에서 동작한다.
 - 실제 로그인 관리자 브라우저에서 검색 입력, 다음 페이지, 편집 draft 유지 인터랙션을 실행할 세션은 아직 사용할 수 없어 이 부분은 local 회귀 검증과 live bundle 확인까지만 했다.
+
+## 외부 홍보 발행 연결의 최신성 확인 — 2026-12-12 08:00 UTC
+
+- Meta/Facebook·Instagram credential 값, `error_message`, 게시물 본문·URL은 읽지 않았다. 공개 가능한 연결 메타데이터상 Facebook과 Instagram은 `enabled=true`, `status=connected`지만 마지막 연결 시험은 2026-11-30이다. 따라서 현재 게시 권한이나 token 만료 여부를 증명하지 않는다.
+- `publishing_jobs`의 status/platform 집계는 Facebook published 11건(최종 갱신 12/04), Instagram published 7건(최종 갱신 12/04), failed 1건(11/28)이었다. due인데 미처리된 예약은 0건이었다. 제목, 링크, external post ID, failure 원문은 열지 않았다.
+- `siseon-publish-scheduled-content` cron은 5분 주기 활성이고 최근 7일 2,016회 모두 scheduler-level succeeded, 최신 실행 07:55 UTC다. 이 함수는 대상 job이 있을 때 Meta API를 호출하므로, 현재 queued/retry와 due job이 없는 실행은 외부 연결 성공 검증이 아니다. 운영 SNS 게시 호출이나 실제 연결 테스트는 수행하지 않았다.
+- 실제 Meta 권한 검증은 저장된 정보 테스트 요청이 필요하고 현재 마지막 시험이 오래됐다. 이 테스트는 게시하지 않아야 하지만 토큰/계정 API에 요청을 보내므로, 자동화된 게시 가능 상태를 확인하려면 운영자가 admin API 설정에서 `Facebook/Instagram 저장된 정보 테스트`를 실행해야 한다. 그 전까지는 외부 발행 연결 상태를 `미검증`으로 분류한다.
