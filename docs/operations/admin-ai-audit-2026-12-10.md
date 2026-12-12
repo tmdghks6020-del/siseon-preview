@@ -581,4 +581,4 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 - 관리자 lifecycle RPC는 승인 대기 상태 안건을 운영자가 보관할 수 있음을 확인했다. 이때 `published_at`이 비어 있어 발행일 커서를 사용할 경우 이후 페이지 이동이 막힐 수 있었다. 초기 100건과 후속 50건의 정렬·keyset을 모두 `archived_at DESC, id DESC`로 통일했다. 정상 보관 경로는 `archived_at`을 기록하므로 예약 안건도 페이지 경계에서 빠지지 않는다.
 - `content-admin` v115가 ACTIVE로 배포됐다. 공개 기본 조회는 안건 22건과 `has_more_archived=false`, 후속 페이지 요청은 0건과 `has_more_archived=false`를 반환했다. 운영 아카이브가 비어 있어 실제 복수 페이지의 경계 데이터는 존재하지 않는다.
-- 회귀 테스트 71/71, `app.js`·`admin-operations.js`·`content-automation.js` syntax 검사, `git diff --check`가 통과했다. 브라우저 cache key를 `app.js?v=archive-cursor-fix-20261212`로 갱신했다. Pages 변경 배포 및 Actions 검증은 push 후 진행한다.
+- 회귀 테스트 71/71, `app.js`·`admin-operations.js`·`content-automation.js` syntax 검사, `git diff --check`가 통과했다. 브라우저 cache key를 `app.js?v=archive-cursor-fix-20261212`로 갱신했다. Actions run `48944600527`이 success로 끝났고, 실제 사이트의 새 `app.js`가 HTTP 200이며 `archiveCursorAt` 사용을 확인했다. 운영 aggregate는 archived 0건, archived_at 누락 0건, 미발행 예약 안건 0건이다.
