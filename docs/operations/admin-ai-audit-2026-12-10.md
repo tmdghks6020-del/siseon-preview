@@ -699,3 +699,7 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - synthetic non-admin RLS 트랜잭션에서 `is_admin=false`, 보이는 issue post 0, 숨김 안건 글 노출 0을 확인하고 ROLLBACK했다. 운영 aggregate에는 공개된 보관 안건이 0개, 숨김 안건에 연결된 게시글이 4개였다. 숨김 글 차단은 확인했지만 공개 보관 글의 positive-read 경로는 현재 운영 데이터가 없어 미검증이다.
 - `pg_net`은 미사용 확장이 아니다. `private.run_siseon_beta_bots()`가 `net.http_post`로 예약 `beta-bot-runner` Edge Function을 호출하고 cron 두 개가 이 함수를 실행한다. Advisor 경고만 제거하려고 extension schema를 옮기지 않는다. 설치 schema, `net` 객체 namespace 및 예약 경로의 검증·롤백을 더 조사하기 전까지 이동은 보류한다.
 - 현재 Supabase health/performance Advisor에는 warning 이상 항목이 없다. 이는 SECURITY DEFINER 전체 검토나 관리자 브라우저 CRUD 완료를 의미하지 않는다. 전체 회귀 테스트 81/81은 적용 전에 통과했고 실제 운영 행을 바꾸는 테스트는 실행하지 않았다.
+
+## 관리자 브라우저 세션 확인 범위 — 2026-12-12 08:21 UTC
+
+- Computer-use의 현재 앱 목록에서 Siseon 관리자 화면을 확인할 수 있는 로그인 세션을 찾지 못했다. 로그인 자동화나 인증 정보 입력, 현재 브라우저 탭 이동은 하지 않았다. 따라서 관리자 CRUD 및 메뉴별 실제 화면 확인은 코드·migration contract·운영 RLS 증거와 분리해 미완료로 남긴다.
