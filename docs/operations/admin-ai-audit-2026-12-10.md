@@ -691,3 +691,11 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 운영 함수 `admin_today_site_visits()`와 `admin_today_site_visit_details()` 본문은 `user_roles.user_id=auth.uid()` 및 `role='admin'`을 확인한 뒤 통계만 반환한다. 탈퇴 기록 조회는 admin guard와 30행 상한을 포함한다. 민감한 결과 행은 읽지 않았다.
 - Advisor performance에서 `issue_post_read_after_vote` 1건이 새로 확인됐다. 운영 `pg_policies`의 실제 조건은 관리자 또는 공개 상태·숨김 아님·투표 참여/보관 상태였고, `auth.uid()`만 행별 평가 가능한 위치에서 직접 호출되고 있었다. 조건을 유지하고 이 호출을 `(select auth.uid())`로 바꾸는 `20261212083000_optimize_issue_post_read_policy.sql`과 계약 테스트를 준비했다.
 - 이 RLS migration은 운영 DB 미적용이며 적용 전 승인 대기다. 적용 전후 정책 조건·역할·명령, Advisor finding, synthetic non-admin 공개/비공개 접근을 재확인할 예정이다. 현재 health Advisor에는 warning 이상 항목이 없었다. SECURITY DEFINER source/권한 목적 분류와 performance report 시각은 이어서 문서화했으며 이 finding을 닫았다고 간주하지 않는다.
+
+## RLS performance finding 적용 및 사후 확인 — 2026-12-12 08:20 UTC
+
+- 사용자가 승인한 `optimize_issue_post_read_policy`를 production에 적용했다. Supabase migration history version은 `20261212081746`이며, 저장소 migration 파일명도 이 version에 맞췄다.
+- `issue_post_read_after_vote`는 authenticated SELECT 정책으로 유지되고 관리자·공개 상태·숨김 여부·투표 참여/보관 조건을 보존한다. voter lookup의 `auth.uid()`만 `(select auth.uid())`로 감쌌다. Performance Advisor의 해당 finding은 1건에서 0건으로 줄었다.
+- synthetic non-admin RLS 트랜잭션에서 `is_admin=false`, 보이는 issue post 0, 숨김 안건 글 노출 0을 확인하고 ROLLBACK했다. 운영 aggregate에는 공개된 보관 안건이 0개, 숨김 안건에 연결된 게시글이 4개였다. 숨김 글 차단은 확인했지만 공개 보관 글의 positive-read 경로는 현재 운영 데이터가 없어 미검증이다.
+- `pg_net`은 미사용 확장이 아니다. `private.run_siseon_beta_bots()`가 `net.http_post`로 예약 `beta-bot-runner` Edge Function을 호출하고 cron 두 개가 이 함수를 실행한다. Advisor 경고만 제거하려고 extension schema를 옮기지 않는다. 설치 schema, `net` 객체 namespace 및 예약 경로의 검증·롤백을 더 조사하기 전까지 이동은 보류한다.
+- 현재 Supabase health/performance Advisor에는 warning 이상 항목이 없다. 이는 SECURITY DEFINER 전체 검토나 관리자 브라우저 CRUD 완료를 의미하지 않는다. 전체 회귀 테스트 81/81은 적용 전에 통과했고 실제 운영 행을 바꾸는 테스트는 실행하지 않았다.

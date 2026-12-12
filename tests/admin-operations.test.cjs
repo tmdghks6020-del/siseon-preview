@@ -514,7 +514,7 @@ test('trigger-only SECURITY DEFINER functions are not directly executable throug
 });
 
 test('issue post read RLS optimization preserves visibility rules and caches auth.uid per query', () => {
-  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212083000_optimize_issue_post_read_policy.sql'), 'utf8');
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212081746_optimize_issue_post_read_policy.sql'), 'utf8');
   assert.match(sql, /alter policy issue_post_read_after_vote on public\.issue_posts[\s\S]*using/i);
   assert.match(sql, /public\.is_siseon_admin\(\)/i);
   assert.match(sql, /status\s*=\s*'published'/i);
