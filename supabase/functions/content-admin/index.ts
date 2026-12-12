@@ -802,7 +802,7 @@ const seoulBoundary = (day: string) => new Date(`${day}T00:00:00+09:00`).toISOSt
 const normalizedTopicTitle = (title: string) => title.toLocaleLowerCase('ko-KR').replace(/[^\p{L}\p{N}]/gu, '');
 
 async function topicTitleAlreadyApproved(title: string, exceptId = '') {
-  const { data, error } = await service.from('topic_candidates').select('id,title').in('status', ['approved', 'archived']).limit(2000);
+  const { data, error } = await service.from('topic_candidates').select('id,title').in('status', ['approved', 'archived', 'hidden']).limit(2000);
   if (error) throw error;
   const key = normalizedTopicTitle(title);
   return (data || []).some((row: any) => row.id !== exceptId && normalizedTopicTitle(row.title) === key);
@@ -969,7 +969,10 @@ async function handle(request: Request) {
       const { data: scheduled, error: scheduledError } = await service.from('topic_candidates').select('id,title,category,scheduled_for')
         .eq('status', 'approved').is('published_at', null).not('scheduled_for', 'is', null).order('scheduled_for').limit(100);
       if (scheduledError) throw scheduledError;
-      return respond({ candidates: data || [], scheduled: scheduled || [], guidelines: { version: TOPIC_GUIDELINES_VERSION, text: TOPIC_GUIDELINES } });
+      const { data: hidden, error: hiddenError } = await service.from('topic_candidates').select('id,title,category,published_at,expires_at,hidden_at,source')
+        .eq('status', 'hidden').order('hidden_at', { ascending: false }).limit(100);
+      if (hiddenError) throw hiddenError;
+      return respond({ candidates: data || [], scheduled: scheduled || [], hidden: hidden || [], guidelines: { version: TOPIC_GUIDELINES_VERSION, text: TOPIC_GUIDELINES } });
     }
     if (action === 'topics-discover') {
       if (body.mode === 'community') {
@@ -1096,17 +1099,27 @@ async function handle(request: Request) {
     }
     if (action === 'topics-manage') {
       const id = clean(body.id, 64);
-      const managementAction = body.managementAction === 'archive' || body.managementAction === 'delete' ? body.managementAction : null;
+      const allowedActions = ['archive', 'delete', 'hide', 'restore-hidden'];
+      const managementAction = allowedActions.includes(body.managementAction) ? body.managementAction : null;
       if (!/^[0-9a-f-]{36}$/i.test(id)) return fail('안건 식별자가 올바르지 않습니다.');
-      if (!managementAction) return fail('보관 또는 삭제를 선택해 주세요.');
+      if (!managementAction) return fail('보관, 임시 숨김, 복구 또는 삭제를 선택해 주세요.');
+      if (managementAction === 'hide' || managementAction === 'restore-hidden') {
+        const note = clean(body.note, 500);
+        const { data, error } = await service.rpc('admin_set_topic_visibility', {
+          p_topic_id: id, p_action: managementAction, p_actor: actor.id, p_note: note
+        });
+        if (error || !data) throw error || new Error('안건 공개 상태를 변경하지 못했습니다.');
+        return respond({ ok: true, ...data });
+      }
       const now = new Date().toISOString();
-      const nextStatus = managementAction === 'archive' ? 'archived' : 'deleted';
-      const update = managementAction === 'archive'
-        ? { status: nextStatus, archived_at: now }
+      const nextStatus = managementAction === 'archive' ? 'archived'
+        : 'deleted';
+      const update = managementAction === 'archive' ? { status: nextStatus, archived_at: now }
         : { status: nextStatus, archived_at: null };
       const { data, error } = await service.from('topic_candidates').update(update)
-        .eq('id', id).eq('status', 'approved').select('id,title,category').maybeSingle();
-      if (error || !data) throw error || new Error('현재 공개 중인 안건을 찾지 못했습니다. 이미 처리된 안건인지 새로고침해 주세요.');
+        .eq('id', id).eq('status', 'approved')
+        .select('id,title,category').maybeSingle();
+      if (error || !data) throw error || new Error('현재 공개 중인 안건을 찾지 못했습니다. 이미 처리됐는지 새로고침해 주세요.');
       const { error: auditError } = await service.from('content_audit').insert({
         action: managementAction === 'archive' ? 'topic_archived' : 'topic_deleted',
         content_id: data.id, actor: actor.id, details: { title: data.title, category: data.category }

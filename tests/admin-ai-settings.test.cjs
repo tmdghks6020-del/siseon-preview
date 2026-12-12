@@ -7,6 +7,7 @@ const { pathToFileURL } = require('node:url');
 
 const source = (file) => readFileSync(path.resolve(__dirname, '..', file), 'utf8');
 const automation = source('content-automation.js');
+const app = source('app.js');
 const indexHtml = source('index.html');
 const router = source('supabase/functions/_shared/ai-router.ts');
 const contentAdmin = source('supabase/functions/content-admin/index.ts');
@@ -76,7 +77,7 @@ test('API settings show every provider and the actual production routes', () => 
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /content-automation\.js\?v=admin-groq-first-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=reversible-topic-hide-20261212/);
 });
 
 test('integration cards label saved AI account labels as test records, not active routing', () => {
@@ -417,6 +418,26 @@ test('content-admin exposes only approved-topic reads and the scheduler-secret r
   assert.match(contentAdmin, /role\?\.role !== 'admin'/);
 });
 
+test('hidden topics are admin-only in listings and use the atomic audited visibility RPC', () => {
+  const handler = contentAdmin.slice(contentAdmin.indexOf('async function handle(request: Request)'));
+  const guard = handler.indexOf('actor = await requireAdmin(request)');
+  const listAction = handler.indexOf("if (action === 'topics-list')");
+  const manageAction = handler.indexOf("if (action === 'topics-manage')");
+  assert.ok(listAction > guard && manageAction > guard, 'hidden topic tools stay behind the admin guard');
+  const listRoute = handler.slice(listAction, handler.indexOf("if (action === 'topics-discover')", listAction));
+  assert.match(listRoute, /\.eq\('status', 'hidden'\)/);
+  assert.match(listRoute, /hidden:\s*hidden\s*\|\|\s*\[\]/);
+  const manageRoute = handler.slice(manageAction, handler.indexOf("if (action === 'topics-review')", manageAction));
+  assert.match(manageRoute, /service\.rpc\('admin_set_topic_visibility'/);
+  assert.match(manageRoute, /p_actor:\s*actor\.id/);
+  assert.match(manageRoute, /p_note:\s*note/);
+  assert.match(automation, /hiddenMapped/);
+  assert.match(automation, /managementAction, note/);
+  assert.match(app, /data-poll-management="hide"/);
+  assert.match(app, /data-poll-management="restore-hidden"/);
+  assert.match(app, /기존 표와 데이터는 보존/);
+});
+
 test('AI usage settings panel exposes bounded periods and labels connection tests separately', () => {
   const apiSettings = automation.slice(automation.indexOf('async function renderApiSettings()'));
   assert.match(apiSettings, /AI 사용 현황/);
@@ -430,7 +451,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /연결 테스트 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=admin-groq-first-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=reversible-topic-hide-20261212/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {
