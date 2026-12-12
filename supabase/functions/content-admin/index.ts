@@ -934,14 +934,13 @@ async function handle(request: Request) {
       if (body.archive_page === true) {
         const cursor = body.archive_cursor;
         let query = service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
-          .eq('status', 'archived').order('published_at', { ascending: false }).order('id', { ascending: false });
+          .eq('status', 'archived').order('archived_at', { ascending: false }).order('id', { ascending: false });
         if (cursor != null) {
           const cursorId = typeof cursor.id === 'string' ? cursor.id : '';
-          const cursorPublishedAt = typeof cursor.published_at === 'string' ? cursor.published_at : '';
-          const cursorDate = new Date(cursorPublishedAt);
-          if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(cursorId) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(cursorPublishedAt) || Number.isNaN(cursorDate.getTime())) return fail('보관함 페이지 기준값이 올바르지 않습니다.', 400);
-          const publishedAt = cursorPublishedAt;
-          query = query.or(`published_at.lt.${publishedAt},and(published_at.eq.${publishedAt},id.lt.${cursorId})`);
+          const cursorArchivedAt = typeof cursor.archived_at === 'string' ? cursor.archived_at : '';
+          const cursorDate = new Date(cursorArchivedAt);
+          if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(cursorId) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(cursorArchivedAt) || Number.isNaN(cursorDate.getTime())) return fail('보관함 페이지 기준값이 올바르지 않습니다.', 400);
+          query = query.or(`archived_at.lt.${cursorArchivedAt},and(archived_at.eq.${cursorArchivedAt},id.lt.${cursorId})`);
         }
         const { data, error } = await query.limit(archivePageSize + 1);
         if (error) throw error;
@@ -953,7 +952,7 @@ async function handle(request: Request) {
         service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
           .eq('status', 'approved').lte('published_at', now).gt('expires_at', now).order('published_at', { ascending: false }).limit(100),
         service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
-          .eq('status', 'archived').order('published_at', { ascending: false }).order('id', { ascending: false }).limit(101)
+          .eq('status', 'archived').order('archived_at', { ascending: false }).order('id', { ascending: false }).limit(101)
       ]);
       if (liveError || archiveError) throw liveError || archiveError;
       const archiveRows = (archived || []).slice(0, 100);

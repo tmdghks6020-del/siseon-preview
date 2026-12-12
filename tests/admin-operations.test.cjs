@@ -100,10 +100,11 @@ test('archive pages use a stable bounded server cursor and retain unique rows', 
   const pageLoader = app.slice(app.indexOf('async function loadMoreArchivedTopics()'), app.indexOf('function createPublicTopicsState('));
   const renderer = app.slice(app.indexOf('function renderEditorialArchives()'), app.indexOf('async function managePollFromAdmin('));
   assert.match(topicsRoute, /archive_page === true/);
-  assert.match(topicsRoute, /\.order\('published_at', \{ ascending: false \}\)\.order\('id', \{ ascending: false \}\)/);
+  assert.match(topicsRoute, /\.order\('archived_at', \{ ascending: false \}\)\.order\('id', \{ ascending: false \}\)/);
+  assert.equal([...topicsRoute.matchAll(/\.eq\('status', 'archived'\)\.order\('archived_at', \{ ascending: false \}\)\.order\('id', \{ ascending: false \}\)/g)].length, 2);
   assert.match(topicsRoute, /archivePageSize \+ 1/);
-  assert.match(topicsRoute, /published_at\.lt\.\$\{publishedAt\},and\(published_at\.eq\.\$\{publishedAt\},id\.lt\.\$\{cursorId\}\)/);
-  assert.match(pageLoader, /archive_cursor: \{ published_at: last\.archiveCursorPublishedAt, id: last\.topicUuid \}/);
+  assert.match(topicsRoute, /archived_at\.lt\.\$\{cursorArchivedAt\},and\(archived_at\.eq\.\$\{cursorArchivedAt\},id\.lt\.\$\{cursorId\}\)/);
+  assert.match(pageLoader, /archive_cursor: \{ archived_at: last\.archiveCursorAt, id: last\.topicUuid \}/);
   assert.match(pageLoader, /appendUniqueById\(publishedArchiveTopics, next\)/);
   assert.match(renderer, /publishedArchiveTopics\.slice\(0, 4\)/);
   assert.match(renderer, /loadMoreArchive/);
@@ -242,7 +243,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=archive-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=archive-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=archive-cursor-fix-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -533,5 +534,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=archive-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=archive-cursor-fix-20261212/);
 });
