@@ -71,6 +71,18 @@
     return result;
   }
 
+  function filterAndPaginateRows(rows, { query = '', fields = [], page = 1, pageSize = 25 } = {}) {
+    if (!Number.isInteger(pageSize) || pageSize < 1) throw new TypeError('pageSize는 양의 정수여야 합니다.');
+    const normalizedQuery = String(query ?? '').trim().toLocaleLowerCase();
+    const searchableFields = Array.isArray(fields) ? fields : [];
+    const filtered = (Array.isArray(rows) ? rows : []).filter((row) => !normalizedQuery || searchableFields.some((field) => String(row?.[field] ?? '').toLocaleLowerCase().includes(normalizedQuery)));
+    const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+    const requestedPage = Number.isInteger(page) ? page : 1;
+    const currentPage = Math.min(Math.max(1, requestedPage), pageCount);
+    const start = (currentPage - 1) * pageSize;
+    return { rows: filtered.slice(start, start + pageSize), total: filtered.length, page: currentPage, pageCount, pageSize };
+  }
+
   function normalizeAdminComments(result) {
     if (result?.error) return null;
     return Array.isArray(result?.data) ? result.data : [];
@@ -109,7 +121,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

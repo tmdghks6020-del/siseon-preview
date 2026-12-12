@@ -76,7 +76,7 @@ test('API settings show every provider and the actual production routes', () => 
 });
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
-  assert.match(indexHtml, /admin-operations\.js\?v=archive-pagination-20261212/);
+  assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
 });
 
