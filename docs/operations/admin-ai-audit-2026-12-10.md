@@ -641,3 +641,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - Groq 우선 배포 뒤 primary 호출은 12/12 03:00 UTC 1회, 07:00 UTC 1회로 2회 모두 성공했다. 각 4.994초, 5.367초(평균 약 5.18초)다. 이는 안정성 개선의 초기 표본이며 충분한 기간·품질 비교는 아니다. 자동 승인/공개 정책을 변경하지 않았다.
 - 8회 beta bot Groq telemetry의 공개 요율 기준 비용 추정 합계는 `$0.021839`다. 이는 사용자가 설명한 무료 tier/할당량을 반영하지 않으므로 실제 청구액은 `$0`일 수도 있고, tier가 다르면 실제와 차이가 날 수 있다. 관리자 UI에는 공개 단가 기반 추정 및 계정 무료량 미반영 안내가 이미 표시된다. 별도 provider 호출이나 계정 청구 조회는 하지 않았다.
 - 합성 role-selection telemetry의 표본은 OpenAI 401 실패, OpenRouter 1회 출력 잘림, Gemini/Groq/Cloudflare 각 1회 성공이다. 콘텐츠 품질 순위로 판단하지 않는다. 자세한 출력 평가는 [별도 비교 기록](ai-model-comparison-2026-12-11.md)을 참조한다.
+
+## 관리자 데이터 테이블의 RLS/권한 분리 확인 — 2026-12-12 07:47 UTC
+
+- 관리자 목록에서 직접 읽는 14개 주요 테이블의 catalog RLS 상태를 집계했다. 모두 RLS enabled다. 회원 신고·문의·제휴 문의, 운영 로그, AI 사용량 테이블은 anon SELECT table privilege가 없었다. 공개 접수용 `user_reports`, `user_inquiries`, `partnership_inquiries` anon INSERT는 유지되며 `reporter_id`/`user_id`가 null 또는 현재 auth.uid()인 경우로 제한된다. 관리자 SELECT/UPDATE 정책에는 `is_siseon_admin()` 조건이 있다.
+- `admin_audit_log` INSERT는 authenticated actor가 자기 auth.uid()와 같고 관리자여야 한다. `ai_usage_events` 읽기는 관리자 조건이다. `content_audit`는 permissive authenticated SELECT와 restrictive 관리자 gate 조합이며 양쪽 정책을 모두 확인했다. `announcements`는 public SELECT 권한을 갖지만 RLS의 `published OR is_siseon_admin()` 조건을 따른다. 직접 authenticated/anon INSERT·UPDATE·DELETE 권한은 없다.
+- 이는 catalog/ACL/RLS 정의 점검이며 각각의 anon·일반회원·관리자 JWT를 이용한 HTTP query simulation은 아니다. 회원/문의/신고/운영 행을 읽거나 수정하지 않았다. 운영자·비관리자 세션별 실제 브라우저 검증은 미완료다.
