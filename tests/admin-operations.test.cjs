@@ -2,9 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, summarizeIntegrationStates } = require('../admin-operations.js');
+const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, summarizeIntegrationStates, appendUniqueById } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+const contentAdmin = readFileSync(path.resolve(__dirname, '..', 'supabase/functions/content-admin/index.ts'), 'utf8');
 const contentAuditMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/202612110002_content_audit.sql');
 const contentAuditMigration = require('node:fs').existsSync(contentAuditMigrationPath) ? readFileSync(contentAuditMigrationPath, 'utf8') : '';
 const reportModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212020102_admin_moderate_post.sql');
@@ -92,6 +93,24 @@ test('admin count badges update their accessible label with the rendered count',
   assert.equal(attributes.get('aria-label'), '12건');
   assert.doesNotThrow(() => setAdminBadgeCount(null, 0));
   assert.equal((app.match(/setAdminBadgeCount\(/g) || []).length, 7);
+});
+
+test('archive pages use a stable bounded server cursor and retain unique rows', () => {
+  const topicsRoute = contentAdmin.slice(contentAdmin.indexOf("if (action === 'topics-public')"), contentAdmin.indexOf("if (action === 'topic-scheduler-tick')"));
+  const pageLoader = app.slice(app.indexOf('async function loadMoreArchivedTopics()'), app.indexOf('function createPublicTopicsState('));
+  const renderer = app.slice(app.indexOf('function renderEditorialArchives()'), app.indexOf('async function managePollFromAdmin('));
+  assert.match(topicsRoute, /archive_page === true/);
+  assert.match(topicsRoute, /\.order\('published_at', \{ ascending: false \}\)\.order\('id', \{ ascending: false \}\)/);
+  assert.match(topicsRoute, /archivePageSize \+ 1/);
+  assert.match(topicsRoute, /published_at\.lt\.\$\{publishedAt\},and\(published_at\.eq\.\$\{publishedAt\},id\.lt\.\$\{cursorId\}\)/);
+  assert.match(pageLoader, /archive_cursor: \{ published_at: last\.archiveCursorPublishedAt, id: last\.topicUuid \}/);
+  assert.match(pageLoader, /appendUniqueById\(publishedArchiveTopics, next\)/);
+  assert.match(renderer, /publishedArchiveTopics\.slice\(0, 4\)/);
+  assert.match(renderer, /loadMoreArchive/);
+  assert.match(renderer, /다음 보관 투표를 불러오지 못했습니다/);
+  assert.deepEqual(appendUniqueById([{ id: 'topic-a', title: '기존' }], [{ id: 'topic-a', title: '중복' }, { id: 'topic-b', title: '새 항목' }]), [
+    { id: 'topic-a', title: '기존' }, { id: 'topic-b', title: '새 항목' }
+  ]);
 });
 
 test('AI integration summary separates runtime enablement from connection test status', () => {
@@ -222,8 +241,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
-  assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /app\.js\?v=atomic-announcement-audit-20261212/);
+  assert.match(indexHtml, /admin-operations\.js\?v=archive-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=archive-pagination-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -514,5 +533,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=atomic-announcement-audit-20261212/);
+  assert.match(indexHtml, /app\.js\?v=archive-pagination-20261212/);
 });

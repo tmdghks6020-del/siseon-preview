@@ -568,3 +568,11 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 관리자 이름을 가진 주요 SECURITY DEFINER 함수의 현재 catalog 본문을 읽기 전용 대조했다. `admin_beta_poll_breakdown`, `admin_today_site_visits`, `admin_today_site_visit_details`, `admin_manage_announcement`는 관리자 확인을 포함한다. 서비스 전용 RPC는 사용자 전달 actor가 admin인지 확인하는 경로를 포함한다. 데이터 쓰기 테스트는 하지 않았다.
 - 관리자 브라우저 세션을 다시 읽기 전용 확인하려 했으나 Chrome 창 활성화가 실패했다. 브라우저 입력은 더 하지 않았고 기존 사용자 YouTube 탭은 건드리지 않았다. 따라서 이번 확인은 DB 권한·함수 catalog 검증이며 관리자 CRUD 성공 경로의 브라우저 검증은 계속 미완료다.
 - 이번 운영 상태와 migration 비교 내용은 보고서에 반영해 local commit `Refresh Siseon admin operations audit`로 기록했다. `git push origin main`을 두 번 시도했으나 둘 다 `Could not resolve host: github.com`으로 실패했고 GitHub Actions도 시작되지 않았다. 보고서 커밋은 현재 로컬 `main`에만 있으며 기존 미추적 `LAUNCH-REVIEW.md`와 `supabase/.temp/`는 건드리지 않았다.
+
+## 공지 권한 회수 승인 재확인 및 아카이브 페이지네이션 — 2026-12-12 06:53 UTC
+
+- 사용자가 `20261212061920_lock_announcement_writes_to_rpc` 적용을 승인했다. 해당 migration은 운영 history에 이미 기록되어 있어 중복 실행하지 않았다. catalog 조회로 anon과 authenticated의 공지 SELECT는 허용, 직접 INSERT/UPDATE/DELETE는 모두 거부, `admin_manage_announcement` EXECUTE는 authenticated만 허용되고 anon은 거부됨을 재확인했다. 공지 행은 읽거나 변경하지 않았다.
+- 아카이브 조회의 100행 상한을 넘으면 나머지 과거 투표를 볼 수 없던 문제를 수정했다. 공개 topics route는 기존 응답을 유지하면서 `has_more_archived`를 추가하고, `published_at`과 ID의 안정적인 keyset cursor로 50개 단위 공개 페이지를 제공한다. 홈 teaser는 최근 4건만 보여주며, 전체 보관함과 관리자 보관 목록은 더 보기·재시도 상태를 표시한다. 신규 행은 중복 ID를 제거해 기존 목록에 추가한다. 브라우저 캐시 키는 `archive-pagination-20261212`로 갱신했다.
+- `content-admin` Edge Function v114가 ACTIVE로 배포됐다. 공개 API 읽기 확인은 일반 목록 HTTP 성공, 공개 안건 22건, 아카이브 `has_more_archived=false`였다. 페이지 조회도 성공해 0건과 `has_more_archived=false`를 반환했다. 현재 운영 아카이브 행이 없으므로 실제 50행 경계 다음 페이지 전환은 런타임에서 재현할 자료가 없다. API 검증은 읽기 전용이며 회원·투표·콘텐츠 데이터를 쓰지 않았다.
+- 회귀 검증은 Node 테스트 71/71 통과, `app.js`·`admin-operations.js`·`content-automation.js` 문법 검사 통과, `git diff --check` 통과다. `npm test`는 저장소에 package.json/test script가 없어 실행할 스크립트가 없다는 결과였다. 공식 CI와 동일한 두 `node --test` 명령으로 전체 테스트를 실행했다.
+- GitHub Pages 반영은 push 후 Pages Actions 결과와 실제 사이트 cache asset 응답으로 확인할 예정이다. 관리자의 공지 CRUD 성공 경로 및 전체 관리자 브라우저 흐름은 운영 쓰기/로그인 세션 문제로 검증하지 않았다.

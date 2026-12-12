@@ -921,16 +921,8 @@ async function handle(request: Request) {
   // private editorial metadata, vote counts, discussion posts, or comments.
   if (action === 'topics-public') {
     try {
-      const now = new Date().toISOString();
-      const [{ data: live, error: liveError }, { data: archived, error: archiveError }] = await Promise.all([
-        service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
-          .eq('status', 'approved').lte('published_at', now).gt('expires_at', now).order('published_at', { ascending: false }).limit(100),
-        service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
-          .eq('status', 'archived').order('published_at', { ascending: false }).limit(100)
-      ]);
-      if (liveError || archiveError) throw liveError || archiveError;
-      const data = [...(live || []), ...(archived || [])];
-      const topics = data.map((row: any) => ({
+      const archivePageSize = 50;
+      const mapPublicTopic = (row: any) => ({
         id: row.id, vote_options: row.vote_options, ai_perspectives: Boolean(row.data_signals?.aiProvider), is_hypothetical: Boolean(row.data_signals?.isHypothetical), generation_mode: row.data_signals?.generationMode || 'news', category: row.category, title: row.title, intro: row.intro, facts: row.facts,
         source: row.source, source_date: row.source_date, source_url: row.source_url,
         for_text: row.for_text, against_text: row.against_text, decided_at: row.decided_at, scheduled_for: row.scheduled_for,
@@ -938,8 +930,35 @@ async function handle(request: Request) {
         status: row.status, archived_at: row.archived_at,
         coverage_sources: (Array.isArray(row.data_signals?.coverageSources) ? row.data_signals.coverageSources : []).filter((item: any) => item && /^https:\/\//i.test(item.url || '')).slice(0, 5).map((item: any) => ({ title: clean(item.title, 300), publisher: clean(item.source, 150), publishedAt: clean(item.publishedAt, 80), url: item.url })),
         fact_sources: (Array.isArray(row.data_signals?.primarySources) ? row.data_signals.primarySources : []).filter((item: any) => item && /^https:\/\//i.test(item.url || '')).slice(0, 5).map((item: any) => ({ title: clean(item.title, 300), publisher: clean(item.publisher, 150), supports: clean(item.supports, 500), url: item.url }))
-      }));
-      return respond({ topics });
+      });
+      if (body.archive_page === true) {
+        const cursor = body.archive_cursor;
+        let query = service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
+          .eq('status', 'archived').order('published_at', { ascending: false }).order('id', { ascending: false });
+        if (cursor != null) {
+          const cursorId = typeof cursor.id === 'string' ? cursor.id : '';
+          const cursorPublishedAt = typeof cursor.published_at === 'string' ? cursor.published_at : '';
+          const cursorDate = new Date(cursorPublishedAt);
+          if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(cursorId) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(cursorPublishedAt) || Number.isNaN(cursorDate.getTime())) return fail('보관함 페이지 기준값이 올바르지 않습니다.', 400);
+          const publishedAt = cursorPublishedAt;
+          query = query.or(`published_at.lt.${publishedAt},and(published_at.eq.${publishedAt},id.lt.${cursorId})`);
+        }
+        const { data, error } = await query.limit(archivePageSize + 1);
+        if (error) throw error;
+        const hasMore = (data || []).length > archivePageSize;
+        return respond({ topics: (data || []).slice(0, archivePageSize).map(mapPublicTopic), has_more_archived: hasMore });
+      }
+      const now = new Date().toISOString();
+      const [{ data: live, error: liveError }, { data: archived, error: archiveError }] = await Promise.all([
+        service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
+          .eq('status', 'approved').lte('published_at', now).gt('expires_at', now).order('published_at', { ascending: false }).limit(100),
+        service.from('topic_candidates').select('id,category,title,intro,facts,source,source_date,source_url,for_text,against_text,decided_at,scheduled_for,published_at,expires_at,archived_at,status,data_signals,vote_options')
+          .eq('status', 'archived').order('published_at', { ascending: false }).order('id', { ascending: false }).limit(101)
+      ]);
+      if (liveError || archiveError) throw liveError || archiveError;
+      const archiveRows = (archived || []).slice(0, 100);
+      const topics = [...(live || []), ...archiveRows].map(mapPublicTopic);
+      return respond({ topics, has_more_archived: (archived || []).length > 100 });
     } catch (error) {
       console.error('public topics error', (error as Error).message);
       return fail('공개 안건을 불러오지 못했습니다.', 500);
