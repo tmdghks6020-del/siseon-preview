@@ -26,8 +26,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Run regression tests
-        run: node --test tests/*.test.cjs
+      - name: Run AI route and settings tests
+        run: node --test tests/admin-ai-settings.test.cjs
+      - name: Run admin operations tests
+        run: node --test tests/admin-operations.test.cjs
       - name: Check browser JavaScript syntax
         run: |
           node --check app.js
