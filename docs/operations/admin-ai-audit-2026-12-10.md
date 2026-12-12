@@ -587,4 +587,4 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 - 관리자 운영 데이터 refresh에서 `user_reports`, `user_inquiries`, `partnership_inquiries`가 `select('*')`를 사용해 화면에서 쓰지 않는 필드까지 브라우저로 가져오던 점을 확인했다. 운영 `information_schema`에서 필요한 열을 읽기 전용 대조하고, 세 목록을 UI 처리에 필요한 ID·상태·본문·대상 및 시각 열로 한정했다. 신고자 ID와 제휴 `user_id`, 미사용 연락처 필드는 가져오지 않는다. RLS·업무 저장 동작은 변경하지 않았다.
 - 테스트에 세 쿼리의 명시적 열 목록 검증을 추가했다. Node 회귀 테스트 72/72, 브라우저 JavaScript 구문 검사와 `git diff --check`가 통과했다. `app.js` 캐시 키는 `admin-minimal-inbox-fields-20261212`로 갱신했다.
-- 변경은 로컬 검증 완료, Pages 배포 전이다. 운영 신고·문의 행은 열지 않았고 아무 것도 쓰지 않았다.
+- 커밋 `9298221`의 Actions run `48944898585`가 success로 완료됐다. `https://siseontalk.com/`과 `app.js?v=admin-minimal-inbox-fields-20261212`는 HTTP 200이며 배포 자산에서 필요한 열만 요청하는 쿼리를 확인했다. 운영 신고·문의 행은 열지 않았고 아무 것도 쓰지 않았다.
