@@ -484,3 +484,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 - 기존 Pages workflow는 테스트를 실행하지 않고 SEO 파일 생성 뒤 바로 배포했다. `.github/workflows/deploy-pages.yml`의 build job에 Node.js 22 환경과 관리자 회귀 테스트, 주요 브라우저 스크립트 문법 검사, `git diff --check`를 배포 artifact 생성 전 단계로 추가했다. 어느 검사든 실패하면 deploy job이 진행되지 않는다.
 - 수정 전 로컬 검증은 `node --test tests/*.test.cjs` 67/67 통과, `node --check app.js`, `admin-operations.js`, `content-automation.js` 통과, `git diff --check` 통과다. GitHub Actions에서 실제 Node 22 단계와 배포 차단 동작은 push 이후 실행 결과로 별도 확인한다.
+
+## Supabase Advisor 읽기 전용 재점검 — 2026-12-12 04:37 UTC
+
+- Health advisor findings는 0건이다. Security advisor에는 RLS enabled/no-policy INFO 16건과 WARN 4종이 있다: public schema의 `pg_net` 1건, anon 실행 SECURITY DEFINER 14건, authenticated 실행 SECURITY DEFINER 29건, leaked-password protection 꺼짐 1건. performance advisor는 미인덱스 FK 23건, 미사용 index 4건, primary key 없음 1건을 INFO로 표시한다.
+- primary key 없음 1건은 `private.withdrawal_secret`이다. 운영 migration source상 32-byte secret 단일행을 bootstrap하며, 운영 집계에서도 1행만 확인했다. 테이블·secret 값은 열지 않았다. anon/authenticated의 private schema USAGE와 테이블 SELECT 권한은 모두 false이고 RLS도 비활성이다. private schema가 역할에 노출되지 않는 권한 구성이어서 현재 관리자/API 경계의 노출로 보이지는 않지만, 단일행 불변성 제약은 없다. 성능 INFO만으로 운영 migration을 추가하지 않았으며 별도 schema 보강은 변경 영향·롤백 검토와 승인이 필요하다.
+- leaked-password protection은 기존 기록과 같이 Supabase Free plan 제한 때문에 켤 수 없는 운영 보안 선택 사항이다. 요금제 전환 또는 Auth 정책 변경은 하지 않았다.
