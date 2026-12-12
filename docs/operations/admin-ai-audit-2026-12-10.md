@@ -722,3 +722,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 남은 anon 공개 함수는 종료/보관된 투표 결과·종료 토론·공개 제안 투표·제안 반응 수·공개 커뮤니티 highlights·관리자 판정 boolean·익명 방문 aggregate 등 제품 기능 경로다. 운영 원칙의 공개 조건과 데이터 범위를 유지하기 위해 함수별 권한 제거는 하지 않았다.
 - authenticated 경고에는 본인 계정으로 제한되는 기능, 공개 결과 조회, 그리고 함수 내부 admin check를 하는 관리 RPC가 포함된다. 테스트 데이터 없이 본문과 guard/catalog만 확인했으며, 모든 함수의 HTTP 성공/거부 경로를 role별로 전수 실행한 것은 아니다.
 - 별도 Security Advisor 경고는 `pg_net` public schema 1건, leaked-password protection 1건이다. 앞서 기록한 대로 pg_net은 예약 bot 호출에 쓰이며 schema 이동은 의존성 분석 전 보류다. Password protection은 Supabase Free 플랜 기능 제한이라는 현재 확인 범위 때문에 플랜/비용 결정이 남아 있다.
+
+## Supabase 백업·복구 준비도 현행화 — 2026-12-12 08:31 UTC
+
+- 현재 organization은 Supabase Free 플랜이며 자동 일일 DB backup/PITR이 없다. 프로젝트 세부정보로 active/PG17 상태를 확인했다. 공식 문서도 Free tier에 수동 CLI dump와 off-site backup을 권한다.
+- 백업 runbook [`backup-restore-readiness-2026-12-12.md`](backup-restore-readiness-2026-12-12.md)를 추가했다. Supabase CLI 기본 schema-only 동작, `--data-only`와 `--role-only` 분리, Auth/Storage/extension/Storage binary/Edge secrets 제외와 migration drift를 명시했다. 백업·restore는 실행하지 않았다.
+- Supabase CLI가 이 실행 환경에 없어 명령 검증 및 실제 logical dump를 할 수 없었다. Free 유지 시 backup destination, 암호화, 주기/보존, owner, RPO/RTO 결정이 필요하다. Pro 일일 backup 또는 PITR은 비용이 수반되어 동의 전 변경하지 않는다.
+- 공식 backup/CLI/Storage 문서는 runbook에 연결했다. 현재 준비도는 미완료이며, 복구 rehearsal 증거는 없다.
