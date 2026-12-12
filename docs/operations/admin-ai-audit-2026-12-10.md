@@ -609,3 +609,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 후속 페이지 구현 범위를 정하기 위해 production에서 화면 행을 조회하지 않는 aggregate `count(*)`만 실행했다. 회원 2, 신고 1, 회원 문의 2, 제휴 0, 공지 6, 자유게시판 글 151, 주제 제안 75, 이슈 토론 글 230, 운영 기록 16, 콘텐츠 감사 기록 373행이다.
 - 현재 확인한 관리자 목록은 어느 것도 1,000행 제한에 닿지 않는다. 이번 서버 cursor는 문의·제휴 목록의 장기 누적 대비 기능이며, 지금 존재하지 않는 대량 데이터를 전제로 나머지 각 목록에 복잡한 cursor 경로를 추가하는 것은 우선순위에서 낮춘다. count는 시점 스냅샷이며 이후 운영량 증가에 따라 재평가한다.
 - 이 aggregate 점검은 회원·신고·문의 본문이나 행 단위 값을 조회하지 않았다. 해당 운영 목록의 신규 브라우저 CRUD 검증은 관리자 로그인 세션이 확보되지 않아 계속 미완료다.
+
+## 탈퇴 회원 기록 권한·90일 보존 런타임 확인 — 2026-12-12 07:40 UTC
+
+- 사용자의 탈퇴 사유 원문은 조회하지 않고 migration과 운영 catalog/cron 메타데이터만 점검했다. `private.withdrawal_history`, `private.withdrawal_secret`, `private.withdrawn_votes`는 `anon`·`authenticated`·`service_role`의 직접 SELECT 권한이 없고, `anon`·`authenticated`는 `private` schema USAGE도 없다.
+- `get_siseon_withdrawals`는 `SECURITY DEFINER`이며 운영 함수 정의에 `auth.uid()` 존재와 `is_siseon_admin()` 검사가 있다. anon execute는 없고 authenticated execute만 허용된다. offset은 음수가 되지 않게 처리하고 응답은 최대 30건이다. 함수 실행은 하지 않았다.
+- 운영 `siseon-withdrawal-cleanup` cron은 활성 상태로 15분마다 예약되어 있다. 기록된 1,634회 실행은 모두 succeeded, 실패 0회이며 마지막 성공은 2026-12-12 07:30 UTC였다. aggregate count는 90일을 지난 탈퇴 사유 0건, 만료된 투표 방지 마크 0건을 반환했다. 집계 외 행과 사유를 열거나 수정하지 않았다.
+- 이 구조를 검사하는 migration 회귀 테스트를 추가했다. `tests/admin-operations.test.cjs` 45/45 통과, `git diff --check` 통과. 관리자 세션 브라우저에서 읽기 화면 자체를 확인하는 검증은 별도다.
