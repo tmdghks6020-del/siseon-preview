@@ -715,3 +715,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 사용자가 승인한 legacy `record_site_visit_detail(uuid,text,text)` 권한 회수를 production에 적용했다. Supabase history version은 `20261212082510`이며 저장소 migration도 같은 version으로 정리했다.
 - 사후 catalog에서 PUBLIC/anon/authenticated 실행은 모두 false, `record_site_visit` 익명 aggregate RPC는 anon/authenticated 실행 true, `site_daily_visitors` 직접 SELECT는 두 역할 모두 false였다. 함수 정의를 변경하거나 방문 기록 행을 추가·수정하지 않았다.
 - Security Advisor anon SECURITY DEFINER 경고는 10건에서 9건으로 감소했다. 외부 저장소 밖의 연동 소비자가 있는지는 확인할 수 없어 해당 legacy endpoint에 의존하던 별도 클라이언트가 있다면 직접 집계 RPC로 전환해야 한다.
+
+## Security Advisor 현재 잔여 건수 — 2026-12-12 08:26 UTC
+
+- trigger 전용 4개 함수와 미사용 상세 방문 RPC의 EXECUTE를 회수한 뒤 현재 SECURITY DEFINER 경고는 anon 9건, authenticated 26건이다. 처음 조사한 14/31에서 각각 5건 감소했다.
+- 남은 anon 공개 함수는 종료/보관된 투표 결과·종료 토론·공개 제안 투표·제안 반응 수·공개 커뮤니티 highlights·관리자 판정 boolean·익명 방문 aggregate 등 제품 기능 경로다. 운영 원칙의 공개 조건과 데이터 범위를 유지하기 위해 함수별 권한 제거는 하지 않았다.
+- authenticated 경고에는 본인 계정으로 제한되는 기능, 공개 결과 조회, 그리고 함수 내부 admin check를 하는 관리 RPC가 포함된다. 테스트 데이터 없이 본문과 guard/catalog만 확인했으며, 모든 함수의 HTTP 성공/거부 경로를 role별로 전수 실행한 것은 아니다.
+- 별도 Security Advisor 경고는 `pg_net` public schema 1건, leaked-password protection 1건이다. 앞서 기록한 대로 pg_net은 예약 bot 호출에 쓰이며 schema 이동은 의존성 분석 전 보류다. Password protection은 Supabase Free 플랜 기능 제한이라는 현재 확인 범위 때문에 플랜/비용 결정이 남아 있다.
