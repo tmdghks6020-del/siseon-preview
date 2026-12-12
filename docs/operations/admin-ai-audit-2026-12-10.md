@@ -647,3 +647,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 관리자 목록에서 직접 읽는 14개 주요 테이블의 catalog RLS 상태를 집계했다. 모두 RLS enabled다. 회원 신고·문의·제휴 문의, 운영 로그, AI 사용량 테이블은 anon SELECT table privilege가 없었다. 공개 접수용 `user_reports`, `user_inquiries`, `partnership_inquiries` anon INSERT는 유지되며 `reporter_id`/`user_id`가 null 또는 현재 auth.uid()인 경우로 제한된다. 관리자 SELECT/UPDATE 정책에는 `is_siseon_admin()` 조건이 있다.
 - `admin_audit_log` INSERT는 authenticated actor가 자기 auth.uid()와 같고 관리자여야 한다. `ai_usage_events` 읽기는 관리자 조건이다. `content_audit`는 permissive authenticated SELECT와 restrictive 관리자 gate 조합이며 양쪽 정책을 모두 확인했다. `announcements`는 public SELECT 권한을 갖지만 RLS의 `published OR is_siseon_admin()` 조건을 따른다. 직접 authenticated/anon INSERT·UPDATE·DELETE 권한은 없다.
 - 이는 catalog/ACL/RLS 정의 점검이며 각각의 anon·일반회원·관리자 JWT를 이용한 HTTP query simulation은 아니다. 회원/문의/신고/운영 행을 읽거나 수정하지 않았다. 운영자·비관리자 세션별 실제 브라우저 검증은 미완료다.
+
+## AI 안건 검토 대기열 검색·페이지 이동 보완 — 2026-12-12 07:52 UTC
+
+- 검토 대기 후보가 늘어났을 때 대기 목록을 탐색하기 어렵고, 현재 관리자 검토 대기 화면에는 검색·페이지 이동이 없었다. 분야 필터에 제목·분야·배경·선택지 검색과 10건 페이지 이동을 추가했다. 검색 결과 건수와 전체 대기 건수를 함께 표시한다.
+- 검색·페이지 이동 시 현재 선택 안건의 미저장 편집 입력과 투표 선택지를 snapshot/restore해 폼을 다시 그려도 변경을 잃지 않는다. editor 선택은 검색 결과나 페이지 이동에 따라 자동 교체되지 않는다. 분야를 선택했을 때의 기존 선택 동작은 유지한다.
+- Supabase 후보·승인·예약 공개 동작과 데이터를 변경하지 않는다. `app.js` cache key를 `admin-review-search-pagination-20261212`로 갱신했다. 회귀 검증은 admin operations 47/47, AI settings 32/32, JS syntax 3개, `git diff --check` 통과. 브라우저 인터랙션 검증은 관리자 세션 브라우저를 열 수 없어 미완료다.
