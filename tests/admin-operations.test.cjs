@@ -441,6 +441,17 @@ test('member activity RPC migration revokes anonymous execution but keeps member
   assert.doesNotMatch(sql, /record_site_visit(?:_detail)?\(/i);
 });
 
+test('member withdrawal reasons are private, admin reads are guarded, and retention is bounded', () => {
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261125050000_member_withdrawal.sql'), 'utf8');
+  assert.match(sql, /create table private\.withdrawal_history[\s\S]*reason text not null/i);
+  assert.match(sql, /revoke all on private\.withdrawal_secret,private\.withdrawn_votes,private\.withdrawal_history from public,anon,authenticated/i);
+  assert.match(sql, /if auth\.uid\(\) is null or not public\.is_siseon_admin\(\) then raise exception 'admin_required'/i);
+  assert.match(sql, /limit 30 offset greatest\(p_offset,0\)/i);
+  assert.match(sql, /grant execute on function public\.withdraw_siseon_member\(text\),public\.get_siseon_withdrawals\(boolean,integer\) to authenticated/i);
+  assert.match(sql, /cron\.schedule\('siseon-withdrawal-cleanup','\*\/15 \* \* \* \*'[\s\S]*created_at<now\(\)-interval '90 days'/i);
+  assert.match(sql, /expires_at<=now\(\)/i);
+});
+
 test('content audit index cleanup removes only the duplicate index', () => {
   const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212033536_remove_duplicate_content_audit_index.sql'), 'utf8');
   assert.match(sql, /drop index if exists public\.content_audit_recent_idx/i);
