@@ -490,3 +490,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - Health advisor findings는 0건이다. Security advisor에는 RLS enabled/no-policy INFO 16건과 WARN 4종이 있다: public schema의 `pg_net` 1건, anon 실행 SECURITY DEFINER 14건, authenticated 실행 SECURITY DEFINER 29건, leaked-password protection 꺼짐 1건. performance advisor는 미인덱스 FK 23건, 미사용 index 4건, primary key 없음 1건을 INFO로 표시한다.
 - primary key 없음 1건은 `private.withdrawal_secret`이다. 운영 migration source상 32-byte secret 단일행을 bootstrap하며, 운영 집계에서도 1행만 확인했다. 테이블·secret 값은 열지 않았다. anon/authenticated의 private schema USAGE와 테이블 SELECT 권한은 모두 false이고 RLS도 비활성이다. private schema가 역할에 노출되지 않는 권한 구성이어서 현재 관리자/API 경계의 노출로 보이지는 않지만, 단일행 불변성 제약은 없다. 성능 INFO만으로 운영 migration을 추가하지 않았으며 별도 schema 보강은 변경 영향·롤백 검토와 승인이 필요하다.
 - leaked-password protection은 기존 기록과 같이 Supabase Free plan 제한 때문에 켤 수 없는 운영 보안 선택 사항이다. 요금제 전환 또는 Auth 정책 변경은 하지 않았다.
+
+## 운영·저장소 migration lineage 차이 — staging 계획 제한 — 2026-12-12
+
+- Supabase 연결 도구의 production migration history는 적용 항목 38개, 현재 `main`의 `supabase/migrations`에는 35개 파일이다. 이름을 대조하면 같은 이름인데 version이 다른 항목 9개, production history에만 있는 이름 6개, 로컬 저장소에만 있는 이름 3개다. 대상 DB schema는 개인정보 없이 catalog·history만 대조했다.
+- 따라서 새 Supabase branch가 `main`의 로컬 migration 파일을 재실행하는 방식이라면, version 충돌·중복 DDL·production과 다른 schema 가능성이 있어 현재 상태 그대로는 안전한 fixture 환경으로 간주할 수 없다. 이 turn에서는 branch 가격만 문의했으며 생성 요청은 하지 않았다. 별도 staging 생성 전에 migration baseline/reconciliation과 재현 가능한 schema 초기화 절차를 먼저 마련해야 한다.
+- 실제 CRUD 검증은 계속 운영에서 쓰기 없이 제한한다. 작업 복구 후 production history 전체와 로컬 파일의 각 차이를 source별로 분류하고, 어떤 경우에도 운영 migration을 다시 적용하거나 기존 history를 임의 수정하지 않는다.
