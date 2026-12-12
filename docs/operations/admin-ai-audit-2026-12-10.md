@@ -684,3 +684,10 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 운영 preflight는 네 함수 모두 실제 non-internal trigger에 각각 1개씩 연결돼 있고, 현재 PUBLIC/anon/authenticated EXECUTE가 모두 허용됨을 확인했다. 적용 후 같은 catalog query로 권한이 모두 false이고 trigger 수가 그대로 1인지 확인할 예정이다. 롤백은 같은 네 signature에 PUBLIC/anon/authenticated EXECUTE를 다시 GRANT하는 별도 DDL이다.
 - 사용자가 적용을 승인해 migration을 production에 실행했다. 실제 history version/name은 `20261212081103/revoke_trigger_function_api_execution`이다. 사후 ACL에서 네 함수 모두 PUBLIC/anon/authenticated EXECUTE=false, 연결 trigger는 각 1개로 유지됨을 확인했다. Security Advisor의 anon SECURITY DEFINER 경고는 14건에서 10건으로 감소했다. 인증 사용자 경고는 31건에서 27건으로 줄었다. 공개 집계·투표 결과 RPC와 관리자 가드가 있는 함수는 이번에 변경하지 않았다.
 - 적용 후 Auth 가입 및 게시글·댓글 동작을 인위적으로 생성해 시험하지 않았다. 따라서 실제 trigger가 데이터 변경 시 실행되는 기능 통합 검증은 미완료이며, 브라우저/회원 쓰기를 사용하지 않는 별도 비운영 fixture 검증이 필요하다.
+
+## Advisor authenticated 함수와 잔여 RLS 성능 경고 점검 — 2026-12-12 08:15 UTC
+
+- 현재 authenticated SECURITY DEFINER 경고 27개를 운영 `pg_proc` 권한과 함수 본문 marker 기준으로 분류했다. 관리자 통계/안건 관리자 breakdown/공지/탈퇴 기록 RPC는 관리자 role 확인이 있고, 회원별 문의·반응·활동·투표 변경 경로는 `auth.uid()`에 묶인다. 공개 투표 결과 및 종료 토론 경로는 운영 원칙의 공개 시점/투표 조건을 제한한다. 경고는 의도된 서버 권한 경계를 반영하는 일부 false positive이며, 이번 검토에서는 이 권한을 회수하지 않았다.
+- 운영 함수 `admin_today_site_visits()`와 `admin_today_site_visit_details()` 본문은 `user_roles.user_id=auth.uid()` 및 `role='admin'`을 확인한 뒤 통계만 반환한다. 탈퇴 기록 조회는 admin guard와 30행 상한을 포함한다. 민감한 결과 행은 읽지 않았다.
+- Advisor performance에서 `issue_post_read_after_vote` 1건이 새로 확인됐다. 운영 `pg_policies`의 실제 조건은 관리자 또는 공개 상태·숨김 아님·투표 참여/보관 상태였고, `auth.uid()`만 행별 평가 가능한 위치에서 직접 호출되고 있었다. 조건을 유지하고 이 호출을 `(select auth.uid())`로 바꾸는 `20261212083000_optimize_issue_post_read_policy.sql`과 계약 테스트를 준비했다.
+- 이 RLS migration은 운영 DB 미적용이며 적용 전 승인 대기다. 적용 전후 정책 조건·역할·명령, Advisor finding, synthetic non-admin 공개/비공개 접근을 재확인할 예정이다. 현재 health Advisor에는 warning 이상 항목이 없었다. SECURITY DEFINER source/권한 목적 분류와 performance report 시각은 이어서 문서화했으며 이 finding을 닫았다고 간주하지 않는다.
