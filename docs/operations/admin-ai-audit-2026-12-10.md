@@ -653,3 +653,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 검토 대기 후보가 늘어났을 때 대기 목록을 탐색하기 어렵고, 현재 관리자 검토 대기 화면에는 검색·페이지 이동이 없었다. 분야 필터에 제목·분야·배경·선택지 검색과 10건 페이지 이동을 추가했다. 검색 결과 건수와 전체 대기 건수를 함께 표시한다.
 - 검색·페이지 이동 시 현재 선택 안건의 미저장 편집 입력과 투표 선택지를 snapshot/restore해 폼을 다시 그려도 변경을 잃지 않는다. editor 선택은 검색 결과나 페이지 이동에 따라 자동 교체되지 않는다. 분야를 선택했을 때의 기존 선택 동작은 유지한다.
 - Supabase 후보·승인·예약 공개 동작과 데이터를 변경하지 않는다. `app.js` cache key를 `admin-review-search-pagination-20261212`로 갱신했다. 회귀 검증은 admin operations 47/47, AI settings 32/32, JS syntax 3개, `git diff --check` 통과. 브라우저 인터랙션 검증은 관리자 세션 브라우저를 열 수 없어 미완료다.
+
+## AI 검토 대기열 배포 및 현행 후보 수 확인 — 2026-12-12 07:57 UTC
+
+- 커밋 `bfe1507`의 GitHub Actions run `48949603430`이 success로 완료됐다. `https://siseontalk.com/?verify=bfe1507`와 `app.js?v=admin-review-search-pagination-20261212`는 HTTP 200이며, 공개 번들에 검색, 10행 페이지, 편집 입력 보존 코드를 확인했다.
+- `topic_candidates`의 status별 row count만 읽은 결과 `pending` 15, `approved` 22, `deleted` 6, `hidden` 1, `not_selected` 39건이었다. 제목·내용·작성자 데이터는 읽지 않았다. 관리자 대기 목록의 서버 100건 제한은 현재 미도달이며, 검색·페이지 이동은 현재 최대 100건 응답 안에서 동작한다.
+- 실제 로그인 관리자 브라우저에서 검색 입력, 다음 페이지, 편집 draft 유지 인터랙션을 실행할 세션은 아직 사용할 수 없어 이 부분은 local 회귀 검증과 live bundle 확인까지만 했다.
