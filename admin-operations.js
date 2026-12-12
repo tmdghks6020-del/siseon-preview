@@ -60,6 +60,17 @@
     }, { enabled: 0, disabled: 0, unknown: 0, connected: 0, total: providers.length });
   }
 
+  function appendUniqueById(existing = [], incoming = []) {
+    const result = Array.isArray(existing) ? existing.slice() : [];
+    const seen = new Set(result.map((row) => row?.id).filter(Boolean));
+    for (const row of Array.isArray(incoming) ? incoming : []) {
+      if (!row?.id || seen.has(row.id)) continue;
+      seen.add(row.id);
+      result.push(row);
+    }
+    return result;
+  }
+
   function normalizeAdminComments(result) {
     if (result?.error) return null;
     return Array.isArray(result?.data) ? result.data : [];
@@ -98,7 +109,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, integrationRuntimeState, summarizeIntegrationStates, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

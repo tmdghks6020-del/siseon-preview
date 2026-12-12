@@ -1062,18 +1062,20 @@ document.querySelector('#pollBoardList').addEventListener('click', (event) => {
 document.querySelector('#pollBoardSearch')?.addEventListener('input', (event) => { pollBoardSearchQuery = event.currentTarget.value; renderPollBoard(); });
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
+  const archiveButton = event.target.closest('[data-load-more-archive]');
+  if (archiveButton) { void loadMoreArchivedTopics(); return; }
   const button = event.target.closest('[data-retry-public-topics]');
   if (!button) return;
   button.disabled = true;
   publishedTopicsLoadState = 'loading';
-  renderPollCards(); renderPollBoard();
+  renderPollCards(); renderPollBoard(); renderEditorialArchives();
   loadPublishedTopics({ retry: true }).then((topics) => {
     topics.forEach((issue) => { issues[issue.id] = issue; });
     activeIssueIds = topics.filter((issue) => issue.status === 'approved').map((issue) => issue.id).slice(0, 30);
     renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
   }).catch((error) => {
     console.warn('공개 안건 다시 불러오기 실패:', error.message);
-    renderPollCards(); renderPollBoard();
+    renderPollCards(); renderPollBoard(); renderEditorialArchives();
   });
 });
 document.querySelectorAll('.desktop-nav [data-nav-key]:not(summary):not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board]), .site-map-panel [data-nav-key]:not(summary):not([data-open-announcements]):not([data-open-archive]):not([data-open-poll-board])').forEach((link) => link.addEventListener('click', (event) => {
@@ -1287,9 +1289,18 @@ function syncSeoMetadata(issueId = null, historyMode = 'none') {
 
 let publishedTopicsPromise;
 let publishedArchiveTopics = [];
+let publishedArchiveHasMore = false;
+let archivePageLoading = false;
+let archivePageError = false;
 let publishedTopicsLoadState = 'loading';
+function mapPublishedTopic(row) {
+  const id = `topic-${row.id}`;
+  return { id, aiPerspectives:row.ai_perspectives === true, voteOptions:row.vote_options || ['찬성','반대','판단 보류'], isHypothetical:row.is_hypothetical, generationMode:row.generation_mode, category: row.category, title: row.title, intro: row.intro, facts: row.facts || [], source: row.source, sourceUrl: row.source_url,
+    forArguments: [['주요 논거', row.for_text]], againstArguments: [['주요 논거', row.against_text]], cardFor: row.for_text, cardAgainst: row.against_text,
+    demoResults: [0, 0, 0], samplePosts: [], publishedAt: row.published_at || row.decided_at, archiveCursorPublishedAt: row.published_at, expiresAt: row.expires_at, topicUuid: row.id, status: row.status, archivedAt: row.archived_at };
+}
 function loadPublishedTopics({ retry = false } = {}) {
-  if (retry) publishedTopicsPromise = null;
+  if (retry) { publishedTopicsPromise = null; publishedArchiveTopics = []; publishedArchiveHasMore = false; archivePageError = false; }
   if (!publishedTopicsPromise) publishedTopicsPromise = (async () => {
     const config = window.SISEON_SUPABASE_CONFIG;
     if (!config?.url || !config?.publishableKey) throw new Error('공개 안건 연결 설정을 찾지 못했습니다.');
@@ -1299,14 +1310,10 @@ function loadPublishedTopics({ retry = false } = {}) {
       body: JSON.stringify({ action: 'topics-public' })
     });
     if (!response.ok) throw new Error(`공개 안건을 불러오지 못했습니다. (HTTP ${response.status})`);
-    const { topics = [] } = await response.json();
-    const mapped = topics.map((row) => {
-      const id = `topic-${row.id}`;
-      return { id, aiPerspectives:row.ai_perspectives === true, voteOptions:row.vote_options || ['찬성','반대','판단 보류'], isHypothetical:row.is_hypothetical, generationMode:row.generation_mode, category: row.category, title: row.title, intro: row.intro, facts: row.facts || [], source: row.source, sourceUrl: row.source_url,
-        forArguments: [['주요 논거', row.for_text]], againstArguments: [['주요 논거', row.against_text]], cardFor: row.for_text, cardAgainst: row.against_text,
-        demoResults: [0, 0, 0], samplePosts: [], publishedAt: row.published_at || row.decided_at, expiresAt: row.expires_at, topicUuid: row.id, status: row.status, archivedAt: row.archived_at };
-    });
+    const { topics = [], has_more_archived: hasMoreArchived = false } = await response.json();
+    const mapped = topics.map(mapPublishedTopic);
     publishedArchiveTopics = mapped.filter((item) => item.status === 'archived');
+    publishedArchiveHasMore = hasMoreArchived === true;
     publishedTopicsLoadState = 'loaded';
     return mapped;
   })().catch((error) => {
@@ -1315,6 +1322,41 @@ function loadPublishedTopics({ retry = false } = {}) {
     throw error;
   });
   return publishedTopicsPromise;
+}
+
+async function loadMoreArchivedTopics() {
+  if (!publishedArchiveHasMore || archivePageLoading) return;
+  const last = publishedArchiveTopics.at(-1);
+  if (!last?.topicUuid || !last?.archiveCursorPublishedAt) {
+    archivePageError = true;
+    renderEditorialArchives();
+    return;
+  }
+  archivePageLoading = true;
+  archivePageError = false;
+  renderEditorialArchives();
+  try {
+    const config = window.SISEON_SUPABASE_CONFIG;
+    if (!config?.url || !config?.publishableKey) throw new Error('archive configuration unavailable');
+    const response = await fetch(`${config.url.replace(/\/$/, '')}/functions/v1/content-admin`, {
+      method: 'POST', headers: { apikey: config.publishableKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'topics-public', archive_page: true, archive_cursor: { published_at: last.archiveCursorPublishedAt, id: last.topicUuid } })
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { topics = [], has_more_archived: hasMoreArchived = false } = await response.json();
+    const next = topics.map(mapPublishedTopic).filter((item) => item.status === 'archived');
+    const merged = window.SISEON_ADMIN_OPERATIONS.appendUniqueById(publishedArchiveTopics, next);
+    if (merged.length === publishedArchiveTopics.length && hasMoreArchived) throw new Error('archive cursor did not advance');
+    publishedArchiveTopics = merged;
+    next.forEach((issue) => { issues[issue.id] = issue; });
+    publishedArchiveHasMore = hasMoreArchived === true;
+  } catch (error) {
+    archivePageError = true;
+    console.warn('보관함 다음 페이지를 불러오지 못했습니다:', error.message);
+  } finally {
+    archivePageLoading = false;
+    renderEditorialArchives();
+  }
 }
 
 function createPublicTopicsState(message, retry = false) {
@@ -2039,12 +2081,7 @@ function refreshPollDeadlines() {
 window.setInterval(refreshPollDeadlines, 60 * 1000);
 
 function renderEditorialArchives() {
-  const list = document.querySelector('#archive .archive-list');
-  if (!list) return;
-  list.replaceChildren();
-  list.querySelectorAll('[data-editorial-archive="true"]').forEach((row) => row.remove());
-  list.querySelectorAll('[data-server-archive="true"]').forEach((row) => row.remove());
-  [...publishedArchiveTopics].slice(0, 100).forEach((issue, index) => {
+  const createRows = (topics) => topics.map((issue, index) => {
     const row = document.createElement('a');
     row.className = 'archive-row'; row.href = `?issue=${encodeURIComponent(issue.id)}`; row.dataset.openIssue = issue.id; row.dataset.serverArchive = 'true';
     const main = document.createElement('div'); main.className = 'archive-main';
@@ -2054,13 +2091,46 @@ function renderEditorialArchives() {
     main.append(title, meta, note);
     const arrow = document.createElement('div'); arrow.className = 'archive-arrow'; arrow.textContent = '↗';
     const number = document.createElement('div'); number.className = 'archive-icon'; number.textContent = String(index + 1).padStart(2, '0');
-    row.append(number, main, arrow); list.append(row);
+    row.append(number, main, arrow);
+    return row;
   });
-  if (!list.children.length) {
-    const empty = document.createElement('div'); empty.className = 'community-empty'; empty.textContent = '아직 보관된 투표가 없습니다.'; list.append(empty);
-  }
-  const fullList = document.querySelector('#archivePageList');
-  if (fullList) fullList.replaceChildren(...[...list.children].map((row) => row.cloneNode(true)));
+  const renderList = (target, topics, { pagination = false, teaser = false } = {}) => {
+    if (!target) return;
+    const children = createRows(topics);
+    if (!children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'community-empty';
+      if (publishedTopicsLoadState === 'loading') empty.textContent = '보관된 투표를 불러오고 있어요.';
+      else if (publishedTopicsLoadState === 'error') {
+        empty.textContent = '보관된 투표를 불러오지 못했습니다.';
+        empty.setAttribute('role', 'alert');
+        const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'text-link'; retry.dataset.retryPublicTopics = 'true'; retry.textContent = '다시 불러오기';
+        children.push(empty, retry);
+      } else empty.textContent = '아직 보관된 투표가 없습니다.';
+      if (children.length === 0) children.push(empty);
+    }
+    if (pagination && publishedTopicsLoadState === 'loaded') {
+      if (archivePageError) {
+        const error = document.createElement('p'); error.className = 'admin-footnote'; error.setAttribute('role', 'alert'); error.textContent = '다음 보관 투표를 불러오지 못했습니다. 다시 시도해 주세요.'; children.push(error);
+      }
+      if (publishedArchiveHasMore) {
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'outline-button'; button.dataset.loadMoreArchive = 'true';
+        button.disabled = archivePageLoading;
+        button.textContent = archivePageLoading ? '불러오는 중…' : archivePageError ? '다시 시도' : '더 많은 투표 불러오기';
+        children.push(button);
+      }
+    }
+    target.replaceChildren(...children);
+    if (teaser && publishedArchiveHasMore) {
+      const hint = document.createElement('p'); hint.className = 'admin-footnote'; hint.textContent = '최근 투표를 보여드려요. 지난 투표 전체 보기에서 모든 기록을 확인할 수 있습니다.';
+      target.append(hint);
+    }
+  };
+  renderList(document.querySelector('#archive .archive-list'), publishedArchiveTopics.slice(0, 4), { teaser: true });
+  const fullTopics = publishedArchiveTopics;
+  renderList(document.querySelector('#archivePageList'), fullTopics, { pagination: true });
+  renderList(document.querySelector('#adminArchiveList'), fullTopics, { pagination: true });
 }
 
 async function managePollFromAdmin(issueId, managementAction, button) {
@@ -3653,7 +3723,7 @@ loadPublishedTopics().then((topics) => {
   if (isVerifiedAdmin) renderAdminPage(currentAdminPage);
 }).catch((error) => {
   console.warn('공개 안건 동기화 실패:', error.message);
-  renderPollCards(); renderPollBoard(); syncPollCarousel();
+  renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
 });
 
 const exitConfirmDialog = document.querySelector('#exitConfirmDialog');
