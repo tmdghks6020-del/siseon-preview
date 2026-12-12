@@ -1172,8 +1172,8 @@ async function refreshAdminOperations() {
   const queries=await Promise.all([
     memberRows,
     paged(()=>memberAuth.from('user_reports').select('id,target_type,target_id,reason,details,status,created_at').order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('user_inquiries').select('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at').order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('partnership_inquiries').select('id,category,title,organization,message,status,admin_note,created_at').order('created_at',{ascending:false})),
+    paged(()=>memberAuth.from('user_inquiries').select('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
+    paged(()=>memberAuth.from('partnership_inquiries').select('id,category,title,organization,message,status,admin_note,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
     paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at,updated_at').order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false})),
     paged(()=>memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false})),
@@ -1187,6 +1187,8 @@ async function refreshAdminOperations() {
   adminOperations.suspensionExpirySchemaReady=suspensionExpirySchemaReady;
   const [members,reports,inquiries,partners,notices,talk,suggestions,posts]=queries.map(x=>x.data||[]);
   const [audit,contentAudit]=auditQueries.map(x=>x.data||[]);
+  Object.assign(adminListViews.inquiries, { loadedRows: inquiries.length, totalRows: queries[2].count, hasMoreOlder: Boolean(queries[2].truncated), loadingOlder: false, loadOlderError: '' });
+  Object.assign(adminListViews.partnerships, { loadedRows: partners.length, totalRows: queries[3].count, hasMoreOlder: Boolean(queries[3].truncated), loadingOlder: false, loadOlderError: '' });
   adminOperations.truncatedSources=queries.map((result,index)=>result.truncated?['회원','신고','문의','제휴','공지','자유게시판','주제 제안','이슈 토론 글'][index]:null).filter(Boolean);
   if(auditQueries.some(result=>result.truncated))adminOperations.truncatedSources.push('운영 기록');
   const suggestionMemberCounts=new Map();
@@ -1211,8 +1213,8 @@ async function refreshAdminOperations() {
   const targetMap=new Map([...talk.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}]),...posts.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}])]);
   adminOperations.members=members.map(x=>{const expiry=x.suspended_until?Date.parse(x.suspended_until):null;const status=x.status==='suspended'?(suspensionExpirySchemaReady?(expiry===null?'정지(기한 미설정)':expiry<=Date.now()?'정지 기간 만료':'7일 정지'):'정지(기한 미설정)'):({active:'정상',warned:'주의',deleted:'탈퇴'})[x.status]||'상태 확인 필요';return {id:x.user_id,nickname:x.nickname,authRef:x.user_id,joined:new Date(x.created_at).toLocaleDateString('ko-KR'),status,suspendedUntil:x.suspended_until||null,role:x.trust_level==='trusted'?'신뢰 회원':'일반 회원',reports:reports.filter(r=>targetMap.get(r.target_id)?.owner===x.user_id).length};});
   adminOperations.reports=reports.map(x=>{const target=targetMap.get(x.target_id)||{};return {id:x.id,memberId:target.owner||'',nickname:target.nickname||'익명 작성자',area:x.target_type==='open_talk_post'?'자유게시판':'토론 게시글',summary:x.details,reason:x.reason,count:1,status:({pending:'미검토',reviewing:'검토 중',resolved:'조치 완료',dismissed:'위반 아님'})[x.status],postStatus:({published:'공개',hidden:'숨김',removed:'삭제됨'})[target.status]||'공개',postId:x.target_id,postTitle:target.title,issueId:x.target_type==='open_talk_post'?'open-talk':`topic-${posts.find(p=>p.id===x.target_id)?.topic_id||''}`,reportedAt:x.created_at};});
-  adminOperations.inquiries=inquiries.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.sender,memberId:x.user_id,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'미답변',answered:'답변 완료',closed:'완료'})[x.status],message:x.message,reply:x.admin_note,answeredAt:x.answered_at,createdAt:x.created_at}));
-  adminOperations.partnerships=partners.map(x=>({id:x.id,type:x.category,title:x.title,sender:x.organization,received:new Date(x.created_at).toLocaleString('ko-KR'),status:({pending:'미확인',reviewing:'검토 중',answered:'답변 중',closed:'완료'})[x.status],message:x.message,reply:x.admin_note,createdAt:x.created_at}));
+  adminOperations.inquiries=inquiries.map(x=>mapSupportRecord('inquiries',x));
+  adminOperations.partnerships=partners.map(x=>mapSupportRecord('partnerships',x));
   adminOperations.announcements=notices.map(x=>({id:x.id,category:x.category,title:x.title,summary:x.summary,body:x.body,published:x.published,pinned:x.pinned,createdAt:x.created_at,updatedAt:x.updated_at}));
   adminOperations.openTalkPosts=talk.map(x=>({id:x.id,category:x.category,title:x.title,body:x.body,author:x.author_nickname,memberRef:x.author_id,status:({published:'공개',hidden:'숨김',removed:'삭제됨'})[x.status],createdAt:x.created_at,comments:[]}));
   adminOperations.topicSuggestions=suggestions.map(x=>({id:x.id,category:x.category,title:x.title,rationale:x.rationale,forText:x.for_text,againstText:x.against_text,sender:x.author_nickname || '참여자',memberRef:x.author_id,interestCount:suggestionMemberCountsAvailable?(suggestionMemberCounts.get(x.id)||0):null,status:x.status==='pending'?(x.qualified_at?'후보 등록됨':'반응 모집 중'):x.status==='approved'?'투표 등록됨':x.status==='rejected'?(x.review_note==='기간 만료 · 목표 미달'?x.review_note:'반려'):x.status==='withdrawn'?'철회':x.status,createdAt:x.created_at,reviewNote:x.review_note,qualifiedAt:x.qualified_at,candidateId:x.candidate_id}));
@@ -2582,8 +2584,8 @@ const adminListPageSize = 25;
 const adminListViews = {
   members: { query: '', status: '전체', page: 1 },
   reports: { query: '', page: 1 },
-  inquiries: { query: '', status: '전체', page: 1 },
-  partnerships: { query: '', status: '전체', page: 1 },
+  inquiries: { query: '', status: '전체', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
+  partnerships: { query: '', status: '전체', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
   announcements: { query: '', page: 1 },
   'topic-suggestions': { query: '', page: 1 },
   'discussion-management': { query: '', page: 1 },
@@ -2597,6 +2599,62 @@ function adminListPaginationMarkup(key, view, label) {
 
 function adminListSearchMarkup(key, view, label, placeholder) {
   return `<div class="admin-list-toolbar"><label><span>${escapeAdminHtml(label)} 검색</span><input type="search" data-admin-list-search="${key}" aria-label="${escapeAdminHtml(label)} 검색" placeholder="${escapeAdminHtml(placeholder)}" value="${escapeAdminHtml(adminListViews[key].query || '')}"></label>${adminListPaginationMarkup(key, view, label)}</div>`;
+}
+
+function adminListOlderMarkup(key, label) {
+  const state = adminListViews[key];
+  if (!state?.hasMoreOlder && !state?.loadingOlder && !state?.loadOlderError) return '';
+  const total = Number.isFinite(state.totalRows) ? state.totalRows.toLocaleString('ko-KR') : '확인 중';
+  return `<div class="admin-list-older"><span>최근 불러온 ${state.loadedRows.toLocaleString('ko-KR')} / 전체 ${total}건</span><button type="button" data-admin-load-older="${key}" aria-label="${escapeAdminHtml(label)} 더 오래된 기록 불러오기" ${state.loadingOlder ? 'disabled' : ''}>${state.loadingOlder ? '불러오는 중…' : state.loadOlderError ? '다시 시도' : '더 오래된 기록 불러오기'}</button>${state.loadOlderError ? `<p role="alert">${escapeAdminHtml(state.loadOlderError)}</p>` : ''}</div>`;
+}
+
+function mapSupportRecord(key, row) {
+  if (key === 'inquiries') return { id: row.id, type: row.category, title: row.title, sender: row.sender, memberId: row.user_id, received: new Date(row.created_at).toLocaleString('ko-KR'), status: ({ pending: '미답변', answered: '답변 완료', closed: '완료' })[row.status], message: row.message, reply: row.admin_note, answeredAt: row.answered_at, createdAt: row.created_at };
+  return { id: row.id, type: row.category, title: row.title, sender: row.organization, received: new Date(row.created_at).toLocaleString('ko-KR'), status: ({ pending: '미확인', reviewing: '검토 중', answered: '답변 중', closed: '완료' })[row.status], message: row.message, reply: row.admin_note, createdAt: row.created_at };
+}
+
+async function loadOlderSupportRecords(key) {
+  const state = adminListViews[key];
+  if (!state || state.loadingOlder || (!state.hasMoreOlder && !state.loadOlderError)) return;
+  const current = key === 'inquiries' ? adminOperations.inquiries : adminOperations.partnerships;
+  const cursorRow = current.at(-1);
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(cursorRow?.id || '') || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(cursorRow?.createdAt || '') || !Number.isFinite(Date.parse(cursorRow.createdAt))) {
+    state.loadOlderError = '기록 기준값을 확인할 수 없습니다. 새로고침 후 다시 시도해 주세요.';
+    renderAdminPage(currentAdminPage);
+    return;
+  }
+  state.loadingOlder = true;
+  state.loadOlderError = '';
+  renderAdminPage(currentAdminPage);
+  try {
+    const table = key === 'inquiries' ? 'user_inquiries' : 'partnership_inquiries';
+    const columns = key === 'inquiries'
+      ? 'id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at'
+      : 'id,category,title,organization,message,status,admin_note,created_at';
+    const cursorDate = cursorRow.createdAt;
+    const { data, error } = await memberAuth.from(table).select(columns)
+      .or(`created_at.lt.${cursorDate},and(created_at.eq.${cursorDate},id.lt.${cursorRow.id})`)
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1001);
+    if (error) throw error;
+    const rows = Array.isArray(data) ? data : [];
+    const batch = rows.slice(0, 1000).map((row) => mapSupportRecord(key, row));
+    const merged = window.SISEON_ADMIN_OPERATIONS.appendUniqueById(current, batch);
+    if (key === 'inquiries') adminOperations.inquiries = merged;
+    else adminOperations.partnerships = merged;
+    state.loadedRows = merged.length;
+    state.hasMoreOlder = rows.length > 1000;
+    state.totalRows = Math.max(Number.isFinite(state.totalRows) ? state.totalRows : 0, merged.length);
+    if (!state.hasMoreOlder) {
+      const sourceLabel = key === 'inquiries' ? '문의' : '제휴';
+      adminOperations.truncatedSources = (adminOperations.truncatedSources || []).filter((source) => source !== sourceLabel);
+    }
+  } catch (error) {
+    state.loadOlderError = `기록을 더 불러오지 못했습니다. 연결과 권한을 확인해 주세요.`;
+    console.warn('관리자 과거 문의 페이지 조회 실패:', error.message);
+  } finally {
+    state.loadingOlder = false;
+    renderAdminPage(currentAdminPage);
+  }
 }
 
 function rerenderAdminList(key) {
@@ -2728,7 +2786,8 @@ function renderAdminPage(page = currentAdminPage) {
     const inboxView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(statusItems, { query: inboxState.query, fields: ['title', 'type', 'sender', 'message', 'reply', 'status', 'id'], page: inboxState.page, pageSize: adminListPageSize });
     inboxState.page = inboxView.page;
     const statusOptions = (isInquiry ? ['전체', '미답변', '답변 완료', '완료'] : ['전체', '미확인', '검토 중', '답변 중', '완료']).map((value) => `<option value="${escapeAdminHtml(value)}" ${inboxState.status === value ? 'selected' : ''}>${escapeAdminHtml(value)}</option>`).join('');
-    content.innerHTML = `${header(isInquiry ? 'SUPPORT INBOX' : 'PARTNERSHIPS', isInquiry ? '회원 문의' : '제휴 문의', isInquiry ? '접수 내용을 확인하고 답변 진행 상태를 관리하세요.' : '협력 목적과 기대 효과를 확인하고 내부 검토 상태를 기록하세요.')}<div class="table-toolbar"><span>검색 결과 <b>${inboxView.total}</b>건 · 전체 ${items.length}건</span><input type="search" data-admin-list-search="${page}" aria-label="${isInquiry ? '회원 문의' : '제휴 문의'} 검색" placeholder="제목·분류·보낸 사람 검색" value="${escapeAdminHtml(inboxState.query)}" /><select id="inboxStatusFilter" aria-label="상태 필터">${statusOptions}</select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>접수 내용</th><th>분류</th><th>보낸 사람</th><th>접수 시각</th><th>상태·처리</th></tr></thead><tbody>${inboxView.rows.map((item) => `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>접수번호 ${escapeAdminHtml(item.id)}</small><details class="inbox-message"><summary>접수 내용${item.reply ? ' · 답변/메모 확인' : ' 보기'}</summary><p>${escapeAdminHtml(item.message || '상세 내용이 저장되지 않은 문의입니다. 추가 확인이 필요합니다.')}</p>${item.reply ? `<p class="saved-reply"><b>운영 답변·메모</b>${escapeAdminHtml(item.reply)}</p>` : ''}</details></td><td>${escapeAdminHtml(item.type)}</td><td>${escapeAdminHtml(item.sender)}</td><td>${escapeAdminHtml(item.received)}</td><td><span class="admin-status status-warn">${escapeAdminHtml(item.status)}</span><div class="row-actions"><button data-admin-action="progress-${page}" data-id="${item.id}">검토 시작</button><button data-admin-action="${isInquiry ? 'reply-inquiries' : 'note-partnerships'}" data-id="${item.id}">${isInquiry ? '답변하기' : '내부 메모'}</button><button data-admin-action="complete-${page}" data-id="${item.id}">완료 처리</button></div></td></tr>`).join('') || '<tr><td colspan="5" class="table-empty">조건에 맞는 접수가 없습니다.</td></tr>'}</tbody></table></div>${adminListPaginationMarkup(page, inboxView, isInquiry ? '회원 문의' : '제휴 문의')}`;
+    const totalSupportRows = Number.isFinite(inboxState.totalRows) ? inboxState.totalRows : items.length;
+    content.innerHTML = `${header(isInquiry ? 'SUPPORT INBOX' : 'PARTNERSHIPS', isInquiry ? '회원 문의' : '제휴 문의', isInquiry ? '접수 내용을 확인하고 답변 진행 상태를 관리하세요.' : '협력 목적과 기대 효과를 확인하고 내부 검토 상태를 기록하세요.')}<div class="table-toolbar"><span>검색 결과 <b>${inboxView.total}</b>건 · 전체 ${totalSupportRows.toLocaleString('ko-KR')}건</span><input type="search" data-admin-list-search="${page}" aria-label="${isInquiry ? '회원 문의' : '제휴 문의'} 검색" placeholder="제목·분류·보낸 사람 검색" value="${escapeAdminHtml(inboxState.query)}" /><select id="inboxStatusFilter" aria-label="상태 필터">${statusOptions}</select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>접수 내용</th><th>분류</th><th>보낸 사람</th><th>접수 시각</th><th>상태·처리</th></tr></thead><tbody>${inboxView.rows.map((item) => `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>접수번호 ${escapeAdminHtml(item.id)}</small><details class="inbox-message"><summary>접수 내용${item.reply ? ' · 답변/메모 확인' : ' 보기'}</summary><p>${escapeAdminHtml(item.message || '상세 내용이 저장되지 않은 문의입니다. 추가 확인이 필요합니다.')}</p>${item.reply ? `<p class="saved-reply"><b>운영 답변·메모</b>${escapeAdminHtml(item.reply)}</p>` : ''}</details></td><td>${escapeAdminHtml(item.type)}</td><td>${escapeAdminHtml(item.sender)}</td><td>${escapeAdminHtml(item.received)}</td><td><span class="admin-status status-warn">${escapeAdminHtml(item.status)}</span><div class="row-actions"><button data-admin-action="progress-${page}" data-id="${item.id}">검토 시작</button><button data-admin-action="${isInquiry ? 'reply-inquiries' : 'note-partnerships'}" data-id="${item.id}">${isInquiry ? '답변하기' : '내부 메모'}</button><button data-admin-action="complete-${page}" data-id="${item.id}">완료 처리</button></div></td></tr>`).join('') || '<tr><td colspan="5" class="table-empty">조건에 맞는 접수가 없습니다.</td></tr>'}</tbody></table></div>${adminListPaginationMarkup(page, inboxView, isInquiry ? '회원 문의' : '제휴 문의')}${adminListOlderMarkup(page, isInquiry ? '회원 문의' : '제휴 문의')}`;
   } else if (page === 'announcements') {
     const edit = adminOperations.announcements.find((item) => item.id === editingAnnouncementId);
     const sortedAnnouncements = [...adminOperations.announcements].sort((a,b) => new Date(b.createdAt)-new Date(a.createdAt));
@@ -3004,6 +3063,11 @@ document.querySelector('.admin-sidebar').addEventListener('click', (event) => {
   if (button) { pushAppRoute('admin', { adminPage: button.dataset.adminPage }); renderAdminPage(button.dataset.adminPage); }
 });
 document.querySelector('#adminPageContent').addEventListener('click', async (event) => {
+  const olderButton = event.target.closest('[data-admin-load-older]');
+  if (olderButton) {
+    void loadOlderSupportRecords(olderButton.dataset.adminLoadOlder);
+    return;
+  }
   const listPageButton = event.target.closest('[data-admin-list-page]');
   if (listPageButton) {
     const key = listPageButton.dataset.adminListPage;
