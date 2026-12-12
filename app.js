@@ -401,6 +401,7 @@ let currentAdminPage = 'overview';
 let activeDraftId = editorialState.pending[0]?.id || null;
 let activeReviewCategory = '전체 분야';
 let scheduledTopicQueue = [];
+let hiddenTopicsForAdmin = [];
 let adminDiscussionPosts = [];
 let memberTotalCount = 0;
 const seedAdminOperations = {
@@ -2063,21 +2064,61 @@ function renderEditorialArchives() {
 }
 
 async function managePollFromAdmin(issueId, managementAction, button) {
-  const issue = getIssueData(issueId);
+  const isHide = managementAction === 'hide';
+  const isRestore = managementAction === 'restore-hidden';
+  const isVisibilityChange = isHide || isRestore;
+  const hiddenUuid = isRestore ? issueId.replace(/^topic-/, '') : '';
+  const hiddenRecord = isRestore ? hiddenTopicsForAdmin.find((item) => item.id === hiddenUuid) : null;
+  const issue = getIssueData(issueId) || hiddenRecord;
   if (!issue || !isVerifiedAdmin) return;
   const isArchive = managementAction === 'archive';
-  const label = isArchive ? '지난 투표 보관함으로 이동' : '삭제';
-  const confirmText = isArchive
-    ? `“${issue.title}”을(를) 진행 중인 투표에서 내리고 지난 투표 보관함으로 이동할까요?`
-    : `“${issue.title}”을(를) 삭제할까요? 삭제한 안건은 사용자 화면과 검색용 사이트맵에서 내려갑니다.`;
+  const label = isHide ? '임시 숨김' : isRestore ? '공개 복구' : isArchive ? '지난 투표 보관함으로 이동' : '삭제';
+  const confirmText = isHide
+    ? `“${issue.title}” 안건을 관리자 검토를 위해 임시 숨길까요? 숨김 중에는 새 투표와 토론 작성이 막힙니다. 기존 표와 데이터는 보존되고, 검토 후 투표 기간 안에 복구할 수 있습니다.`
+    : isRestore
+      ? `“${issue.title}” 안건을 다시 공개할까요? 기존 표와 원래 마감 시각이 유지됩니다.`
+      : isArchive
+        ? `“${issue.title}”을(를) 진행 중인 투표에서 내리고 지난 투표 보관함으로 이동할까요?`
+        : `“${issue.title}”을(를) 삭제할까요? 삭제한 안건은 사용자 화면과 검색용 사이트맵에서 내려갑니다.`;
   if (!window.confirm(confirmText)) return;
-  const uuid = getPersistedTopicUuid(issueId);
+  const uuid = isRestore ? hiddenUuid : getPersistedTopicUuid(issueId);
+  if (isVisibilityChange && !uuid) { showUserActionToast('Supabase에 저장된 투표만 임시 숨김하거나 복구할 수 있습니다.'); return; }
   const originalText = button?.textContent;
-  if (button) { button.disabled = true; button.textContent = isArchive ? '이동 중…' : '삭제 중…'; }
+  if (button) { button.disabled = true; button.textContent = isHide ? '숨기는 중…' : isRestore ? '복구 중…' : isArchive ? '이동 중…' : '삭제 중…'; }
   try {
+    let managementResult = null;
     if (uuid) {
       if (!window.SISEON_TOPIC_ADMIN?.manage) throw new Error('투표 관리 API가 없습니다. content-automation.js를 최신 버전으로 배포해 주세요.');
-      await window.SISEON_TOPIC_ADMIN.manage(uuid, managementAction);
+      const note = isHide ? '운영원칙 사실 확인: 투표 선택지와 확인된 절차가 일치하는지 관리자 재검토' : isRestore ? '관리자 재검토 완료 후 공개 복구' : '';
+      managementResult = await window.SISEON_TOPIC_ADMIN.manage(uuid, managementAction, note);
+    }
+    if (isVisibilityChange) {
+      const canonicalId = `topic-${uuid}`;
+      if (isHide) {
+        delete issues[canonicalId];
+        activeIssueIds = activeIssueIds.filter((id) => id !== canonicalId);
+        hiddenTopicsForAdmin = [{...issue,id:uuid,topicUuid:uuid,status:'hidden',hiddenAt:new Date().toISOString()},...hiddenTopicsForAdmin.filter((item)=>item.id!==uuid)];
+      } else {
+        hiddenTopicsForAdmin = hiddenTopicsForAdmin.filter((item) => item.id !== uuid);
+        const forText = issue.cardFor || issue.forText || '';
+        const againstText = issue.cardAgainst || issue.againstText || '';
+        issues[canonicalId] = {...issue,id:canonicalId,topicUuid:uuid,status:'approved',cardFor:forText,cardAgainst:againstText,
+          forArguments:[['주요 논거',forText]],againstArguments:[['주요 논거',againstText]]};
+        activeIssueIds = [canonicalId,...activeIssueIds.filter((id)=>id!==canonicalId)].slice(0,30);
+      }
+      publishedTopicsPromise = null;
+      let refreshWarning = null;
+      try {
+        const topics = await loadPublishedTopics();
+        topics.forEach((item) => { issues[item.id] = item; });
+        activeIssueIds = topics.filter((item) => item.status === 'approved').map((item) => item.id).slice(0, 30);
+      } catch (error) { refreshWarning = error.message || '공개 투표 목록 새로고침에 실패했습니다.'; }
+      saveEditorialState();
+      renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
+      renderAdminPage('polls'); renderAdminDashboard();
+      if (managementResult?.refreshWarning || refreshWarning) showUserActionToast(`상태는 저장됐지만 목록 새로고침에 실패했습니다. 새로고침해 주세요. ${managementResult?.refreshWarning || refreshWarning}`);
+      else showUserActionToast(isHide ? '투표를 임시 숨겼습니다. 기존 표와 데이터는 보존됐습니다.' : '투표를 다시 공개했습니다. 기존 표와 원래 마감 시각을 유지합니다.');
+      return;
     }
     const canonicalId = uuid ? `topic-${uuid}` : issueId;
     if (uuid && canonicalId !== issueId) {
@@ -2313,11 +2354,13 @@ function renderReviewQueue() {
 window.addEventListener('siseon-topic-candidates-loaded', (event) => {
   const candidates = Array.isArray(event.detail?.candidates) ? event.detail.candidates : [];
   scheduledTopicQueue = Array.isArray(event.detail?.scheduled) ? event.detail.scheduled : [];
+  hiddenTopicsForAdmin = Array.isArray(event.detail?.hidden) ? event.detail.hidden : [];
   editorialState.pending = candidates;
   const selectedDraftStillPending = candidates.some((draft) => draft.id === activeDraftId);
   activeDraftId = selectedDraftStillPending ? activeDraftId : (candidates[0]?.id || null);
   saveEditorialState();
   if (currentAdminPage === 'reviews') renderReviewQueue();
+  if (currentAdminPage === 'polls') renderAdminPage('polls');
 });
 
 window.addEventListener('siseon-topic-candidates-error', (event) => {
@@ -2536,7 +2579,18 @@ function renderAdminPage(page = currentAdminPage) {
     renderReviewQueue();
     return;
   } else if (page === 'polls') {
-    content.innerHTML = `${header('POLL MANAGEMENT', '투표 관리', `진행 중인 안건 ${activeIssueIds.length}건 · 안건별로 보관 또는 삭제를 선택할 수 있습니다.`)}<div class="table-toolbar"><span>진행 중 <b>${activeIssueIds.length}</b>건</span><input id="pollSearch" placeholder="투표 제목 검색" aria-label="투표 검색" /></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>주제</th><th>분야</th><th>상태</th><th>출처</th><th>관리</th></tr></thead><tbody>${activeIssueIds.map((id) => { const item = issues[id]; return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>${formatPollDeadline(item)} 마감 · 진행 중</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status status-good">진행 중</span></td><td>${escapeAdminHtml(item.source)}</td><td><div class="row-actions"><button data-poll-promo-manage="${escapeAdminHtml(id)}" class="table-action">홍보 관리</button><button data-poll-management="archive" data-id="${escapeAdminHtml(id)}" class="table-action">지난 투표로 이동</button><button data-poll-management="delete" data-id="${escapeAdminHtml(id)}" class="table-action danger-action" style="color:#a74d3a;border-color:#ead1ca">삭제</button></div><button type="button" class="table-action" data-beta-tally="${escapeAdminHtml(id)}">회원·AI 집계 보기</button><div class="poll-promo-status" role="status" data-beta-tally-result></div><div class="poll-promo-status" data-promo-status="${escapeAdminHtml(id)}">홍보 상태 확인 중</div></td></tr>`; }).join('')}</tbody></table></div><p class="admin-footnote">‘지난 투표로 이동’은 공개 투표 목록에서 내리고 보관함에 남깁니다. ‘삭제’는 사용자 화면과 검색용 페이지에서 내립니다. 승인된 Supabase 안건은 서버에 저장되며, 서버 작업 시 운영 기록도 남습니다.</p>`;
+    const activePollRows = activeIssueIds.map((id) => {
+      const item = issues[id];
+      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>${formatPollDeadline(item)} 마감 · 진행 중</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status status-good">진행 중</span></td><td>${escapeAdminHtml(item.source)}</td><td><div class="row-actions"><button data-poll-promo-manage="${escapeAdminHtml(id)}" class="table-action">홍보 관리</button><button data-poll-management="hide" data-id="${escapeAdminHtml(id)}" class="table-action">임시 숨김</button><button data-poll-management="archive" data-id="${escapeAdminHtml(id)}" class="table-action">지난 투표로 이동</button><button data-poll-management="delete" data-id="${escapeAdminHtml(id)}" class="table-action danger-action" style="color:#a74d3a;border-color:#ead1ca">삭제</button></div><button type="button" class="table-action" data-beta-tally="${escapeAdminHtml(id)}">회원·AI 집계 보기</button><div class="poll-promo-status" role="status" data-beta-tally-result></div><div class="poll-promo-status" data-promo-status="${escapeAdminHtml(id)}">홍보 상태 확인 중</div></td></tr>`;
+    }).join('');
+    const hiddenPollRows = hiddenTopicsForAdmin.map((item) => {
+      const canRestore = Number.isFinite(Date.parse(item.expiresAt || '')) && Date.parse(item.expiresAt) > Date.now();
+      const action = canRestore
+        ? `<button data-poll-management="restore-hidden" data-id="topic-${escapeAdminHtml(item.id)}" class="table-action">투표 기간 중 공개 복구</button>`
+        : '<button class="table-action" disabled>투표 기간 종료 · 검토 필요</button>';
+      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>임시 숨김 · ${item.hiddenAt ? new Date(item.hiddenAt).toLocaleString('ko-KR') : '시간 확인 중'} · 기존 마감 ${item.expiresAt ? new Date(item.expiresAt).toLocaleDateString('ko-KR') : '확인 중'}</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status">${canRestore ? '관리자 검토 중' : '투표 기간 종료'}</span></td><td>${escapeAdminHtml(item.source || '출처 확인 필요')}</td><td>${action}</td></tr>`;
+    }).join('');
+    content.innerHTML = `${header('POLL MANAGEMENT', '투표 관리', `진행 중인 안건 ${activeIssueIds.length}건 · 임시 숨김은 투표와 기존 데이터를 보존하고, 숨김 동안 신규 참여를 막습니다.`)}<div class="table-toolbar"><span>진행 중 <b>${activeIssueIds.length}</b>건</span><input id="pollSearch" placeholder="투표 제목 검색" aria-label="투표 검색" /></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>주제</th><th>분야</th><th>상태</th><th>출처</th><th>관리</th></tr></thead><tbody>${activePollRows || '<tr><td colspan="5">진행 중인 투표가 없습니다.</td></tr>'}</tbody></table></div><section class="admin-card" style="margin-top:18px"><div class="admin-card-heading"><div><span class="section-kicker">HIDDEN FOR REVIEW</span><h2>임시 숨김 · 관리자 검토</h2></div><strong>${hiddenTopicsForAdmin.length}</strong></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>주제</th><th>분야</th><th>상태</th><th>출처</th><th>관리</th></tr></thead><tbody>${hiddenPollRows || '<tr><td colspan="5">임시 숨김 안건이 없습니다.</td></tr>'}</tbody></table></div><p class="admin-footnote">숨김 중에는 공개 목록과 직접 링크에서 안건을 열 수 없고 신규 투표·토론 작성이 차단됩니다. 기존 투표·토론 데이터와 원래 마감 시각은 유지됩니다. 투표 기간이 끝나면 공개 복구 대신 종료 안건으로 재검토해야 합니다.</p></section><p class="admin-footnote">‘지난 투표로 이동’은 투표를 즉시 종료하고 결과를 보관함에 공개합니다. ‘삭제’는 사용자 화면과 검색용 사이트맵에서 내립니다. 승인된 Supabase 안건의 서버 변경은 운영 기록에 남습니다.</p>`;
     window.SISEON_CONTENT_AUTOMATION?.loadContents();
   } else if (page === 'archive') {
     content.innerHTML = `${header('PAST CONVERSATIONS', '지난 투표 보관함', '종료된 투표의 결과와 토론을 확인합니다. 보관 기간이 지난 투표는 읽기 전용으로 표시됩니다.')}<div class="archive-list admin-archive-list" id="adminArchiveList"></div>`;

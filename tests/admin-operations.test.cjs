@@ -13,6 +13,8 @@ const suspensionExpiryMigrationPath = path.resolve(__dirname, '..', 'supabase/mi
 const suspensionExpiryMigration = require('node:fs').existsSync(suspensionExpiryMigrationPath) ? readFileSync(suspensionExpiryMigrationPath, 'utf8') : '';
 const memberModerationMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212020637_admin_moderate_member.sql');
 const memberModerationMigration = require('node:fs').existsSync(memberModerationMigrationPath) ? readFileSync(memberModerationMigrationPath, 'utf8') : '';
+const reversibleTopicMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212051034_reversible_topic_moderation.sql');
+const reversibleTopicMigration = require('node:fs').existsSync(reversibleTopicMigrationPath) ? readFileSync(reversibleTopicMigrationPath, 'utf8') : '';
 const suspensionExpiryPreflightPath = path.resolve(__dirname, '..', 'docs/operations/admin-migrations-readonly-preflight-2026-12-12.sql');
 const suspensionExpiryPreflight = require('node:fs').existsSync(suspensionExpiryPreflightPath) ? readFileSync(suspensionExpiryPreflightPath, 'utf8') : '';
 
@@ -201,9 +203,9 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 });
 
 test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=admin-groq-first-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=reversible-topic-hide-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
-  assert.match(indexHtml, /app\.js\?v=member-suspension-expiry-20261212/);
+  assert.match(indexHtml, /app\.js\?v=reversible-topic-hide-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -369,6 +371,23 @@ test('announcement RLS migration preserves public reads and separates admin writ
   assert.doesNotMatch(sql, /create policy[^;]*for select/i);
 });
 
+test('temporary topic hiding preserves data, blocks member access, and supports audited restoration', () => {
+  assert.match(reversibleTopicMigration, /add column if not exists hidden_at timestamptz/i);
+  assert.match(reversibleTopicMigration, /'archived',\s*'hidden'/i);
+  assert.match(reversibleTopicMigration, /function public\.admin_set_topic_visibility/i);
+  assert.match(reversibleTopicMigration, /where t\.id=p_topic_id for update/i);
+  assert.match(reversibleTopicMigration, /update public\.topic_candidates set status='hidden',hidden_at=v_now/i);
+  assert.match(reversibleTopicMigration, /set status='approved',hidden_at=null/i);
+  assert.match(reversibleTopicMigration, /insert into public\.content_audit/i);
+  assert.match(reversibleTopicMigration, /revoke all on function public\.admin_set_topic_visibility[\s\S]*?from public, anon, authenticated/i);
+  assert.match(reversibleTopicMigration, /grant execute on function public\.admin_set_topic_visibility[\s\S]*?to service_role/i);
+  assert.match(reversibleTopicMigration, /public\.is_topic_hidden\(p_topic_id\)/);
+  assert.match(reversibleTopicMigration, /not public\.is_topic_hidden\(topic_id\)/);
+  assert.match(reversibleTopicMigration, /old\.status is distinct from 'hidden'/);
+  assert.match(app, /임시 숨김 · 관리자 검토/);
+  assert.match(app, /투표 기간 중 공개 복구/);
+});
+
 test('all admin post moderation uses one RPC for post and audit changes', () => {
   const handler = app.match(/async function handleAdminAction\(action, id\) \{[\s\S]*?\n\}/)?.[0] || '';
   const branch = handler.match(/else if \(\['hide-post', 'delete-post', 'restore-post', 'dismiss-report'\]\.includes\(action\)\) \{[\s\S]*?(?=\n  \} else if \(action\.startsWith\()/)?.[0] || '';
@@ -459,5 +478,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=member-suspension-expiry-20261212/);
+  assert.match(indexHtml, /app\.js\?v=reversible-topic-hide-20261212/);
 });

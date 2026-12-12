@@ -376,11 +376,12 @@ async function init() {
     }, { signal: (window.SISEON_CLEAR_TOPICS_LISTENER = new AbortController()).signal });
     window.SISEON_TOPIC_ADMIN = {
       async list() {
-        const { candidates, scheduled, guidelines } = await call('topics-list');
+        const { candidates, scheduled, hidden, guidelines } = await call('topics-list');
         const guidelineView = document.querySelector('#topicGuidelinesText');
         if (guidelineView) guidelineView.textContent = guidelines?.text ? `적용 버전: ${guidelines.version}\n\n${guidelines.text}` : '서버에 새 작성 지침이 아직 배포되지 않았습니다. content-admin 함수를 업데이트해 주세요.';
         const mapped = (candidates || []).map(topicDraftFromRow);
-        window.dispatchEvent(new CustomEvent('siseon-topic-candidates-loaded', { detail: { candidates: mapped, scheduled: scheduled || [] } }));
+        const hiddenMapped = (hidden || []).map((row) => ({...topicDraftFromRow(row),status:'hidden',publishedAt:row.published_at,expiresAt:row.expires_at,hiddenAt:row.hidden_at}));
+        window.dispatchEvent(new CustomEvent('siseon-topic-candidates-loaded', { detail: { candidates: mapped, scheduled: scheduled || [], hidden: hiddenMapped } }));
         return mapped;
       },
       async discover(keyword, topicField, mode) { return call('topics-discover', { keyword, topicField, mode }); },
@@ -416,8 +417,11 @@ async function init() {
         await this.list();
         return result;
       },
-      async manage(id, managementAction) {
-        return call('topics-manage', { id, managementAction });
+      async manage(id, managementAction, note = '') {
+        const result = await call('topics-manage', { id, managementAction, note });
+        try { await this.list(); }
+        catch (error) { result.refreshWarning = error.message || '관리자 목록 새로고침에 실패했습니다.'; }
+        return result;
       }
     };
     supabase.auth.onAuthStateChange((event, session) => {
