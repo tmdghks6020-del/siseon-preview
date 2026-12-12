@@ -307,7 +307,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=admin-support-history-cursor-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-review-search-pagination-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -388,6 +388,20 @@ test('editorial queue history is not shadow-saved as operational state', () => {
   assert.match(app, /siseon-topic-candidates-loaded/);
   assert.match(app, /adminOperations\.audit=\[[\s\S]*?contentAudit\.map/);
   assert.match(app, /editorialState\.history/);
+});
+
+test('AI review candidates support paged search without replacing unsaved editor fields', () => {
+  const review = app.slice(app.indexOf('function renderReviewQueue()'), app.indexOf("window.addEventListener('siseon-topic-candidates-loaded'"));
+  assert.match(indexHtml, /id="reviewQueueSearch"/);
+  assert.match(indexHtml, /id="reviewQueuePagination"/);
+  assert.match(app, /const reviewQueuePageSize = 10/);
+  assert.match(review, /draft\.facts[\s\S]*?draft\.voteOptions/);
+  assert.match(review, /matchingDrafts\.slice\(\(reviewQueuePage - 1\) \* reviewQueuePageSize, reviewQueuePage \* reviewQueuePageSize\)/);
+  assert.match(review, /editorialState\.pending\.find\(\(item\) => item\.id === activeDraftId\)/);
+  assert.match(review, /rerenderReviewQueuePreservingEditor/);
+  assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
+  assert.match(app, /data-review-queue-page/);
+  assert.match(indexHtml, /app\.js\?v=admin-review-search-pagination-20261212/);
 });
 
 test('audit view queries both server audit sources and keeps errors separate from empty results', () => {
@@ -610,5 +624,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-support-history-cursor-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-review-search-pagination-20261212/);
 });

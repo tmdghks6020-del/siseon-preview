@@ -400,6 +400,8 @@ let activeIssueIds = Array.isArray(editorialState.activeIssueIds)
 let currentAdminPage = 'overview';
 let activeDraftId = editorialState.pending[0]?.id || null;
 let activeReviewCategory = '전체 분야';
+let reviewQueuePage = 1;
+const reviewQueuePageSize = 10;
 let scheduledTopicQueue = [];
 let hiddenTopicsForAdmin = [];
 let adminDiscussionPosts = [];
@@ -2383,14 +2385,29 @@ function safeHttpsUrl(value) {
 function renderReviewQueue() {
   const queue = document.querySelector('#reviewQueueList');
   const categoryFilter = document.querySelector('#reviewCategoryFilter');
+  const searchQuery = document.querySelector('#reviewQueueSearch')?.value.trim().toLocaleLowerCase('ko-KR') || '';
   const categories = [...new Set(editorialState.pending.map((draft) => draft.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   categoryFilter.innerHTML = ['전체 분야', ...categories].map((category) => `<option value="${escapeAdminHtml(category)}">${escapeAdminHtml(category)}</option>`).join('');
   if (activeReviewCategory !== '전체 분야' && !categories.includes(activeReviewCategory)) activeReviewCategory = '전체 분야';
   categoryFilter.value = activeReviewCategory;
-  const visibleDrafts = editorialState.pending.filter((draft) => activeReviewCategory === '전체 분야' || draft.category === activeReviewCategory);
+  const categoryDrafts = editorialState.pending.filter((draft) => activeReviewCategory === '전체 분야' || draft.category === activeReviewCategory);
+  const matchingDrafts = categoryDrafts.filter((draft) => {
+    if (!searchQuery) return true;
+    const fields = [draft.title, draft.category, draft.intro, draft.rationale, draft.forText, draft.againstText,
+      ...(Array.isArray(draft.facts) ? draft.facts : []), ...(Array.isArray(draft.voteOptions) ? draft.voteOptions : [])];
+    return fields.some((value) => String(value || '').toLocaleLowerCase('ko-KR').includes(searchQuery));
+  });
+  const pageCount = Math.max(1, Math.ceil(matchingDrafts.length / reviewQueuePageSize));
+  reviewQueuePage = Math.max(1, Math.min(reviewQueuePage, pageCount));
+  const visibleDrafts = matchingDrafts.slice((reviewQueuePage - 1) * reviewQueuePageSize, reviewQueuePage * reviewQueuePageSize);
   document.querySelector('#pendingCount').textContent = String(editorialState.pending.length);
   document.querySelector('#navPendingCount').textContent = String(editorialState.pending.length);
-  if (!visibleDrafts.some((draft) => draft.id === activeDraftId)) activeDraftId = visibleDrafts[0]?.id || null;
+  if (!categoryDrafts.some((draft) => draft.id === activeDraftId)) activeDraftId = categoryDrafts[0]?.id || null;
+  const resultCount = document.querySelector('#reviewQueueResultCount');
+  const selectedDraft = editorialState.pending.find((draft) => draft.id === activeDraftId);
+  if (resultCount) resultCount.textContent = `검색 결과 ${matchingDrafts.length}건 · 전체 대기 ${editorialState.pending.length}건${selectedDraft ? ` · 편집 중: ${selectedDraft.title}` : ''}`;
+  const pagination = document.querySelector('#reviewQueuePagination');
+  if (pagination) pagination.innerHTML = `<span>페이지 ${reviewQueuePage} / ${pageCount}</span><div><button type="button" data-review-queue-page="${reviewQueuePage - 1}" ${reviewQueuePage <= 1 ? 'disabled' : ''}>이전</button><button type="button" data-review-queue-page="${reviewQueuePage + 1}" ${reviewQueuePage >= pageCount ? 'disabled' : ''}>다음</button></div>`;
   const pendingMarkup = visibleDrafts.map((draft) => {
     const batch = draft.batchId ? editorialState.pending.filter((item) => item.batchId === draft.batchId) : [];
     const batchPosition = batch.findIndex((item) => item.id === draft.id) + 1;
@@ -2401,10 +2418,10 @@ function renderReviewQueue() {
     const guidelineNote = draft.dataSignals?.guidelineVersion ? `<small>작성 지침 · ${escapeAdminHtml(draft.dataSignals.guidelineVersion)}</small>` : '<small>새 작성 지침 적용 전 후보</small>';
     const bingEvidence = `${guidelineNote}${reviewNote ? `<details><summary>AI 편집 검토 의견</summary><p style="white-space:pre-wrap">${escapeAdminHtml(reviewNote)}</p></details>` : ''}`;
     return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} · 운영자 검토 필요</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<details><summary>편집 정보</summary>${selectedField}${recency}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? '검토 중' : '검토하기'} <span>→</span></button></article>`;
-  }).join('') || `<div class="empty-draft">${editorialState.pending.length ? '선택한 분야의 검토 대기 안건이 없습니다.' : '검토 대기 안건이 없습니다.'}</div>`;
+  }).join('') || `<div class="empty-draft">${matchingDrafts.length ? '이 페이지에 표시할 후보가 없습니다.' : searchQuery ? '검색 조건에 맞는 검토 후보가 없습니다.' : categoryDrafts.length ? '선택한 분야의 검토 대기 안건이 없습니다.' : '검토 대기 안건이 없습니다.'}</div>`;
   const scheduledMarkup = scheduledTopicQueue.length ? `<section class="scheduled-topic-queue"><h3>예약 공개 안건 ${scheduledTopicQueue.length}건</h3>${scheduledTopicQueue.map((topic) => `<article><strong>${escapeAdminHtml(topic.title)}</strong><span>${escapeAdminHtml(topic.category)} · ${new Date(topic.scheduled_for).toLocaleString('ko-KR')} 공개 예정</span></article>`).join('')}</section>` : '';
   queue.innerHTML = `${pendingMarkup}${scheduledMarkup}`;
-  const draft = visibleDrafts.find((item) => item.id === activeDraftId);
+  const draft = editorialState.pending.find((item) => item.id === activeDraftId) || categoryDrafts[0] || null;
   if (draft && activeDraftId !== draft.id) activeDraftId = draft.id;
   document.querySelector('#adminReviewWorkflow').classList.toggle('hidden', currentAdminPage !== 'reviews');
   document.querySelector('#adminPageContent').classList.toggle('hidden', currentAdminPage === 'reviews');
@@ -2421,6 +2438,20 @@ function renderReviewQueue() {
     updateAdminPreview();
   }
   renderEditorialHistory();
+}
+
+function rerenderReviewQueuePreservingEditor() {
+  const controls = [...editorialForm.elements].filter((element) => ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName));
+  const snapshot = controls.map((element) => ({ value: element.value, checked: element.type === 'checkbox' ? element.checked : undefined }));
+  renderReviewQueue();
+  const nextControls = [...editorialForm.elements].filter((element) => ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName));
+  snapshot.forEach((saved, index) => {
+    const element = nextControls[index];
+    if (!element) return;
+    element.value = saved.value;
+    if (saved.checked !== undefined) element.checked = saved.checked;
+  });
+  updateAdminPreview();
 }
 
 window.addEventListener('siseon-topic-candidates-loaded', (event) => {
@@ -3325,8 +3356,19 @@ document.querySelector('#reviewQueueList').addEventListener('click', (event) => 
   activeDraftId = draftButton.dataset.reviewDraft;
   renderAdminPage('reviews');
 });
+document.querySelector('#reviewQueueSearch').addEventListener('input', () => {
+  reviewQueuePage = 1;
+  if (currentAdminPage === 'reviews') rerenderReviewQueuePreservingEditor();
+});
+document.querySelector('#reviewQueuePagination').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-review-queue-page]');
+  if (!button || button.disabled) return;
+  reviewQueuePage = Number(button.dataset.reviewQueuePage) || 1;
+  if (currentAdminPage === 'reviews') rerenderReviewQueuePreservingEditor();
+});
 document.querySelector('#reviewCategoryFilter').addEventListener('change', (event) => {
   activeReviewCategory = event.target.value || '전체 분야';
+  reviewQueuePage = 1;
   const matchingDraft = editorialState.pending.find((draft) => activeReviewCategory === '전체 분야' || draft.category === activeReviewCategory);
   activeDraftId = matchingDraft?.id || null;
   renderAdminPage('reviews');
