@@ -497,11 +497,12 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - primary key 없음 1건은 `private.withdrawal_secret`이다. 운영 migration source상 32-byte secret 단일행을 bootstrap하며, 운영 집계에서도 1행만 확인했다. 테이블·secret 값은 열지 않았다. anon/authenticated의 private schema USAGE와 테이블 SELECT 권한은 모두 false이고 RLS도 비활성이다. private schema가 역할에 노출되지 않는 권한 구성이어서 현재 관리자/API 경계의 노출로 보이지는 않지만, 단일행 불변성 제약은 없다. 성능 INFO만으로 운영 migration을 추가하지 않았으며 별도 schema 보강은 변경 영향·롤백 검토와 승인이 필요하다.
 - leaked-password protection은 기존 기록과 같이 Supabase Free plan 제한 때문에 켤 수 없는 운영 보안 선택 사항이다. 요금제 전환 또는 Auth 정책 변경은 하지 않았다.
 
-## 운영·저장소 migration lineage 차이 — staging 계획 제한 — 2026-12-12
+## 운영·저장소 migration lineage 차이 — staging 계획 제한 — 2026-12-12 06:28 UTC 재대조
 
-- 2026-12-12 재조회에서 Supabase production migration history는 적용 항목 39개, `origin/main`의 `supabase/migrations`에는 36개 파일이었다. 33개는 이름이 일치하며, 그중 9개는 migration version이 서로 다르다. production history에만 있는 migration은 `restore_public_announcement_read_access`, `admin_daily_site_traffic`, `protect_member_suggestion_candidates`, `suppress_source_collection_workflows`, `daily_visit_referrer_details`, `beta_bots_react_and_comment_on_peer_posts` 6개다. 로컬에만 있는 것은 초기 `poll_management_actions`, `topic_lifecycle`, `site_data_rls` 3개다. 대상 DB schema는 개인정보 없이 catalog·history만 대조했다. 현재 작업 트리에는 아래 공지 RPC draft migration 두 개가 추가됐으며 production에는 적용하지 않았다.
-- 따라서 새 Supabase branch가 `main`의 로컬 migration 파일을 재실행하는 방식이라면, version 충돌·중복 DDL·production과 다른 schema 가능성이 있어 현재 상태 그대로는 안전한 fixture 환경으로 간주할 수 없다. 이 turn에서는 branch 가격만 문의했으며 생성 요청은 하지 않았다. 별도 staging 생성 전에 migration baseline/reconciliation과 재현 가능한 schema 초기화 절차를 먼저 마련해야 한다.
-- 실제 CRUD 검증은 계속 운영에서 쓰기 없이 제한한다. 작업 복구 후 production history 전체와 로컬 파일의 각 차이를 source별로 분류하고, 어떤 경우에도 운영 migration을 다시 적용하거나 기존 history를 임의 수정하지 않는다.
+- 현재 Supabase production migration history는 42개, `origin/main`의 tracked `supabase/migrations` 파일은 39개다. 같은 이름 33개 중 9개는 version이 서로 다르다. production에만 있는 6개는 `restore_public_announcement_read_access`, `admin_daily_site_traffic`, `protect_member_suggestion_candidates`, `suppress_source_collection_workflows`, `daily_visit_referrer_details`, `beta_bots_react_and_comment_on_peer_posts`; 저장소에만 있는 3개는 초기 `poll_management_actions`, `topic_lifecycle`, `site_data_rls`다.
+- 앞서 개수에 포함되지 않았던 `admin_manage_announcement`, `atomic_topic_lifecycle_actions`, `lock_announcement_writes_to_rpc` 세 migration은 로컬 파일과 production history가 각각 같은 version/name으로 정렬되어 있다. 따라서 이 세 변경은 기존 차이를 만들지 않았고, 6/3/9의 lineage 불일치는 여전히 남아 있다.
+- 저장소와 `D:\gpt\supabase`에서 검색한 결과 production 전용 6개 migration의 SQL 원본은 발견하지 못했다. 동일 이름 9개의 SQL 본문도 production 적용본과 직접 비교되지 않았다. 이 상태에서 새 Supabase branch에 로컬 migration을 그대로 재적용하면 version mismatch·중복 DDL·production과 다른 schema가 생길 수 있으므로 안전한 fixture로 보지 않는다.
+- staging 생성 전에는 production-only migration 원본 복구, 9개 version mismatch의 본문/효과 비교, local-only 세 초기 migration이 현재 schema에 미치는 영향 분류, 재현 가능한 baseline/초기화 절차가 필요하다. production migration history를 임의 수정하거나 운영 migration을 재실행하지 않는다. 실제 관리자 CRUD는 이 lineage와 테스트 환경이 정리될 때까지 운영 쓰기 없이 제한한다.
 
 ## 과거 자동 승인 공개 안건의 출처·질문 검토 — 2026-12-12
 
@@ -558,3 +559,12 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - **적용:** `20261212055350_atomic_topic_lifecycle_actions.sql`의 `admin_manage_topic_lifecycle` RPC에 거절·즉시 공개·보관·삭제·만료 보관·예약 공개와 감사 insert를 단일 트랜잭션으로 묶었다. 동일 행 잠금, 관리자 actor 확인, service_role 전용 실행 권한과 경쟁하는 예약 공개용 advisory lock을 포함한다. `content-admin` route와 scheduler가 이 RPC를 사용한다. 예약 승인(`admin_approve_topic`)과 이미 적용된 임시 숨김/복구 RPC는 기존 원자 경로를 유지한다.
 - **검증:** migration은 운영 기록 `20261212055350`으로 적용됐고, `content-admin` v113에서 ACTIVE임을 확인했다. Edge 공개 조회는 HTTP 200·22건, 무인증 관리자 목록은 403이다. Node 22.24.0 회귀 테스트 70/70과 JS 구문 검사, `git diff --check`가 통과했다. Pages Actions run `48940622618` 성공 후 홈페이지와 새 cache asset이 HTTP 200이다. 실제 관리자 성공 동작과 예약 만료 처리는 운영 데이터를 바꾸므로 실행하지 않았다.
 - 사용자가 70000·70200·70100 적용을 각각 승인했다. 마지막 70100은 Supabase 기록 version `20261212061920`으로 적용됐다. 적용 후 anon/authenticated는 공지 SELECT만 가능하고 직접 INSERT/UPDATE/DELETE는 불가함을 확인했다. `admin_manage_announcement`는 authenticated 실행 가능, anon 실행 불가다. 공지 행을 실제로 변경하는 성공-path/browser test는 수행하지 않았다.
+
+## 공지 권한 적용 후 운영 상태 재확인 — 2026-12-12 06:28 UTC
+
+- 현재 운영 프로젝트 `siseon`은 `ACTIVE_HEALTHY`다. Edge Functions는 `content-admin` v113, `beta-bot-runner` v15, `publish-scheduled` v16 모두 ACTIVE다. migration history에서 `20261212061920_lock_announcement_writes_to_rpc`를 다시 확인했다.
+- 운영 catalog 권한 재조회 결과 anon과 authenticated 모두 공지 SELECT는 가능하고 INSERT/UPDATE/DELETE는 불가능하다. `admin_manage_announcement(text, uuid, timestamptz, text, text, text, text, boolean)`는 authenticated만 EXECUTE 가능하고 anon 실행은 거부된다. 함수 본문은 `auth.uid()`와 `is_siseon_admin()`을 모두 확인한다. 기존 공지 행은 열거나 변경하지 않았다.
+- Security Advisor 재조회는 anon 실행 SECURITY DEFINER 14건, authenticated 실행 SECURITY DEFINER 31건, public schema의 `pg_net` 1건, leaked-password protection 비활성 1건을 표시했다. 이전 04:37 UTC 기록의 authenticated 29건에서 현재 31건으로 늘었으며, 증분 전체의 원인은 이번 조회만으로 대조되지 않아 별도 추적이 남는다. Advisor 경고 수는 그 자체로 권한 우회 증거가 아니다.
+- 관리자 이름을 가진 주요 SECURITY DEFINER 함수의 현재 catalog 본문을 읽기 전용 대조했다. `admin_beta_poll_breakdown`, `admin_today_site_visits`, `admin_today_site_visit_details`, `admin_manage_announcement`는 관리자 확인을 포함한다. 서비스 전용 RPC는 사용자 전달 actor가 admin인지 확인하는 경로를 포함한다. 데이터 쓰기 테스트는 하지 않았다.
+- 관리자 브라우저 세션을 다시 읽기 전용 확인하려 했으나 Chrome 창 활성화가 실패했다. 브라우저 입력은 더 하지 않았고 기존 사용자 YouTube 탭은 건드리지 않았다. 따라서 이번 확인은 DB 권한·함수 catalog 검증이며 관리자 CRUD 성공 경로의 브라우저 검증은 계속 미완료다.
+- 이번 운영 상태와 migration 비교 내용은 보고서에 반영해 local commit `Refresh Siseon admin operations audit`로 기록했다. `git push origin main`을 두 번 시도했으나 둘 다 `Could not resolve host: github.com`으로 실패했고 GitHub Actions도 시작되지 않았다. 보고서 커밋은 현재 로컬 `main`에만 있으며 기존 미추적 `LAUNCH-REVIEW.md`와 `supabase/.temp/`는 건드리지 않았다.
