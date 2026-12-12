@@ -729,3 +729,4 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 백업 runbook [`backup-restore-readiness-2026-12-12.md`](backup-restore-readiness-2026-12-12.md)를 추가했다. Supabase CLI 기본 schema-only 동작, `--data-only`와 `--role-only` 분리, Auth/Storage/extension/Storage binary/Edge secrets 제외와 migration drift를 명시했다. 백업·restore는 실행하지 않았다.
 - Supabase CLI가 이 실행 환경에 없어 명령 검증 및 실제 logical dump를 할 수 없었다. Free 유지 시 backup destination, 암호화, 주기/보존, owner, RPO/RTO 결정이 필요하다. Pro 일일 backup 또는 PITR은 비용이 수반되어 동의 전 변경하지 않는다.
 - 공식 backup/CLI/Storage 문서는 runbook에 연결했다. 현재 준비도는 미완료이며, 복구 rehearsal 증거는 없다.
+- Storage 메타데이터는 bucket 1개·object 138개·합산 약 25.1 MiB임을 aggregate로 확인했다. 파일명·경로·내용은 열지 않았다. 따라서 DB export만으로는 실제 현재 파일이 백업되지 않으며 별도 Storage copy 단계가 필요하다.

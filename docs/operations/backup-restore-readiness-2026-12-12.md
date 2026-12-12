@@ -6,6 +6,7 @@
 - Supabase 공식 문서 기준 Free 플랜에는 자동 일일 백업과 PITR이 없다. Supabase는 Free 프로젝트에 CLI export와 off-site backup을 권한다. [Database Backups](https://supabase.com/docs/guides/platform/backups), [Free plan backups FAQ](https://supabase.com/kb/faqs/platform/free-plan-backups)
 - CLI의 기본 `supabase db dump`는 스키마만 내보내며 데이터와 custom roles는 포함하지 않는다. `--data-only`, `--role-only`는 각각 별도 실행해야 한다. managed `auth`/`storage` 및 extension schemas는 기본 dump에서 제외된다. Storage 파일 본문은 DB 백업에 없고, Storage API 또는 S3-compatible 경로로 별도 복사해야 한다. [CLI db dump](https://supabase.com/docs/reference/cli/supabase-db-dump), [Storage download](https://supabase.com/docs/guides/storage/management/download-objects)
 - production migration history에는 현재 checkout에서 찾지 못하는 오래된 버전이 존재한다. 따라서 migration을 새 프로젝트에 순서대로 적용하는 것만으로 production 전체 스키마를 복원한다고 가정하면 안 된다. Auth/Storage schema customization, database configuration, Edge Function secrets, OAuth/Meta 설정, Vault secrets와 Storage objects도 별도 inventory/복구 대상이다. [Backup and Restore using the CLI](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore)
+- Storage metadata의 aggregate만 조회한 결과 현재 bucket 1개, object 138개, 파일 크기 합계 26,301,158 bytes(약 25.1 MiB)다. bucket 이름, 경로, 파일 내용은 읽지 않았다. Storage object backup은 실제로 필요한 데이터다.
 - 이번 턴에는 운영 dump, Storage 다운로드, 새 project 생성, restore, PITR/plan 변경을 실행하지 않았다. 백업 목적지와 암호화·보존 선택이 정해지지 않았고, dump에는 회원·운영 데이터가 들어갈 수 있다.
 
 ## 선택지와 권장안
