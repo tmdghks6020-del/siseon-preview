@@ -526,7 +526,7 @@ test('issue post read RLS optimization preserves visibility rules and caches aut
 });
 
 test('legacy visit detail RPC is revoked while anonymous aggregate tracking remains in use', () => {
-  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212082400_revoke_legacy_visit_detail_rpc.sql'), 'utf8');
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212082510_revoke_legacy_visit_detail_rpc.sql'), 'utf8');
   const app = readFileSync(path.resolve(__dirname, '../app.js'), 'utf8');
   assert.match(sql, /revoke execute on function public\.record_site_visit_detail\(uuid,\s*text,\s*text\)\s+from public, anon, authenticated/i);
   assert.doesNotMatch(sql, /grant execute/i);
