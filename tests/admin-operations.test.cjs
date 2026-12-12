@@ -138,6 +138,14 @@ test('member, report, and contact queues expose search and page navigation', () 
   assert.match(app, /item\.answeredAt \? '답변 완료' : '미답변'/);
 });
 
+test('announcements, suggestions, discussions, and audit lists paginate without discarding an announcement draft', () => {
+  for (const page of ['announcements', 'topic-suggestions', 'discussion-management', 'open-talk', 'audit']) {
+    assert.match(app, new RegExp(`adminListSearchMarkup\\('${page}'`));
+  }
+  assert.match(app, /key === 'announcements' \? document\.querySelector\('#announcementEditor'\)/);
+  assert.match(app, /savedFormState/);
+});
+
 test('AI integration summary separates runtime enablement from connection test status', () => {
   const summary = summarizeIntegrationStates([
     { provider: 'openrouter', enabled: true, status: 'error' },
@@ -277,7 +285,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=admin-list-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-list-search-all-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -307,7 +315,8 @@ test('discussion management awaits Supabase before changing local status', () =>
 test('member moderation and role changes verify a returned row', () => {
   assert.match(app, /memberQuery\.select\('user_id,nickname,status,suspended_until,trust_level,created_at',\{count:'exact'\}\)/);
   assert.match(app, /memberTotalCount=queries\[0\]\.count \?\? members\.length/);
-  assert.match(app, /id="memberStatusFilter"><option>전체<\/option><option>정상<\/option><option>주의<\/option><option>7일 정지<\/option><option>정지 기간 만료<\/option><option>정지\(기한 미설정\)<\/option><option>탈퇴<\/option>/);
+  assert.match(app, /const memberStatuses = \['전체', '정상', '주의', '7일 정지', '정지 기간 만료', '정지\(기한 미설정\)', '탈퇴'\]/);
+  assert.match(app, /adminListViews\.members\.status === status \? 'selected'/);
   assert.match(app, /\['주의','7일 정지','정지\(기한 미설정\)'\]\.includes\(m\.status\)/);
 });
 
@@ -568,5 +577,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-list-pagination-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-list-search-all-20261212/);
 });
