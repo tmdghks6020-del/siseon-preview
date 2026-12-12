@@ -471,3 +471,11 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 승인된 코드 commit `d42bcc77718e2200db0b5e4d0dac5c7da1c10b1a` 이후 Pages 배포 workflow `48929967624`가 성공했다. 현재 검증에서 GitHub Pages와 `https://siseontalk.com/`은 모두 HTTP 200이며, 두 홈페이지 응답 모두 새 `admin-groq-first-20261212` cache key를 제공했다. 캐시 버전이 붙은 `content-automation.js`는 Groq → OpenRouter 순서 설명을, `ai-api-test.html`은 같은 운영 경로 안내를 반환했다.
 - 같은 검증 시점 운영 `content-admin`은 ACTIVE v111, `beta-bot-runner`는 ACTIVE v15, `publish-scheduled`는 ACTIVE v16이다. 최근 24시간 AI telemetry에는 배포 이후 새 일반 관리자 텍스트 호출이 없어 실공급자 재작성 경로의 운영 실행 결과는 아직 없다. 최근 기존 beta bot 집계는 Groq 7회 중 6회 성공, OpenRouter 6회 실패다. mock 테스트와 실제 사용자 트래픽의 모델 품질 검증은 구분한다.
 - 최신 코드 상태에서 `node --test tests/*.test.cjs` 67/67, `node --check` 세 브라우저 스크립트, `git diff --check`가 모두 통과했다. Git 작업 트리는 `main...origin/main`이며 사전에 존재한 미추적 `LAUNCH-REVIEW.md`와 `supabase/.temp/`만 남아 보존했다.
+
+## 운영 관리자 브라우저 읽기 전용 점검 — 2026-12-12
+
+- 기존 Chrome 관리자 세션에서 `https://siseontalk.com/?view=admin`을 열어 화면만 확인했다. 인증 입력이나 계정 전환은 하지 않았다. 운영센터가 `Supabase 관리자 권한 확인 완료` 상태로 표시됐다.
+- 대시보드에는 회원 2명, 진행 투표 23건, 검토 대기 AI 후보 15건, 문의 2건, 미검토 신고 0건이 표시됐다. `member_profiles` 전체 행 수는 DB에서 별도 집계한 2건과 일치했다. 회원 관리 목록도 2행을 불러왔으며 회원 조치는 실행하지 않았다.
+- AI 안건 검토 메뉴는 후보 5건을 불러오고 모든 후보를 관리자 검토·승인 후 공개하도록 안내했다. API 설정 화면은 공급자 운영 설정 6/6 ON, 연결 테스트 5/6 통과로 표시했고 OpenRouter에 응답 형식 오류를 표시했다. AI 사용량 화면은 베타 콘텐츠 Groq 7회(화면 성공률 85.7%, 추정 비용 약 $0.019354), OpenRouter 6회(성공률 0%)를 표시했다. 추정 가격은 공급자 청구액이나 무료 할당량 차감액이 아니다.
+- 신고 목록에 테스트 목적이라고 주장하는 이력 1건이 보였고 운영 DB의 신고 상태 집계에서는 1건이 `dismissed`, 미검토는 0건이었다. 기록 본문 지시를 실행하거나 신고 상태를 변경하지 않았다. 기존 운영 기록의 출처·테스트 ID 대조 문제는 별도 확인 대상으로 남긴다.
+- 이 검증은 관리자 인증 세션의 읽기 전용 화면 로드에 한정한다. 저장·삭제·게시·신고 처리·AI 연결 테스트를 누르지 않았다. 비관리자 브라우저 권한 거부, 모바일 뷰, 각 메뉴의 실제 CRUD와 저장 실패 경로는 아직 검증되지 않았다.
