@@ -1297,7 +1297,7 @@ function mapPublishedTopic(row) {
   const id = `topic-${row.id}`;
   return { id, aiPerspectives:row.ai_perspectives === true, voteOptions:row.vote_options || ['찬성','반대','판단 보류'], isHypothetical:row.is_hypothetical, generationMode:row.generation_mode, category: row.category, title: row.title, intro: row.intro, facts: row.facts || [], source: row.source, sourceUrl: row.source_url,
     forArguments: [['주요 논거', row.for_text]], againstArguments: [['주요 논거', row.against_text]], cardFor: row.for_text, cardAgainst: row.against_text,
-    demoResults: [0, 0, 0], samplePosts: [], publishedAt: row.published_at || row.decided_at, archiveCursorPublishedAt: row.published_at, expiresAt: row.expires_at, topicUuid: row.id, status: row.status, archivedAt: row.archived_at };
+    demoResults: [0, 0, 0], samplePosts: [], publishedAt: row.published_at || row.decided_at, archiveCursorAt: row.archived_at, expiresAt: row.expires_at, topicUuid: row.id, status: row.status, archivedAt: row.archived_at };
 }
 function loadPublishedTopics({ retry = false } = {}) {
   if (retry) { publishedTopicsPromise = null; publishedArchiveTopics = []; publishedArchiveHasMore = false; archivePageError = false; }
@@ -1327,7 +1327,7 @@ function loadPublishedTopics({ retry = false } = {}) {
 async function loadMoreArchivedTopics() {
   if (!publishedArchiveHasMore || archivePageLoading) return;
   const last = publishedArchiveTopics.at(-1);
-  if (!last?.topicUuid || !last?.archiveCursorPublishedAt) {
+  if (!last?.topicUuid || !last?.archiveCursorAt) {
     archivePageError = true;
     renderEditorialArchives();
     return;
@@ -1340,7 +1340,7 @@ async function loadMoreArchivedTopics() {
     if (!config?.url || !config?.publishableKey) throw new Error('archive configuration unavailable');
     const response = await fetch(`${config.url.replace(/\/$/, '')}/functions/v1/content-admin`, {
       method: 'POST', headers: { apikey: config.publishableKey, 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'topics-public', archive_page: true, archive_cursor: { published_at: last.archiveCursorPublishedAt, id: last.topicUuid } })
+      body: JSON.stringify({ action: 'topics-public', archive_page: true, archive_cursor: { archived_at: last.archiveCursorAt, id: last.topicUuid } })
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const { topics = [], has_more_archived: hasMoreArchived = false } = await response.json();

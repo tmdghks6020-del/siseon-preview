@@ -576,3 +576,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - `content-admin` Edge Function v114가 ACTIVE로 배포됐다. 공개 API 읽기 확인은 일반 목록 HTTP 성공, 공개 안건 22건, 아카이브 `has_more_archived=false`였다. 페이지 조회도 성공해 0건과 `has_more_archived=false`를 반환했다. 현재 운영 아카이브 행이 없으므로 실제 50행 경계 다음 페이지 전환은 런타임에서 재현할 자료가 없다. API 검증은 읽기 전용이며 회원·투표·콘텐츠 데이터를 쓰지 않았다.
 - 회귀 검증은 Node 테스트 71/71 통과, `app.js`·`admin-operations.js`·`content-automation.js` 문법 검사 통과, `git diff --check` 통과다. `npm test`는 저장소에 package.json/test script가 없어 실행할 스크립트가 없다는 결과였다. 공식 CI와 동일한 두 `node --test` 명령으로 전체 테스트를 실행했다.
 - 커밋 `c0ef88c`를 push했고 GitHub Actions run `48944054167`이 success로 완료됐다. `https://siseontalk.com/`과 새 cache key가 적용된 `app.js`, `admin-operations.js`가 모두 HTTP 200이며 두 파일에서 페이지네이션·중복 제거 코드를 확인했다. 관리자의 공지 CRUD 성공 경로 및 전체 관리자 브라우저 흐름은 운영 쓰기/로그인 세션 문제로 검증하지 않았다.
+
+## 아카이브 페이지 커서의 예약 안건 경계 보완 — 2026-12-12 07:12 UTC
+
+- 관리자 lifecycle RPC는 승인 대기 상태 안건을 운영자가 보관할 수 있음을 확인했다. 이때 `published_at`이 비어 있어 발행일 커서를 사용할 경우 이후 페이지 이동이 막힐 수 있었다. 초기 100건과 후속 50건의 정렬·keyset을 모두 `archived_at DESC, id DESC`로 통일했다. 정상 보관 경로는 `archived_at`을 기록하므로 예약 안건도 페이지 경계에서 빠지지 않는다.
+- `content-admin` v115가 ACTIVE로 배포됐다. 공개 기본 조회는 안건 22건과 `has_more_archived=false`, 후속 페이지 요청은 0건과 `has_more_archived=false`를 반환했다. 운영 아카이브가 비어 있어 실제 복수 페이지의 경계 데이터는 존재하지 않는다.
+- 회귀 테스트 71/71, `app.js`·`admin-operations.js`·`content-automation.js` syntax 검사, `git diff --check`가 통과했다. 브라우저 cache key를 `app.js?v=archive-cursor-fix-20261212`로 갱신했다. Pages 변경 배포 및 Actions 검증은 push 후 진행한다.
