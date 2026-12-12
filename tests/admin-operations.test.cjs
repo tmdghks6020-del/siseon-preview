@@ -126,7 +126,7 @@ test('announcement writes use the atomic audited RPC and reject stale versions',
   const submitStart = app.indexOf("if (event.target.id !== 'announcementEditor')");
   const submit = app.slice(submitStart, app.indexOf("document.querySelector('#reviewQueueList').addEventListener('click'", submitStart));
   const migration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212055336_admin_manage_announcement.sql'), 'utf8');
-  const permissionMigration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212070100_lock_announcement_writes_to_rpc.sql'), 'utf8');
+  const permissionMigration = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261212061920_lock_announcement_writes_to_rpc.sql'), 'utf8');
   assert.match(actions, /rpc\('admin_manage_announcement'/);
   assert.match(actions, /p_expected_updated_at: item\.updatedAt/);
   assert.match(actions, /if \(error\) throw error;[\s\S]*?if \(!data\?\.id \|\| !data\?\.updated_at\)/);
