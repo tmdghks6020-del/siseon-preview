@@ -138,6 +138,20 @@ test('member, report, and contact queues expose search and page navigation', () 
   assert.match(app, /item\.answeredAt \? '답변 완료' : '미답변'/);
 });
 
+test('support queues expose older server pages with a stable created-at and ID cursor', () => {
+  const refresh = app.slice(app.indexOf('async function refreshAdminOperations()'), app.indexOf('function saveEditorialState()'));
+  const loader = app.slice(app.indexOf('async function loadOlderSupportRecords(key)'), app.indexOf('function rerenderAdminList(key)'));
+  assert.match(refresh, /user_inquiries'\)\.select\('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',\{count:'exact'\}\)\.order\('created_at',\{ascending:false\}\)\.order\('id',\{ascending:false\}\)/);
+  assert.match(refresh, /partnership_inquiries'\)\.select\('id,category,title,organization,message,status,admin_note,created_at',\{count:'exact'\}\)\.order\('created_at',\{ascending:false\}\)\.order\('id',\{ascending:false\}\)/);
+  assert.match(loader, /created_at\.lt\.\$\{cursorDate\},and\(created_at\.eq\.\$\{cursorDate\},id\.lt\.\$\{cursorRow\.id\}\)/);
+  assert.match(loader, /const cursorDate = cursorRow\.createdAt/);
+  assert.doesNotMatch(loader, /new Date\(cursorRow\.createdAt\)\.toISOString\(\)/);
+  assert.match(loader, /\.limit\(1001\)/);
+  assert.match(loader, /appendUniqueById\(current, batch\)/);
+  assert.match(app, /data-admin-load-older/);
+  assert.match(app, /const totalSupportRows = Number\.isFinite\(inboxState\.totalRows\) \? inboxState\.totalRows : items\.length/);
+});
+
 test('announcements, suggestions, discussions, and audit lists paginate without discarding an announcement draft', () => {
   for (const page of ['announcements', 'topic-suggestions', 'discussion-management', 'open-talk', 'audit']) {
     assert.match(app, new RegExp(`adminListSearchMarkup\\('${page}'`));
@@ -257,8 +271,8 @@ test('admin operational tables use the shared paged reader', () => {
 test('admin safety and contact queues select only fields used by the interface', () => {
   const refresh = app.slice(app.indexOf('async function refreshAdminOperations()'), app.indexOf('const adminActionDialog ='));
   assert.match(refresh, /from\('user_reports'\)\.select\('id,target_type,target_id,reason,details,status,created_at'\)/);
-  assert.match(refresh, /from\('user_inquiries'\)\.select\('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at'\)/);
-  assert.match(refresh, /from\('partnership_inquiries'\)\.select\('id,category,title,organization,message,status,admin_note,created_at'\)/);
+  assert.match(refresh, /from\('user_inquiries'\)\.select\('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',\{count:'exact'\}\)/);
+  assert.match(refresh, /from\('partnership_inquiries'\)\.select\('id,category,title,organization,message,status,admin_note,created_at',\{count:'exact'\}\)/);
   for (const table of ['user_reports', 'user_inquiries', 'partnership_inquiries']) {
     assert.doesNotMatch(refresh, new RegExp(`from\\('${table}'\\)\\.select\\('\\*'\\)`));
   }
@@ -285,7 +299,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=admin-list-search-all-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-support-history-cursor-20261212/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -577,5 +591,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-list-search-all-20261212/);
+  assert.match(indexHtml, /app\.js\?v=admin-support-history-cursor-20261212/);
 });

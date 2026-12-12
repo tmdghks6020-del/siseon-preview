@@ -595,3 +595,11 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - 회원 문의의 ‘검토 시작’ 뒤 화면만 ‘답변 중’으로 바뀌고 DB 상태는 `pending` 또는 `answered`로 유지되던 표시 불일치를 수정했다. 문의 화면은 실제 DB 상태 라벨(`미답변`, `답변 완료`, `완료`)을 사용한다. DB enum/제약과 업무 동작은 변경하지 않았다.
 - 운영 데이터 로딩은 안전 한도 최대 1,000행을 유지하며 초과 시 생략 경고를 표시한다. 따라서 새 UI 페이지네이션은 현재 로드한 최근 데이터에 적용된다. DB 전체 행에 대한 서버 커서 이동은 별도 후속 과제다.
 - 순수 필터/페이지 계산 테스트와 UI 연결 회귀 검증을 포함해 Node 테스트 75/75 통과. `app.js`·`admin-operations.js`·`content-automation.js` 문법 검사와 `git diff --check`도 통과했다. 브라우저 캐시 키는 `admin-operations.js?v=admin-list-pagination-20261212`, `app.js?v=admin-list-search-all-20261212`로 갱신했다. 커밋 `af2d03c` Actions run `48946449971`이 success로 완료됐다. `https://siseontalk.com/`, `app.js?v=admin-list-search-all-20261212`, `admin-operations.js?v=admin-list-pagination-20261212`는 모두 HTTP 200이고 배포본에서 검색·페이지 기능 코드를 확인했다.
+
+## 관리자 문의·제휴 기록 서버 커서 조회 — 2026-12-12 07:31 UTC
+
+- 회원 문의와 제휴 문의 조회는 처음 1,000행을 가져오고 그보다 오래된 행을 볼 수 없었다. 두 큐의 전체 개수를 exact count로 요청하고 `created_at DESC, id DESC` 정렬을 고정했다. 관리자 화면에 실제 전체 건수와 현재 불러온 수를 표시하고, 1,000행 경계에 도달하면 최대 1,000행씩 keyset cursor로 과거 기록을 이어 불러오도록 했다. DB 스키마·행은 변경하지 않는다.
+- cursor는 DB의 `created_at` 문자열 정밀도를 그대로 유지하며 UUID tie-breaker를 쓴다. 기존 기록과 페이지 결과는 ID 기준 중복 제거한다. 네트워크 오류면 재시도 UI가 표시되고, 마지막 페이지까지 읽으면 해당 큐의 절단 경고를 제거한다.
+- 운영 schema나 문의·제휴 본문은 읽지 않았다. migration 70100은 사용자의 앞선 승인으로 이미 production version `20261212061920`에 적용되어 있음을 확인했고, 정책 catalog에서 공지 SELECT 유지와 직접 INSERT/UPDATE/DELETE 차단을 다시 확인했다. 중복 적용하지 않았다.
+- 로컬 검증: Node 회귀 테스트 44/44, `app.js`·`admin-operations.js`·`content-automation.js` syntax check, `git diff --check` 통과. 실제 관리자 계정에서 다음 페이지를 눌러보는 브라우저 확인은 로그인 세션 접근이 없어 미실행이다.
+- 후속 범위: 신고·회원·공지·제안·토론·게시글·운영 기록 목록은 여전히 각 목록 최대 1,000행까지다. 같은 cursor 방식의 확장과 인증된 관리자 브라우저 CRUD 검증이 남아 있다.
