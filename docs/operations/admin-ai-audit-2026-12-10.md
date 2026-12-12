@@ -703,3 +703,9 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 ## 관리자 브라우저 세션 확인 범위 — 2026-12-12 08:21 UTC
 
 - Computer-use의 현재 앱 목록에서 Siseon 관리자 화면을 확인할 수 있는 로그인 세션을 찾지 못했다. 로그인 자동화나 인증 정보 입력, 현재 브라우저 탭 이동은 하지 않았다. 따라서 관리자 CRUD 및 메뉴별 실제 화면 확인은 코드·migration contract·운영 RLS 증거와 분리해 미완료로 남긴다.
+
+## 공개 방문 계측 RPC의 필요 권한 점검 — 2026-12-12 08:23 UTC
+
+- 현재 `app.js`는 익명 일일 집계에 `record_site_visit`만 사용한다. `record_site_visit_detail(uuid,text,text)`는 저장소의 앱·Edge Function·cron 호출처가 없고, caller가 visitor UUID 및 referrer host를 입력한다. 운영 정의는 referrer host의 형식/길이를 제한하지만 임의 UUID 생성은 막지 않는다.
+- 이 미사용 RPC의 EXECUTE를 PUBLIC/anon/authenticated에서 회수하는 `20261212082400_revoke_legacy_visit_detail_rpc.sql`과 계약 테스트를 준비했다. 현재 사용 중인 `record_site_visit`, `site_daily_visitors` 스키마와 관리자 통계 함수는 변경하지 않는다.
+- 이 변경은 RPC 소비자가 repository 외부에 별도로 있는지 확인할 수 없으므로 운영 적용 전 승인 대기다. 적용 후 함수 ACL, 사이트 aggregate RPC 권한, anon/authenticated 직접 테이블 접근을 재검증할 예정이다.
