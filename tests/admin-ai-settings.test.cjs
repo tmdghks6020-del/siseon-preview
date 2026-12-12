@@ -32,7 +32,7 @@ test('community comment review redacts common direct identifiers before provider
   assert.doesNotMatch(redacted, /010-1234-5678|02 123 4567|900101-1234567|person@example\.com|@member_22|https:\/\//);
   assert.match(contentAdmin, /prompt:JSON\.stringify\(\{title:redactPublicTextForAi\(title\),body:redactPublicTextForAi\(body\),comments:comments\.map\(\(text,i\)=>\(\{id:i\+1,text:redactPublicTextForAi\(text\)\}\)\)\}\)/);
   assert.match(contentAdmin, /taskName:'community_comment_review'/);
-  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['openrouter', 'groq'\]/);
+  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['groq', 'openrouter'\]/);
 });
 
 test('beta content policy rejects AI-authored first-person experience claims', async () => {
@@ -62,17 +62,21 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(automation, /Free tier는 제공 한도 내 무과금이며 한도를 넘으면 요청이 거부됩니다/);
   assert.match(automation, /Developer tier는 모델별 토큰 단가로 청구됩니다/);
   assert.match(automation, /Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다/);
+  assert.match(automation, /Groq \(openai\/gpt-oss-120b\) → OpenRouter \(nvidia\/nemotron-3-ultra-550b-a55b:free\)/);
+  assert.match(automation, /자동 전환 경로 테스트는 Groq → OpenRouter를 실제 호출하며 사용량·요금이 발생할 수 있습니다/);
   assert.match(automation, /하루 10,000 Neurons까지 무료이며 초과 요청은 거부됩니다/);
   assert.match(automation, /Paid 요금제는 무료 할당량 초과분에 \$0\.011\/1,000 Neurons가 적용됩니다/);
   assert.match(automation, /운영 설정 ON\/OFF와 연결 테스트 결과를 따로 표시합니다/);
   assert.match(automation, /OFF 공급자는 서버 실행 순서에서 건너뜁니다/);
   assert.match(automation, /summarizeIntegrationStates/);
   assert.match(testPage, /실제 API 요청이며 유료 사용량/);
+  assert.match(testPage, /운영 경로: 텍스트 Groq → OpenRouter/);
   assert.match(testPage, /외부 AI 업체에 전송/);
 });
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=admin-ai-runtime-state-20261211/);
+  assert.match(indexHtml, /content-automation\.js\?v=admin-groq-first-20261212/);
 });
 
 test('integration cards label saved AI account labels as test records, not active routing', () => {
@@ -90,13 +94,23 @@ test('EXAONE test model uses the provider documented model ID', () => {
   assert.match(testPage, /exaone:'k-exaone'/);
 });
 
-test('admin text route stays separate while beta generation starts with the currently reliable provider', () => {
-  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['openrouter',\s*'groq'\]/);
+test('admin text routes and beta generation prefer the currently reliable provider', () => {
+  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['groq',\s*'openrouter'\]/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*openrouter:\s*'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:\s*'openai\/gpt-oss-120b'/);
   assert.match(contentAdmin, /order,record:/);
   assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['groq','openrouter'\]/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*openrouter:'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:'openai\/gpt-oss-120b'/);
   assert.match(betaRunner, /order:BETA_TEXT_ORDER/);
+});
+
+test('topic rewrite follows the shared free-tier-first fallback and validates before accepting a provider', () => {
+  const action = contentAdmin.slice(contentAdmin.indexOf("if (action === 'topics-rewrite')"), contentAdmin.indexOf("if (action === 'topics-save')"));
+  assert.match(action, /const \{\s*parsed\s*,\s*provider\s*,\s*model\s*\}\s*=\s*await runAi\(/);
+  assert.match(action, /taskName:'topic_rewrite'/);
+  assert.match(action, /for \(const \[field, maximum\] of \[\['intro', 3000\], \['forText', 1400\], \['againstText', 1400\]\]/);
+  assert.match(action, /typeof value\?\.\[field\] !== 'string'[\s\S]*value\[field\]\.length > maximum/);
+  assert.doesNotMatch(action, /loadAi\('openrouter'\)|requestAi\('openrouter'/);
+  assert.match(action, /provider, model/);
 });
 
 test('topic scheduler can generate candidates but never approves one without a human', () => {
@@ -194,6 +208,40 @@ test('AI router records privacy-minimized usage metadata for each provider attem
   ]);
   assert.ok(events.every(({ latencyMs }) => Number.isInteger(latencyMs) && latencyMs >= 0));
   assert.ok(events.every((event) => !('prompt' in event) && !('output' in event) && !('error' in event)));
+});
+
+test('Groq-first route falls back to OpenRouter after a provider or schema failure', async () => {
+  const { routeAi } = await routerRuntime;
+  const order = ['groq', 'openrouter'];
+  const attempted = [];
+  const recorded = [];
+  const result = await routeAi({ taskName: 'topic_rewrite', prompt: 'synthetic rewrite fixture', maxTokens: 40 }, {
+    order,
+    load: async (provider) => ({ credentials: {
+      apiKey: `${provider}-test-key`,
+      model: provider === 'groq' ? 'openai/gpt-oss-120b' : 'nvidia/nemotron-3-ultra-550b-a55b:free'
+    } }),
+    record: async (provider, error, model, telemetry) => recorded.push({ provider, failed: Boolean(error), model, ...telemetry }),
+    fetcher: async (endpoint, init) => {
+      const provider = new URL(endpoint).hostname === 'api.groq.com' ? 'groq' : 'openrouter';
+      attempted.push(provider);
+      const content = provider === 'groq'
+        ? '{"intro":"ready","forText":"","againstText":"balanced"}'
+        : '{"intro":"ready","forText":"balanced option A","againstText":"balanced option B"}';
+      return new Response(JSON.stringify(provider === 'groq'
+        ? { choices: [{ finish_reason: 'stop', message: { content } }] }
+        : { choices: [{ finish_reason: 'stop', message: { content } }], usage: { prompt_tokens: 12, completion_tokens: 18 } }), { status: 200 });
+    },
+    validate: (value) => {
+      if (!value.intro || !value.forText || !value.againstText) throw new Error('required field missing');
+    }
+  });
+
+  assert.deepEqual(attempted, order);
+  assert.equal(result.provider, 'openrouter');
+  assert.deepEqual(recorded.map(({ provider, outcome, isFallback }) => [provider, outcome, isFallback]), [
+    ['groq', 'failure', false], ['openrouter', 'success', true]
+  ]);
 });
 
 test('AI router retains provider usage counts when a successful HTTP response has invalid JSON', async () => {
@@ -382,7 +430,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /연결 테스트 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=admin-ai-cost-estimate-20261211/);
+  assert.match(indexHtml, /content-automation\.js\?v=admin-groq-first-20261212/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {

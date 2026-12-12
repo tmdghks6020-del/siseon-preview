@@ -5,7 +5,7 @@
 
 ## 요약
 
-- 실제 텍스트 경로는 **OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Groq `openai/gpt-oss-120b`**다. Groq는 Free tier 한도 내 무과금과 Developer tier 토큰 과금을 모두 제공한다. 사용자는 OpenAI 이외 공급자는 무료 tier/할당량을 사용한다고 설명했으며, 계정 콘솔을 확인하지 않아 실제 요금제·청구 여부는 검증되지 않았다.
+- 2026-12-12 `content-admin` v111부터 일반 텍스트 경로는 **Groq `openai/gpt-oss-120b` → OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free`**다. 베타 봇은 별도 함수 v15에서 같은 공급자 우선순위를 쓴다. 사용자는 OpenAI 외 공급자는 무료 tier/할당량을 사용한다고 설명했으며, 공급자 콘솔을 읽지 않아 실제 계정 요금제·청구 여부는 검증되지 않았다.
 - Gemini는 이미지 검수 우선, OpenAI는 이미지 생성 전용과 Gemini 검수 실패 시 대체 경로다. EXAONE과 Cloudflare는 현재 운영 글 생성 순서에 포함되지 않는다.
 - 같은 관리자의 API 연결 상태와 실사용 여부는 별개다. 설정 화면의 `connected`는 최근 테스트 성공에 가깝고, 사용량·성공률·요금 또는 실제 경로 사용을 뜻하지 않는다.
 - 신고함의 시연 전용 문구, 문의/제안/게시글 실패 후 로컬 상태 갱신, EXAONE 시험 모델 ID를 이번 수정 대상으로 확인했다.
@@ -15,10 +15,10 @@
 
 | 기능 | 실제 코드 경로와 모델 | 비용·조건 및 대체 동작 | 입력/외부 전송·근거 |
 |---|---|---|---|
-| 뉴스/커뮤니티 소재 찾기 | RSS 기사 `topic_news_screen`은 Groq `openai/gpt-oss-120b` 단독. DCInside `community_comment_review`는 OpenRouter `nvidia/nemotron-3-ultra-550b-a55b:free` → Groq `openai/gpt-oss-120b` | RSS·공개 페이지 수집 자체에는 모델 호출 없음. 커뮤니티 검수는 제목·본문·공개 댓글 최대 30개를 외부 AI에 보냄. 보내기 전 이메일·전화번호·주민등록번호 형식·URL·`@계정표시` 패턴을 마스킹한다. 공급자별 무료 한도/요금은 별도 적용 | 작성자 이름 필드는 보내지 않는다. 패턴 마스킹은 한국어 실명, 문맥상 주소·직장 등 모든 식별 정보를 판별하지 못하므로 비식별을 보장하지 않는다. 민감한 본문이 남을 수 있는 공개 댓글을 전달하는 잔여 위험이 있음 |
-| AI 안건 후보 생성 | `content-admin.generateTopics` → `runAi` → OpenRouter free Nemotron Ultra → Groq GPT-OSS 120B | OpenRouter 무료 변형은 요청 수 제한과 빈 응답/공급자 장애 위험. 실패 뒤 Groq로 넘어감. Groq Free tier 한도 내는 무과금이며 한도 초과 요청은 거부되고, Developer tier는 공개 토큰 단가로 과금됨. 재시도는 다음 공급자 failover이며 무제한 내부 재시도는 아님 | RSS에서 수집·운영자가 고른 제목, 요약·출처와 안건 지침을 전송. 프로덕션 순서에서 `search:true`여도 OpenAI가 빠져 있어 router의 내장 web search는 켜지지 않음. RSS는 별도 자료 수집 경로 |
-| 안건 문안 재작성 | `topics-rewrite` → OpenRouter 직접 호출 | OpenRouter 단일 요청. 다른 공급자로 대체하지 않음. `:free` 결과는 JSON 모드 강제 대신 파서 검증 | 편집 중인 제목·사실·찬반 관점 전송. 코드상 사용자 게시물 전송은 확인되지 않음 |
-| 홍보/SNS/네이버 글 | `generate` → 동일한 OpenRouter → Groq 경로; 생성물은 검토 필요 상태 | Groq 대체 시 비용 발생 가능. 실제 외부 발행은 별도 승인·예약 경로 | 공개 투표 제목, 요약, 사실, 양측 의견, 출처 링크 전송. 출처는 프롬프트 입력자료이지 OpenRouter/Groq의 브라우저 검색이 아님 |
+| 뉴스/커뮤니티 소재 찾기 | RSS 기사 `topic_news_screen`은 Groq `openai/gpt-oss-120b` 단독. DCInside `community_comment_review`는 `content-admin` v111부터 Groq → OpenRouter | RSS·공개 페이지 수집 자체에는 모델 호출 없음. 커뮤니티 검수는 제목·본문·공개 댓글 최대 30개를 외부 AI에 보냄. 보내기 전 이메일·전화번호·주민등록번호 형식·URL·`@계정표시` 패턴을 마스킹한다. 공급자별 무료 한도/요금은 별도 적용 | 작성자 이름 필드는 보내지 않는다. 패턴 마스킹은 한국어 실명, 문맥상 주소·직장 등 모든 식별 정보를 판별하지 못하므로 비식별을 보장하지 않는다. 민감한 본문이 남을 수 있는 공개 댓글을 전달하는 잔여 위험이 있음 |
+| AI 안건 후보 생성 | `content-admin.generateTopics` → `runAi` → v111부터 Groq GPT-OSS 120B → OpenRouter free Nemotron Ultra | Groq Free 한도 내 무과금, 한도 초과 거부. Developer tier이면 공개 단가로 과금될 수 있다. Groq 실패·OFF·cooldown이면 OpenRouter free로 넘어간다. OpenRouter free 모델 실패는 일일 한도에 반영될 수 있다 | RSS에서 수집·운영자가 고른 제목, 요약·출처와 안건 지침을 전송. 프로덕션 순서에서 `search:true`여도 OpenAI가 빠져 있어 router의 내장 web search는 켜지지 않음. RSS는 별도 자료 수집 경로 |
+| 안건 문안 재작성 | `topics-rewrite` → v111부터 공통 `runAi` → Groq 우선, OpenRouter 대체 | 출력 필수 필드와 길이를 provider validation 안에서 확인하고, invalid 응답도 다음 공급자로 넘긴다. 프롬프트 문안 자체는 변경하지 않았다 | 편집 중인 제목·사실·찬반 관점 전송. 코드상 사용자 게시물 전송은 확인되지 않음 |
+| 홍보/SNS/네이버 글 | `generate` → v111부터 Groq → OpenRouter; 생성물은 검토 필요 상태 | Groq Free 한도 내 무과금, Developer tier이면 과금될 수 있음. 실제 외부 발행은 별도 승인·예약 경로 | 공개 투표 제목, 요약, 사실, 양측 의견, 출처 링크 전송. 출처는 프롬프트 입력자료이지 Groq/OpenRouter의 브라우저 검색이 아님 |
 | 이미지 생성 | `generateSocialImage`와 역할 시험: OpenAI 이미지 API. 역할 시험 페이지에는 Gemini, OpenRouter, Cloudflare 실제 이미지 테스트 경로도 구현됨 | OpenAI는 유료. 모델은 설정값에 따라 달라지며, 현 코드의 기본 대체 모델은 날짜 기준 `gpt-image-2.5-flare`/설정 모델. 이미지별 비용은 크기·품질·입력에 따라 변함. OpenAI 외 테스트 공급자도 무료가 보장되지 않음 | 프롬프트와 생성 이미지가 공급자에 전달됨. 운영 시안은 공개 Supabase Storage에 업로드될 수 있음 |
 | 이미지 검수 | `reviewSocialImage`: Gemini `gemini-3.5-flash-lite` → OpenAI `gpt-6-luna`; API 역할 시험 화면은 공급자별 별도 시험 모델 | Gemini 무료 사용량은 제한되고 초과 시 유료 요금제면 비용 발생; 실패 후 OpenAI 대체는 유료 | 이미지 URL을 함수가 내려받고 이미지와 안건 텍스트를 외부에 전송. 사회관계망 공개용 시안 외 사용자 업로드 이미지를 다루는지 런타임에서 확인하지 않음 |
 | 베타 AI 계정 글·댓글·제안 생성 | `beta-bot-runner` cron → **Groq GPT-OSS 120B → OpenRouter Nemotron Ultra** (2026-12-12 v15 배포) | 사용자가 OpenAI 이외 공급자는 무료 tier를 쓴다고 확인. Groq Free 한도 내 무과금이며 초과 요청은 거부; 실제 계정 tier는 콘솔 미확인. 운영 계측상 Groq 5/6 성공, OpenRouter 0/6 성공 | 안건 공개 정보와 최근 봇 글 제목을 외부 AI에 보낸 뒤 공개 계정 글·댓글·제안을 예약 생성. 순서 변경 뒤 실제 예약 생성은 아직 기다리고 있으며, 생성 결과·지연 개선은 후속 계측 필요 |
@@ -398,13 +398,13 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 | 대시보드 | 서버에서 집계한 회원 총수와 업무 요약을 렌더링한다. | 상세 목록 일부는 안전 조회 상한을 따르며 방문 통계 RPC의 운영 권한·오류 상태는 live 확인 필요. |
 | 공지사항 관리 | Supabase 저장 성공 후 화면을 반영하고 실패를 표시한다. 게시/내림·상단 고정·수정·삭제 경로가 있다. | 운영자 RLS와 실제 CRUD, 감사 기록 지속성 및 수정 이력 부재를 확인해야 한다. |
 | 투표 관리 | 서버 안건의 홍보 이동·보관·삭제와 투표 집계를 제공한다. 위험 조치에는 확인 절차가 있다. | Edge Function/RPC의 production 버전·권한, 마감·삭제 후 공개 페이지와 집계 일치 여부는 미검증. |
-| AI 안건 검토 | 후보 목록과 승인 전 편집 흐름을 사용한다. 자동 승인 없이 사람 검토 정책을 따른다. | Pages 및 `content-admin` 배포본의 동작, 출처 검토·예약 공개·롤백을 운영에서 검증하지 못함. |
-| API 설정·모델 사용량 | 연결 테스트, 저장된 설정, 기능 경로, 계측 요약을 별도 표시한다. 테스트 요청은 실제 공급자 호출이다. | 운영 migration/function 상태와 공급자 계정 요금제, 모델별 실제 비용·성공률을 재확인해야 한다. 비밀값은 점검 대상에서 제외. |
+| AI 안건 검토 | 후보 목록과 승인 전 편집 흐름을 사용한다. 자동 승인 없이 사람 검토 정책을 따른다. `content-admin` v111은 Groq 우선 텍스트 router를 사용한다. | 운영 브라우저에서 출처 검토·재작성 fallback·사람 승인 뒤 예약 공개의 화면 동작은 직접 확인하지 못함. |
+| API 설정·모델 사용량 | 연결 테스트, 저장된 설정, 기능 경로, 계측 요약을 별도 표시한다. 테스트 요청은 실제 공급자 호출이다. 운영 DB 상태에서 OpenRouter는 ON/error, Groq는 ON/connected다. | 모델별 실제 비용은 계정 무료 할당량/요금제와 대조되지 않음. 관리자 화면에서 현재 상태와 사용량 표가 뜨는지 실세션 점검 미완료. 비밀값은 점검 대상에서 제외. |
 | 홍보 콘텐츠·예약 발행 | 투표 상세에서 콘텐츠 초안·예약·발행 상태를 여는 서버 경로가 있다. | 게시 권한·예약 cron·실패 재시도·외부 게시 결과는 실제 호출 없이 검증되지 않음. 목록 상한도 확인 필요. |
 | 지난 투표 보관함 | 공개 보관 목록을 관리자 화면에 복제해 표시한다. | 별도 검색·페이지 이동이 없고, 운영 DB의 전체 보관 안건 및 읽기 전용 동작 미검증. |
 | 이용자 주제 제안 | 제안/반응과 후보 등록 상태를 읽고 AI 안건 검토로 연결한다. | 서버 반응 집계와 후보 등록 cron의 실제 적용·기한 안내가 운영에서 맞는지 확인 필요. |
 | 자유게시판 관리 | 게시글·댓글·신고 맥락을 표시하며 저장 후 로컬 상태를 갱신한다. 조치 RPC는 migration 003으로 운영 DB에 적용됐고 ACL을 catalog로 검증했다. | RPC action별 실제 실행/실패 경로, 페이지네이션, 운영 브라우저 RLS, 댓글 개인정보 최소화는 미검증. |
-| 회원 관리 | 전체 회원 수와 최근 관리 가능한 회원 목록을 구분하고, 경고·7일 정지·복구·신뢰 등급 변경 UI를 제공한다. DB 만료 컬럼, 원자 RPC, 자동 해제 cron은 migration 004/005로 운영에 적용됐으며 메타데이터를 확인했다. | 실제 관리자 브라우저 동작, 비운영 fixture, cron 첫 실행·감사 결과는 미검증. |
+| 회원 관리 | 전체 회원 수와 최근 관리 가능한 회원 목록을 구분하고, 경고·7일 정지·복구·신뢰 등급 변경 UI를 제공한다. DB 만료 컬럼, 원자 RPC, 자동 해제 cron은 migration 004/005로 운영에 적용됐다. | 실제 관리자 브라우저 동작과 비운영 fixture 미검증. 실제 회원 조치는 실행하지 않음. |
 | 탈퇴 회원 관리 | 관리자 RPC로 최근 탈퇴 요청을 제한된 기간·페이지 단위로 조회한다. | 탈퇴 사유 원문 최소 노출, 90일 정리 cron·권한·실행 결과와 이의 처리 절차를 운영환경에서 확인하지 못함. |
 | 이슈 토론 글 | 숨김·복구 시 신고함의 미처리 건과 연결하고, 서버 RPC 저장 뒤 화면을 바꾸도록 개선했다. | RPC migration 003이 production에 적용되고 함수 ACL을 catalog로 확인했다. 실제 조치·실패 흐름과 운영 화면은 미검증. 오래된 글 검색·페이지 이동도 부족하다. |
 | 신고·게시글 | 신고·대상 게시글 조치를 `admin_moderate_post` 한 번의 요청으로 처리한다. 화면 반영 전에 반환된 target type/ID, 신고·게시글 상태, 감사 action/target/time이 요청과 맞는지도 확인한다. | migration 003이 적용됐고 `SECURITY INVOKER`, authenticated 실행·anon 차단을 확인했다. 운영 조치와 RLS 시나리오는 실행하지 않았다. |
@@ -412,7 +412,7 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 | 제휴 문의 | 내부 검토 상태와 메모를 서버에 저장한다. | 외부 이메일/CRM 연동은 없으며, 운영 RLS·응답 절차·검색/페이지 이동은 미검증 또는 미구현. |
 | 운영 기록 | `admin_audit_log`와 `content_audit` 원천을 구분해 합산 조회·내보내기하고 일부 조회 실패를 표시한다. | 각 원천 상한을 넘는 오래된 기록은 생략될 수 있음. 운영자 실세션 읽기, 감사 insert 실패·원자성, pagination은 추가 확인 필요. |
 
-이 메뉴 점검은 코드 수준의 현황표다. 이 문서의 완료 기준을 만족하려면 Supabase에서 [통합 읽기 전용 사전점검](admin-migrations-readonly-preflight-2026-12-12.sql) 결과를 확보하고, 승인된 DB 변경 이후 관리자 브라우저에서 권한별·읽기 전용 동작을 다시 검증해야 한다.
+이 메뉴 점검은 코드·운영 schema/RPC 수준의 현황표다. [통합 읽기 전용 사전점검](admin-migrations-readonly-preflight-2026-12-12.sql)과 승인된 migrations 적용은 완료했다. 각 메뉴의 CRUD를 수행하지 않는 관리자 브라우저 읽기전용 확인과 별도 비관리자 계정 권한 확인은 아직 필요하다.
 
 ## Supabase production 재점검 — 2026-12-12
 
@@ -456,3 +456,12 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 - GitHub Pages 주소와 `https://siseontalk.com/`은 HTTPS 200을 반환했고 `index.html`, `app.js`, `admin-operations.js`, `content-automation.js`, `styles.css` 라이브 blob이 배포 commit과 일치했다.
 - GitHub 플러그인의 현재 granted scopes는 비어 있다. 다만 로컬 Git 인증 및 승인된 네트워크 경로를 이용한 push/Actions 배포는 성공했다.
 - 관리자 브라우저의 CRUD/RLS 검증은 미완료다. 정적 회귀 테스트 65/65, 세 브라우저 JS 구문 검사, `git diff --check`는 통과했으나 실제 관리자 인터랙션 검증을 대신하지 않는다.
+
+## 일반 AI 텍스트 경로 신뢰성 개선 — 2026-12-12
+
+- 30일 telemetry에서 베타 봇 OpenRouter Nemotron Ultra는 6회 중 0회 성공(평균 28,009 ms), Groq GPT-OSS는 7회 중 6회 성공(평균 6,159 ms)이었다. 안건 생성 task는 OpenRouter 1회 실패, Groq 1회 성공이었다. 다른 역할 모델 비교는 공급자별 1회뿐이므로 한국어 품질 우열을 결정하는 표본은 아니다.
+- 사용자 승인 뒤 `content-admin` 일반 텍스트 작업 순서를 Groq → OpenRouter로 바꾸고, 유일하게 OpenRouter 단일 호출이던 안건 재작성을 공통 fallback router로 통합했다. 재작성은 `intro`, `forText`, `againstText` 필수 문자열과 길이를 provider validation 안에서 확인하므로 잘못된 출력이면 다음 공급자를 시도한다. 저장 데이터나 DB 스키마는 바꾸지 않는다.
+- `content-admin` v111 배포를 확인하고 원격 source에서 Groq 우선·재작성 공통 router·OpenRouter 직접 고정 호출 제거를 대조했다. Edge Function 버전은 `verify_jwt=false`를 유지하며 자체 관리자 인증 경계는 변경하지 않았다.
+- 관리자 AI 설정 설명, 실제 호출을 하는 fallback 시험 안내와 `ai-api-test.html`의 운영 경로 표기를 Groq → OpenRouter로 맞췄다. 프런트 캐시 키도 갱신했다.
+- 전체 `node --test tests/*.test.cjs`는 67/67 통과. Groq 우선 mock 경로에서 Groq의 스키마 실패 후 OpenRouter 성공과 fallback telemetry를 확인했다. `node --check app.js`, `admin-operations.js`, `content-automation.js`, `git diff --check`도 통과했다. Deno/TypeScript CLI가 없어 로컬 Edge Function compile은 확인할 수 없었고, 함수 배포가 성공했으며 원격 source를 확인했다.
+- 계정별 Groq 요금제·무료 한도는 읽지 않았다. 사용자는 비-OpenAI 공급자 무료 tier 사용을 확인했지만, 실제 공급자 dashboard 청구 상태는 별도다. Free tier 한도 초과 시 Groq 요청은 거부되어 OpenRouter 대체로 진행하고, Developer tier 계정이라면 Groq가 과금될 수 있다.

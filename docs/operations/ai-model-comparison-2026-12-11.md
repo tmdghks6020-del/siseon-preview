@@ -26,7 +26,7 @@
 
 - 성공 응답 3개는 JSON 모양을 반환했지만, 동일한 고정 입력 1회만으로 사실성, 운영 일관성, 장기 장애율 또는 비용 효율을 판정할 수 없다.
 - Gemini는 다양한 질문 관점을 만들었으나 핵심 선택을 벗어나는 확장이 있었다. Groq는 출력 수가 많았지만 질문의 범위와 선택 균형이 흔들렸다. Cloudflare는 가장 빠르고 입력에 가까운 단일 질문을 냈지만 균형 설명이 얕았다.
-- 운영 기본 모델을 교체하지 않는다. 생성 후보는 출처·사실 확인과 관리자 편집/승인을 거쳐야 하며, 한 번의 응답을 자동 공개 판단에 쓰지 않는다.
+- 단일 모델 품질 표본만으로는 생성 기본 모델을 결정할 수 없다. 생성 후보는 출처·사실 확인과 관리자 편집/승인을 거쳐야 하며, 한 번의 응답을 자동 공개 판단에 쓰지 않는다.
 - 비교 목적은 소재 선별이므로 결과에서 확인한 글쓰기 품질은 topic-selection 역할에만 적용한다. SNS, 블로그, 이미지 생성·검수 능력의 평가로 확대하지 않는다.
 - OpenRouter 무료 모델은 이 한 건에서 토큰 길이 제한에 걸렸다. 무료 한도는 무제한이 아니다. 사용자는 OpenAI 이외 공급자는 무료 tier를 이용한다고 확인했다. 이 테스트가 실제 청구됐는지와 계정 tier는 공급자 콘솔을 확인하지 않아 미검증이며, Groq의 Free tier 한도 내 요청은 무과금이고 한도를 넘으면 거부된다. Developer tier는 유료다.
 
@@ -38,8 +38,7 @@
 
 ## 남은 검증
 
-- Supabase 로그인 뒤 운영 schema, ACL/RLS, `content_audit`, `ai_usage_events`, `pg_cron` 상태를 읽기 전용 확인한다.
-- telemetry와 content audit migration은 로컬 초안이다. 운영 적용은 별도 승인 전 실행하지 않는다. telemetry 보존 migration 첫 실행은 90일 초과 이벤트를 영구 삭제할 수 있다.
+- Supabase 운영 schema, ACL/RLS, `content_audit`, `ai_usage_events`, `pg_cron`은 사용자 승인에 따라 적용했고 읽기 전용으로 확인했다. telemetry 보존 작업은 90일 초과 이벤트를 정기 삭제한다.
 - 자동 승인 차단은 배포 후 정적 회귀 테스트로 확인했다. 관리자 브라우저에서 예약 경로를 직접 실행하는 검증은 아직 하지 않았다.
 
 ## 배포 후 상태 — 2026-12-12
@@ -47,3 +46,11 @@
 - GitHub Pages commit `dfb75cca2e75f585885f16d2e94fa7ef01ee3403` 및 Actions run [48927927068](https://github.com/tmdghks6020-del/siseon-preview/actions/runs/48927927068)은 성공했다. GitHub Pages 주소와 `https://siseontalk.com/`은 모두 HTTPS 200이며, 주요 앱 asset blob이 배포 commit과 일치했다.
 - GitHub 플러그인의 connection scope는 현재 빈 목록으로 보인다. 이는 별도 로컬 Git 인증 경로로 push/Actions 배포가 성공한 사실과 다르다.
 - 운영 관리자 CRUD와 역할별 RLS의 실제 브라우저 검증은 미완료다.
+
+## 운영 텍스트 경로 우선순위 조정 — 2026-12-12
+
+- 30일 telemetry에서 베타 봇 OpenRouter Nemotron Ultra는 6회 중 0회 성공(평균 28.009초), Groq GPT-OSS는 7회 중 6회 성공(평균 6.159초)이었다. 안건 생성 표본은 공급자별 1회이며, 12/11의 역할 비교도 모델당 1회라 언어 품질 우열을 결정하는 자료는 아니다.
+- 이 근거로 운영 모델 ID는 그대로 두고 `content-admin` 일반 텍스트 경로의 호출 순서만 Groq → OpenRouter로 변경했다. 안건 재작성은 기존 OpenRouter 단일 호출에서 동일한 순서의 공통 fallback router로 옮기고 필수 응답 필드를 검증하도록 했다.
+- 사용자가 배포를 승인했고 `content-admin` v111에서 원격 source 순서 및 재작성 fallback을 확인했다. 사용자 글·투표 데이터, 후보 행이나 공개 상태를 바꾸지 않았으며 DB migration은 적용하지 않았다. 사람 승인 정책은 그대로 유지한다.
+- Groq 계정 tier·무료 잔량은 확인하지 않았다. 사용자는 OpenAI 이외 공급자는 무료 tier라고 설명했지만, 실제 청구 상태는 공급자 console에서 확인해야 한다. 계정이 Groq Developer tier라면 해당 우선 경로에서 요청 비용이 발생할 수 있다.
+- 코드 회귀 테스트는 전체 67/67 통과했으며 mock에서 Groq 응답 형식 오류 뒤 OpenRouter 성공을 확인했다. Edge Function compile은 로컬 Deno CLI가 없어 별도 수행하지 못했으나 Supabase 배포가 성공했고 배포 source를 확인했다.
