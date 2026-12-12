@@ -19,10 +19,16 @@
 | AI 안건 후보 생성 | `content-admin.generateTopics` → `runAi` → v111부터 Groq GPT-OSS 120B → OpenRouter free Nemotron Ultra | Groq Free 한도 내 무과금, 한도 초과 거부. Developer tier이면 공개 단가로 과금될 수 있다. Groq 실패·OFF·cooldown이면 OpenRouter free로 넘어간다. OpenRouter free 모델 실패는 일일 한도에 반영될 수 있다 | RSS에서 수집·운영자가 고른 제목, 요약·출처와 안건 지침을 전송. 프로덕션 순서에서 `search:true`여도 OpenAI가 빠져 있어 router의 내장 web search는 켜지지 않음. RSS는 별도 자료 수집 경로 |
 | 안건 문안 재작성 | `topics-rewrite` → v111부터 공통 `runAi` → Groq 우선, OpenRouter 대체 | 출력 필수 필드와 길이를 provider validation 안에서 확인하고, invalid 응답도 다음 공급자로 넘긴다. 프롬프트 문안 자체는 변경하지 않았다 | 편집 중인 제목·사실·찬반 관점 전송. 코드상 사용자 게시물 전송은 확인되지 않음 |
 | 홍보/SNS/네이버 글 | `generate` → v111부터 Groq → OpenRouter; 생성물은 검토 필요 상태 | Groq Free 한도 내 무과금, Developer tier이면 과금될 수 있음. 실제 외부 발행은 별도 승인·예약 경로 | 공개 투표 제목, 요약, 사실, 양측 의견, 출처 링크 전송. 출처는 프롬프트 입력자료이지 Groq/OpenRouter의 브라우저 검색이 아님 |
-| 이미지 생성 | `generateSocialImage`와 역할 시험: OpenAI 이미지 API. 역할 시험 페이지에는 Gemini, OpenRouter, Cloudflare 실제 이미지 테스트 경로도 구현됨 | OpenAI는 유료. 모델은 설정값에 따라 달라지며, 현 코드의 기본 대체 모델은 날짜 기준 `gpt-image-2.5-flare`/설정 모델. 이미지별 비용은 크기·품질·입력에 따라 변함. OpenAI 외 테스트 공급자도 무료가 보장되지 않음 | 프롬프트와 생성 이미지가 공급자에 전달됨. 운영 시안은 공개 Supabase Storage에 업로드될 수 있음 |
-| 이미지 검수 | `reviewSocialImage`: Gemini `gemini-3.5-flash-lite` → OpenAI `gpt-6-luna`; API 역할 시험 화면은 공급자별 별도 시험 모델 | Gemini 무료 사용량은 제한되고 초과 시 유료 요금제면 비용 발생; 실패 후 OpenAI 대체는 유료 | 이미지 URL을 함수가 내려받고 이미지와 안건 텍스트를 외부에 전송. 사회관계망 공개용 시안 외 사용자 업로드 이미지를 다루는지 런타임에서 확인하지 않음 |
+| 이미지 생성 | 운영 `generateSocialImage`는 OpenAI 이미지 API. 별도 관리자 역할시험은 OpenAI 설정 모델, Gemini `gemini-3.1-flash-lite-image`, OpenRouter `google/gemini-2.5-flash-image`, Cloudflare `@cf/black-forest-labs/flux-1-schnell` | 운영 OpenAI 경로는 유료. 모델은 설정값에 따라 달라지며 현재 fallback은 `gpt-image-1-mini` 또는 `gpt-image-2.5-flare`. 이미지별 비용은 크기·품질·입력에 따라 변함. 역할 시험 공급자도 무료가 보장되지 않음 | 프롬프트와 생성 이미지가 공급자에 전달됨. 운영 시안은 공개 Supabase Storage에 업로드될 수 있지만 역할 시험 이미지는 임시 반환이며 서버 저장하지 않음 |
+| 이미지 검수 | 운영 `reviewSocialImage`: Gemini `gemini-3.5-flash-lite` → 실패 시 유료 OpenAI `gpt-6-luna`. 별도 역할시험은 Gemini Flash-Lite, OpenAI GPT-6 Luna, Groq `qwen/qwen3.8-27b`, OpenRouter `nvidia/nemotron-3.5-super-vl:free`, Cloudflare `@cf/meta/llama-3.2-11b-vision-instruct`; EXAONE 미지원 | Gemini 무료 사용량은 제한되고 paid tier 초과는 비용 발생; 운영 fallback OpenAI는 유료. 역할 비교도 실제 API 요청이며 각 공급자의 계정 tier·무료 한도 적용 | 운영 검수는 이미지를 함수에서 내려받아 안건 텍스트와 함께 외부 전송. 역할 시험은 선택 이미지 원본을 각 모델로 보냄. 사용자 업로드 이미지인지 사회관계망 시안인지 경로별로 다름 |
 | 베타 AI 계정 글·댓글·제안 생성 | `beta-bot-runner` cron → **Groq GPT-OSS 120B → OpenRouter Nemotron Ultra** (2026-12-12 v15 배포) | 사용자가 OpenAI 이외 공급자는 무료 tier를 쓴다고 확인. Groq Free 한도 내 무과금이며 초과 요청은 거부; 실제 계정 tier는 콘솔 미확인. 운영 계측상 Groq 5/6 성공, OpenRouter 0/6 성공 | 안건 공개 정보와 최근 봇 글 제목을 외부 AI에 보낸 뒤 공개 계정 글·댓글·제안을 예약 생성. 순서 변경 뒤 실제 예약 생성은 아직 기다리고 있으며, 생성 결과·지연 개선은 후속 계측 필요 |
 | 연결 테스트/모델 비교 | API settings `integration-test`, `ai-fallback-test`, `ai-api-test.html` → 실제 API 요청 | “테스트”는 모의 검증이 아님. OpenAI 연결 테스트는 저품질 이미지 1장을 실제 생성. 대체 경로 테스트는 OpenRouter/Groq 호출. 역할 비교의 OpenAI/Groq/Cloudflare/Gemini 등도 실제 요청 | 입력 텍스트·선택 이미지가 제공자에 전송됨. 사용량/요금·무료 할당량을 소모할 수 있음. 승인받지 않아 실행하지 않음 |
+
+### API 역할시험 모델과 운영 라우트의 구분
+
+- 코드 기준 텍스트 역할시험(안건 선별·SNS 초안·블로그 편집)은 OpenAI `gpt-6-luna`, Gemini `gemini-3.5-flash`, EXAONE `k-exaone`, Groq `openai/gpt-oss-120b`, OpenRouter `nvidia/nemotron-3.5-lightning:free`, Cloudflare `@cf/meta/llama-3.3-70b-instruct-fp8-fast`를 직접 호출한다. 이미지 생성·검수 시험은 위 표의 별도 공급자/모델 구성을 사용한다. 이 역할시험은 production router를 거치지 않으며 품질·비용 비교 목적으로 실행 버튼을 누르면 실제 외부 API 요청이다.
+- production 일반 텍스트는 `PRODUCTION_TEXT_ORDER=['groq','openrouter']`, beta bot도 `['groq','openrouter']`로 별도 지정한다. `AI_ORDER`의 EXAONE·OpenAI·Cloudflare는 자격 증명 저장·연결시험 또는 역할시험에서 사용할 수 있지만 일반 텍스트 production fallback이 아니다. Gemini도 이 production 텍스트 order에 포함되지 않는다. 따라서 “API 키가 저장됨/연결시험 성공”은 production 기본 경로 사용을 뜻하지 않는다.
+- 현재 작업에서 API 역할시험이나 연결시험 요청은 추가로 실행하지 않았다. 마지막으로 확인된 합성 비교 표본은 별도 보고서의 모델당 1회로, 운영안건과 이미지 작업의 반복성·품질을 입증하지 않는다.
 
 ### 공개 사양과 모델 적합성 (확인일 2026-12-10)
 
@@ -61,7 +67,7 @@
 | 메뉴/기능 | 상태 | 확인 범위·문제 | 심각도 |
 |---|---|---|---|
 | 대시보드 | 일부 수정·확장 필요 | 회원 총계는 exact count로 수정; 회원 목록은 최근 1,000행만 내려받음. 방문자 지표는 RPC 조회 실패 표시가 있으나 활동/업무 카운트는 각 화면 조회 제한 범위에 의존 | 중 |
-| 공지사항 | 대체로 정상 | Supabase 쓰기 후 오류 검사와 삭제 확인 존재. 수정 이력/버전 기능은 없음. `admin_audit_log` 기록은 비동기 별도 전송 | 낮음~중 |
+| 공지사항 | 원자 저장 보완 준비 / 운영 적용 대기 | 기존 경로는 업무 변경 뒤 별도 감사 insert라 불일치가 가능함. 초안 RPC는 생성·수정·게시·고정·삭제와 감사 insert를 한 트랜잭션으로 저장하고 `updated_at` 기반 stale edit를 거부함. 적용 전이며 운영 화면은 아직 이전 경로 | 중 |
 | 투표 관리 | 수정 필요 | 안건 관리 RPC와 결과 집계 경로가 있음. 위험한 보관/삭제는 별도 확인. 실제 버튼·RPC는 실행하지 않음. 게시/마감 상태 상한·빈 오류 UX 전수 런타임 검증 미완료 | 중 |
 | AI 안건 검토 | 수정됨 / 운영 배포 | `topics-list`는 대기 100개 제한, 예약 100개 제한. 검토 대기·승인 이력 shadow state를 제거하고 `topic_candidates` 및 감사 데이터를 기준으로 정리함. 자동 후보 생성은 관리자 승인 전 공개되지 않으며, 자동 승인은 중지됨. 새 되돌릴 수 있는 임시 숨김·복구 경로를 운영 적용했고, 라이브 공개 목록 제외와 감사 기록을 검증함. 관리자 브라우저에서 실제 복구 버튼을 누르는 검증은 미실행 | 중~높음 |
 | API 설정/역할 테스트 | 수정됨 / 운영 배포 | 공급자 키는 서버 Vault RPC에서 관리. 관리자 사용량 계측·집계가 운영에 반영되어 성공률·지연·토큰·가격 산정 가능 범위를 표시함. 모델 비교 버튼은 실제 API 호출이며 유료/무료 할당량을 소모할 수 있어 테스트 자체를 구분해 안내한다. 합성입력 벤치마크 1회는 기록됐으나 모델별 표본이 작아 운영 최적 모델을 확정할 수 없음 | 중~높음 |
@@ -493,7 +499,7 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 
 ## 운영·저장소 migration lineage 차이 — staging 계획 제한 — 2026-12-12
 
-- 2026-12-12 재조회에서 Supabase production migration history는 적용 항목 39개, 현재 `main`의 `supabase/migrations`에는 36개 파일이다. 33개는 이름이 일치하며, 그중 9개는 migration version이 서로 다르다. production history에만 있는 migration은 `restore_public_announcement_read_access`, `admin_daily_site_traffic`, `protect_member_suggestion_candidates`, `suppress_source_collection_workflows`, `daily_visit_referrer_details`, `beta_bots_react_and_comment_on_peer_posts` 6개다. 로컬에만 있는 것은 초기 `poll_management_actions`, `topic_lifecycle`, `site_data_rls` 3개다. 대상 DB schema는 개인정보 없이 catalog·history만 대조했다.
+- 2026-12-12 재조회에서 Supabase production migration history는 적용 항목 39개, `origin/main`의 `supabase/migrations`에는 36개 파일이었다. 33개는 이름이 일치하며, 그중 9개는 migration version이 서로 다르다. production history에만 있는 migration은 `restore_public_announcement_read_access`, `admin_daily_site_traffic`, `protect_member_suggestion_candidates`, `suppress_source_collection_workflows`, `daily_visit_referrer_details`, `beta_bots_react_and_comment_on_peer_posts` 6개다. 로컬에만 있는 것은 초기 `poll_management_actions`, `topic_lifecycle`, `site_data_rls` 3개다. 대상 DB schema는 개인정보 없이 catalog·history만 대조했다. 현재 작업 트리에는 아래 공지 RPC draft migration 두 개가 추가됐으며 production에는 적용하지 않았다.
 - 따라서 새 Supabase branch가 `main`의 로컬 migration 파일을 재실행하는 방식이라면, version 충돌·중복 DDL·production과 다른 schema 가능성이 있어 현재 상태 그대로는 안전한 fixture 환경으로 간주할 수 없다. 이 turn에서는 branch 가격만 문의했으며 생성 요청은 하지 않았다. 별도 staging 생성 전에 migration baseline/reconciliation과 재현 가능한 schema 초기화 절차를 먼저 마련해야 한다.
 - 실제 CRUD 검증은 계속 운영에서 쓰기 없이 제한한다. 작업 복구 후 production history 전체와 로컬 파일의 각 차이를 source별로 분류하고, 어떤 경우에도 운영 migration을 다시 적용하거나 기존 history를 임의 수정하지 않는다.
 
@@ -523,7 +529,17 @@ DB `ai_usage_events`에 다섯 행이 실제 기록됐고 관리 전용 집계�
 ## 2026-12-12 이어서 확인한 관리자·AI 운영 범위
 
 - Supabase inventory를 재조회해 `content-admin` v112, `beta-bot-runner` v15, `publish-scheduled` v16이 모두 `ACTIVE`이고 기존 `verify_jwt=false` 설정임을 확인했다. `content-admin`의 application-level `requireAdmin()`은 유지되며, 그 뒤에서 분기되는 관리자 action 30종을 무인증 요청으로 각각 확인해 30/30 HTTP 403을 받았다. 공개 목록은 별도 경로로 200을 반환한다.
+- production에서 다운로드한 Edge Function source(v112/v15)를 로컬 소스와 대조했다. `content-admin` 일반 텍스트 route는 Groq GPT-OSS 120B → OpenRouter Nemotron Ultra; beta bot도 같은 모델 순서이며 API role-test의 텍스트·이미지 모델 목록은 local code와 배포 source가 일치했다.
+- 2026-12-12 운영 설정은 secret 값 없이 `integration_connections`의 provider/status/enabled/account_label/last_tested_at 메타데이터만 조회했다. 사이트 AI 연결은 6개 모두 enabled, OpenRouter만 `status=error`이며 기록된 cooldown은 조회 당시 이미 만료된 시각이었다. 다른 provider는 status `connected`; 마케팅 Facebook·Instagram도 연결 상태다. OpenRouter error의 원인은 저장된 원문 오류를 열지 않아 미분류이며, 재시험은 실제 API 호출이므로 실행하지 않았다. 계정 라벨과 마지막 테스트 시각은 production route의 실제 모델 사용이나 현재 키 정상 작동을 보장하지 않는다.
+- 같은 조회 시점 직전 7일 AI telemetry는 베타 글에서 Groq success 6 / failure 1 (평균 6.1초), OpenRouter failure 6 (평균 28.0초), topic_generation에서 Groq success 1 (12.0초)·OpenRouter failure 1 (22.0초)이다. Groq 추정 단가 합계는 약 `$0.024351`이고 OpenRouter는 `$0`; 이는 공개 단가를 적용한 계측 추정치이지 청구서 금액이 아니다. 표본이 작고 실제 공급자 tier를 확인하지 않아 과금 여부·장기 성공률로 일반화하지 않는다.
 - production migration 39개와 로컬 SQL 36개를 최신 도구 결과로 대조했다. 이름 일치 33개 중 version 차이 9개, 원격 전용 6개, 로컬 전용 초기 migration 3개다. 이 불일치 때문에 지금은 로컬 파일을 staging에 일괄 적용하거나 migration history를 수리하지 않는다. 별도 staging을 원한다면 먼저 migration baseline/reconciliation이 필요하다.
 - 공급자 공개 문서를 2026-12-12 다시 확인했다. Groq GPT-OSS 120B의 공개 Developer 단가는 입력 $0.33/백만 토큰, 출력 $0.71/백만 토큰이며 131,072 context다. Free 사용자는 별도 한도에서 요청이 실패할 수 있고 Developer tier 초과는 비용이 날 수 있으므로, 사용자가 말한 무료 tier를 운영 계정에서 확인하지 못한 이상 실제 비용 0으로 단정하지 않는다. [Groq 모델·가격](https://console.groq.com/docs/model/openai/gpt-oss-120b), [Groq 제한](https://console.groq.com/docs/rate-limits)
 - OpenRouter `:free`는 현재 20 RPM·50 RPD이고, 계정에 $10 크레딧 구매 시 일일 1,000건으로 증가하며 실패도 하루 한도에 포함된다. [OpenRouter 무료 모델 한도](https://openrouter.ai/collections/free-models/). OpenRouter는 자체 입력·출력을 학습에 쓰지 않는다고 하지만, 입력은 선택 모델 제공자에게 전달되고 provider별 보존·학습 정책은 다를 수 있다. 따라서 댓글 검수 경로의 식별자 마스킹은 충분하지 않으며 민감한 회원 콘텐츠를 보낼 때는 전송 최소화와 모델/provider별 정책 확인이 필요하다. [OpenRouter 개인정보 안내](https://openrouter.ai/privacy)
 - 벤치마크는 공급자·모델마다 1개의 합성 요청인 탐색 표본이며, 한국어 사실성·균형성·schema·실서비스 latency를 통계적으로 입증하지 않는다. 현재 확인 결과는 적절한 후보를 가리는 데만 쓰고, 품질 우승 모델을 확정하거나 운영 라우팅의 안전성을 주장하는 근거로 쓰지 않는다.
+
+## 관리자 공지 저장과 감사의 원자성 — 구현 초안, DB 승인 대기
+
+- 최신 공지 schema/RLS를 읽기 전용 확인했다. `announcements`는 6행이며 `updated_at`이 있고 authenticated 관리자에게만 쓰기 정책이 있다. 기존 브라우저는 공지 insert/update/delete 뒤에 `admin_audit_log`를 별도 요청하므로 본문 변경 성공과 감사 저장 실패가 동시에 발생할 수 있다.
+- 초안 `20261212070000_admin_manage_announcement.sql`은 authenticated 관리자 역할을 함수 안에서 재확인하고 공지 create/update/publish toggle/pin toggle/delete와 audit insert를 단일 트랜잭션으로 묶는다. edit/delete/toggle은 요청 당시 `updated_at`을 비교해 동시 편집에 따른 조용한 덮어쓰기를 막는다. 두 번째 `20261212070100_lock_announcement_writes_to_rpc.sql`은 새 UI 배포 후에만 직접 테이블 DML 권한을 회수한다. 공개 SELECT 권한은 건드리지 않는다.
+- 아직 어떤 production schema나 데이터도 변경하지 않았고 code도 배포하지 않았다. 70000 적용 전 rollback은 UI를 이전 버전으로 되돌린 뒤 함수를 drop하는 절차이며 데이터 변경은 없다. 새 UI 배포·검증 후 70100을 적용하는 절차를 분리해, 기존 화면이 RPC가 준비되기 전에 쓰기 권한을 잃는 상황을 막는다. 70100까지 적용했다면 authenticated DML grants를 먼저 복구하고 UI를 이전 버전으로 되돌린 뒤 함수를 drop한다. 두 번째 migration은 아직 승인받지 않았다.
+- 작업 트리 회귀 테스트 69/69 통과, JS syntax 및 `git diff --check` 통과. RPC의 실제 관리자 성공·실패, 동시 편집/삭제 runtime 검증은 아직 하지 않았다. 70000 production 적용 승인과 이후 70100 적용 승인이 필요하다.
