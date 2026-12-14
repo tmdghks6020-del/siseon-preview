@@ -21,6 +21,11 @@ const partnershipReplyMigration = require('node:fs').existsSync(partnershipReply
 const reversibleTopicMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212051034_reversible_topic_moderation.sql');
 const reversibleTopicMigration = require('node:fs').existsSync(reversibleTopicMigrationPath) ? readFileSync(reversibleTopicMigrationPath, 'utf8') : '';
 
+test('dashboard explains that anonymous browser visit totals are estimates', () => {
+  assert.match(app, /오늘 방문자[\s\S]*?익명 브라우저 식별자 기반 추정치입니다[\s\S]*?자동화 호출로 실제 사람 수와 다를 수 있습니다/);
+  assert.match(app, /memberAuth\.rpc\('record_site_visit'/);
+});
+
 test('member inquiry history displays the available reply when either request rejects', async () => {
   const start = app.indexOf('async function loadMyInquiries(');
   const end = app.indexOf('function openInquiryReply(', start);
@@ -137,7 +142,7 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
   assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
 });
 
@@ -363,7 +368,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
   assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
-  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -516,7 +521,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -768,7 +773,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
