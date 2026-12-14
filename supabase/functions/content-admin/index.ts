@@ -1571,7 +1571,7 @@ async function handle(request: Request) {
       if (issueId && !/^[0-9a-f-]{36}$/i.test(issueId)) return fail('안건 ID가 올바르지 않습니다.', 400);
       const start = (page - 1) * pageSize;
       let contentQuery = service.from('generated_contents').select('*', { count: 'exact' })
-        .neq('platform', 'threads').order('created_at', { ascending: false }).order('id', { ascending: false });
+        .neq('platform', 'threads').neq('status', 'rejected').order('created_at', { ascending: false }).order('id', { ascending: false });
       if (issueId) contentQuery = contentQuery.eq('issue_id', issueId);
       const { data: pageRows, error, count } = await contentQuery.range(start, start + pageSize);
       if (error) throw error;

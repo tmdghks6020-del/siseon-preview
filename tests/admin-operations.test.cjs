@@ -226,6 +226,7 @@ test('promotion content is paged per issue and photo search waits for an explici
   const loadContents = renderer.match(/async function loadContents\(\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(listAction, /\.select\('\*', \{ count: 'exact' \}\)/);
   assert.match(listAction, /\.eq\('issue_id', issueId\)/);
+  assert.match(listAction, /\.neq\('status', 'rejected'\)/);
   assert.match(listAction, /\.range\(start, start \+ pageSize\)/);
   assert.match(listAction, /pageInfo: \{ page, pageSize, total: count \?\? null, hasMore/);
   assert.match(listAction, /for \(const job of jobs\) if \(!jobMap\.has\(job\.content_id\)\)/);
