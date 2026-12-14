@@ -535,7 +535,7 @@ test('member activity RPC migration revokes anonymous execution but keeps member
 });
 
 test('member withdrawal reasons are private, admin reads are guarded, and retention is bounded', () => {
-  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261125050000_member_withdrawal.sql'), 'utf8');
+  const sql = readFileSync(path.resolve(__dirname, '../supabase/migrations/20261125070408_member_withdrawal.sql'), 'utf8');
   assert.match(sql, /create table private\.withdrawal_history[\s\S]*reason text not null/i);
   assert.match(sql, /revoke all on private\.withdrawal_secret,private\.withdrawn_votes,private\.withdrawal_history from public,anon,authenticated/i);
   assert.match(sql, /if auth\.uid\(\) is null or not public\.is_siseon_admin\(\) then raise exception 'admin_required'/i);
