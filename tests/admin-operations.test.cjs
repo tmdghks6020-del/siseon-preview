@@ -139,7 +139,7 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=support-badges-ignore-answered-20261214/);
+  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
   assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
 });
 
@@ -347,7 +347,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=ai-provider-failure-alerts-20261214/);
   assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
-  assert.match(indexHtml, /app\.js\?v=support-badges-ignore-answered-20261214/);
+  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -500,7 +500,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=support-badges-ignore-answered-20261214/);
+  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -512,7 +512,7 @@ test('audit view queries both server audit sources and keeps errors separate fro
   assert.match(app, /adminOperations\.auditError/);
   assert.match(app, /운영 기록을 불러오지 못했습니다/);
   assert.match(app, /운영 기록이 없습니다/);
-  assert.match(app, /회원·커뮤니티 및 안건 운영 기록을 원천별 최대 1,000건까지 표시합니다/);
+  assert.match(app, /회원·커뮤니티 기록과 안건 운영 기록을 각각 최대 1,000건, 합산 최대 2,000건 표시합니다/);
   assert.match(app, /최대 2,000건 표시/);
   assert.match(app, /일부 목록은 안전 조회 한도에 따라 오래된 항목이 생략됐을 수 있습니다/);
 });
@@ -759,7 +759,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=support-badges-ignore-answered-20261214/);
+  assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
