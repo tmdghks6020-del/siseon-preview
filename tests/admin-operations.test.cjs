@@ -336,7 +336,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=ai-provider-failure-alerts-20261214/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=admin-review-sources-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-community-refresh-admin-race-20261214/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -489,7 +489,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=admin-review-sources-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-community-refresh-admin-race-20261214/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -748,5 +748,53 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-review-sources-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-community-refresh-admin-race-20261214/);
+});
+
+test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
+  const refresh = app.match(/async function refreshCommunityFromSupabase\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(refresh);
+  const pending = {};
+  const context = {
+    isVerifiedAdmin: false,
+    isMemberSignedIn: () => false,
+    memberSession: null,
+    adminOperations: {
+      openTalkPosts: [{ id: 'admin-talk', status: 'hidden' }],
+      topicSuggestions: [{ id: 'admin-suggestion', status: '후보 등록됨', candidateId: 'candidate-1' }]
+    },
+    memberInterestedSuggestions: new Set(),
+    communitySuggestionCounts: new Map(),
+    memberAuth: {
+      from(table) {
+        const query = {
+          select() { return this; },
+          eq() { return this; },
+          in() { return this; },
+          order() { return this; },
+          limit() { return this; },
+          then(resolve) { pending[table] = resolve; }
+        };
+        return query;
+      },
+      rpc: async () => ({ data: [], error: null })
+    },
+    renderHomeCommunityBoard() {},
+    renderOpenTalkList() {},
+    renderTopicSuggestions() {},
+    console: { warn() {} }
+  };
+  const invoke = runInNewContext(refresh + '\nrefreshCommunityFromSupabase', context);
+  const loading = invoke();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(typeof pending.open_talk_posts, 'function');
+  assert.equal(typeof pending.topic_suggestions, 'function');
+
+  context.isVerifiedAdmin = true;
+  pending.open_talk_posts({ data: [{ id: 'public-talk', status: 'published' }], error: null });
+  pending.topic_suggestions({ data: [{ id: 'public-suggestion', status: 'pending' }], error: null });
+  await loading;
+
+  assert.deepEqual(context.adminOperations.openTalkPosts, [{ id: 'admin-talk', status: 'hidden' }]);
+  assert.deepEqual(context.adminOperations.topicSuggestions, [{ id: 'admin-suggestion', status: '후보 등록됨', candidateId: 'candidate-1' }]);
 });

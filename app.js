@@ -474,6 +474,11 @@ async function refreshCommunityFromSupabase() {
     memberAuth.from('open_talk_posts').select(talkFields).eq('status','published').order('created_at',{ascending:false}).limit(100),
     memberAuth.from('topic_suggestions').select(authenticated ? 'id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id' : 'id,author_nickname,category,title,status,created_at').in('status',['pending','approved']).order('created_at',{ascending:false}).limit(100)
   ]);
+  // Public board refreshes share these arrays with admin pages. If an admin
+  // session is verified while this request is in flight, preserve the complete
+  // admin datasets loaded by refreshAdminOperations instead of replacing them
+  // with the public 100-row slices and simplified statuses below.
+  if (isVerifiedAdmin) return;
   if (talkError) console.warn('자유게시판 목록 동기화 실패:',talkError.message);
   else adminOperations.openTalkPosts=(talkRows||[]).map(row=>({id:row.id,category:row.category,title:row.title,body:row.body||'',author:row.author_nickname||'익명',memberRef:row.author_id||'',status:'공개',createdAt:row.created_at,comments:[]}));
   if (suggestionError) console.warn('주제 제안 목록 동기화 실패:',suggestionError.message);
