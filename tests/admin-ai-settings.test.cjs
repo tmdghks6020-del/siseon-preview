@@ -160,6 +160,28 @@ test('OpenRouter JSON format failures are distinguished from API connectivity fa
   assert.equal(integrationFailureMessage('openrouter', new AiFailure('openrouter: 키·권한 확인 필요 (HTTP 401)', 401)), 'openrouter: 키·권한 확인 필요 (HTTP 401)');
 });
 
+test('AI router records timeouts during response body reads before using fallback', async () => {
+  const { routeAi } = await routerRuntime;
+  const failures = [];
+  const result = await routeAi({ prompt: 'synthetic fixture', timeoutMs: 10 }, {
+    order: ['openrouter', 'groq'],
+    load: async () => ({ credentials: { apiKey: 'fixture' } }),
+    record: async (_, error, __, telemetry) => {
+      if (error) failures.push(telemetry.errorKind);
+    },
+    fetcher: async (endpoint, { signal }) => {
+      if (endpoint.includes('openrouter.ai')) {
+        return { ok: true, json: () => new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        }) };
+      }
+      return new Response('{"choices":[{"message":{"content":"{\\"ok\\":true}"}}]}');
+    }
+  });
+  assert.equal(result.provider, 'groq');
+  assert.deepEqual(failures, ['network_or_timeout']);
+});
+
 test('AI router falls back from OpenRouter to Groq using only the injected mock transport', async () => {
   const { routeAi } = await routerRuntime;
   const requests = [];

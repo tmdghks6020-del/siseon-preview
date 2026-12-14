@@ -114,7 +114,11 @@ export async function requestAi(provider: Provider, credentials: Credentials,
   let reportedUsage:{inputTokens:number|null;outputTokens:number|null} | null=null;
   try {
     const response=await fetcher(endpoint,{method:'POST',headers,body:JSON.stringify(body),signal:controller.signal});
-    const data=await response.json().catch(()=>null);
+    const data=await response.json().catch(error=>{
+      // Body reads can be aborted after fetch has already returned headers.
+      if(controller.signal.aborted) throw error;
+      return null;
+    });
     reportedUsage=extractUsageCounts(data);
     if(!response.ok || data?.success===false || data?.error) {
       // Never return provider response bodies: they can echo tokens or submitted text.
