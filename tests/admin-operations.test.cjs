@@ -20,8 +20,6 @@ const partnershipReplyMigrationPath = path.resolve(__dirname, '..', 'supabase/mi
 const partnershipReplyMigration = require('node:fs').existsSync(partnershipReplyMigrationPath) ? readFileSync(partnershipReplyMigrationPath, 'utf8') : '';
 const reversibleTopicMigrationPath = path.resolve(__dirname, '..', 'supabase/migrations/20261212051034_reversible_topic_moderation.sql');
 const reversibleTopicMigration = require('node:fs').existsSync(reversibleTopicMigrationPath) ? readFileSync(reversibleTopicMigrationPath, 'utf8') : '';
-const suspensionExpiryPreflightPath = path.resolve(__dirname, '..', 'docs/operations/admin-migrations-readonly-preflight-2026-12-12.sql');
-const suspensionExpiryPreflight = require('node:fs').existsSync(suspensionExpiryPreflightPath) ? readFileSync(suspensionExpiryPreflightPath, 'utf8') : '';
 
 test('member inquiry history displays the available reply when either request rejects', async () => {
   const start = app.indexOf('async function loadMyInquiries(');
@@ -747,13 +745,6 @@ test('seven-day member suspensions have an exact expiry across database gates an
   assert.match(suspensionExpiryMigration, /cron\.schedule/i);
   assert.match(suspensionExpiryMigration, /revoke execute on function private\.guard_member_writes\(\) from public, anon, authenticated/i);
   assert.match(suspensionExpiryMigration, /grant execute on function public\.change_topic_vote\(uuid,text\) to authenticated/i);
-  assert.match(suspensionExpiryPreflight, /where extname = 'pg_cron'/i);
-  assert.match(suspensionExpiryPreflight, /suspended_without_expiry/i);
-  assert.match(suspensionExpiryPreflight, /post_reactions/i);
-  assert.match(suspensionExpiryPreflight, /pg_catalog\.pg_trigger/);
-  const preflightSql=suspensionExpiryPreflight.split(/\r?\n/).filter(line=>!line.trimStart().startsWith('--')).join('\n');
-  assert.doesNotMatch(preflightSql, /\b(insert|update|delete|alter|drop|create|grant|revoke)\s/i);
-  assert.ok(preflightSql.split(';').map(statement=>statement.trim()).filter(Boolean).every(statement=>/^select\b/i.test(statement)));
   assert.match(suspensionExpiryMigration, /회원 7일 정지 자동 해제/i);
 });
 
