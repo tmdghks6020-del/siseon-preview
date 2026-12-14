@@ -12,8 +12,8 @@ import { redactPublicTextForAi, redactTextFieldsForAi } from '../_shared/privacy
 
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
-const PRODUCTION_TEXT_ORDER = ['groq', 'openrouter'] as const satisfies readonly Provider[];
-const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b' };
+const PRODUCTION_TEXT_ORDER = ['groq', 'cloudflare', 'openrouter'] as const satisfies readonly Provider[];
+const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' };
 const IMAGE_REVIEW_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const IMAGE_REVIEW_OPENAI_MODEL = 'gpt-6-luna';
 const integrationProviders = [...AI_ORDER, 'gemini', 'instagram', 'facebook'] as const;

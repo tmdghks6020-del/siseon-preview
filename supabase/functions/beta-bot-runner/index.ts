@@ -10,12 +10,13 @@ const service = createClient(Deno.env.get('SUPABASE_URL')!, serverKey);
 const trimText = (value: unknown, max: number) => String(value ?? '').trim().slice(0, max);
 const json = (value: unknown, status=200) => Response.json(value,{status});
 
-// Production telemetry (12/11): OpenRouter timed out on all six beta attempts;
-// Groq completed five of six. Keep OpenRouter available as the fallback.
-const BETA_TEXT_ORDER: readonly Provider[] = ['groq','openrouter'];
+// Production telemetry shows Groq is fastest; Cloudflare is the first fallback,
+// with the free OpenRouter model retained as a final fallback.
+const BETA_TEXT_ORDER: readonly Provider[] = ['groq','cloudflare','openrouter'];
 const BETA_TEXT_MODELS: Partial<Record<Provider,string>> = {
   openrouter:'nvidia/nemotron-3-ultra-550b-a55b:free',
-  groq:'openai/gpt-oss-120b'
+  groq:'openai/gpt-oss-120b',
+  cloudflare:'@cf/meta/llama-3.3-70b-instruct-fp8-fast'
 };
 
 async function loadAi(provider: Provider) {

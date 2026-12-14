@@ -38,7 +38,7 @@ test('community comment review redacts common direct identifiers before provider
   assert.match(contentAdmin, /taskName:'community_comment_review'/);
   const rewrite = contentAdmin.slice(contentAdmin.indexOf("if (action === 'topics-rewrite')"), contentAdmin.indexOf("if (action === 'topics-save')"));
   assert.match(rewrite, /prompt:\s*JSON\.stringify\(redactTextFieldsForAi\(original\)\)/);
-  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['groq', 'openrouter'\]/);
+  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['groq', 'cloudflare', 'openrouter'\]/);
 });
 
 test('beta content policy rejects AI-authored first-person experience claims', async () => {
@@ -68,21 +68,21 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(automation, /Free tier는 제공 한도 내 무과금이며 한도를 넘으면 요청이 거부됩니다/);
   assert.match(automation, /Developer tier는 모델별 토큰 단가로 청구됩니다/);
   assert.match(automation, /Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다/);
-  assert.match(automation, /Groq \(openai\/gpt-oss-120b\) → OpenRouter \(nvidia\/nemotron-3-ultra-550b-a55b:free\)/);
-  assert.match(automation, /자동 전환 경로 테스트는 Groq → OpenRouter를 실제 호출하며 사용량·요금이 발생할 수 있습니다/);
+  assert.match(automation, /Groq \(openai\/gpt-oss-120b\) → Cloudflare \(@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast\) → OpenRouter/);
+  assert.match(automation, /자동 전환 경로 테스트는 Groq → Cloudflare → OpenRouter를 실제 호출하며 사용량·요금이 발생할 수 있습니다/);
   assert.match(automation, /하루 10,000 Neurons까지 무료이며 초과 요청은 거부됩니다/);
   assert.match(automation, /Paid 요금제는 무료 할당량 초과분에 \$0\.011\/1,000 Neurons가 적용됩니다/);
   assert.match(automation, /운영 설정 ON\/OFF와 연결 테스트 결과를 따로 표시합니다/);
   assert.match(automation, /OFF 공급자는 서버 실행 순서에서 건너뜁니다/);
   assert.match(automation, /summarizeIntegrationStates/);
   assert.match(testPage, /실제 API 요청이며 유료 사용량/);
-  assert.match(testPage, /운영 경로: 텍스트 Groq → OpenRouter/);
+  assert.match(testPage, /운영 경로: 텍스트 Groq → Cloudflare → OpenRouter/);
   assert.match(testPage, /외부 AI 업체에 전송/);
 });
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
-  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-failure-alerts-20261214/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-fallback-order-20261214/);
   assert.match(automation, /id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden/);
   assert.match(automation, /function renderAiUsageFailureWarning\(rows, days=30\)/);
   assert.match(automation, /summary\.attempts >= 3 && summary\.successes \/ summary\.attempts < 0\.8/);
@@ -104,11 +104,13 @@ test('EXAONE test model uses the provider documented model ID', () => {
 });
 
 test('admin text routes and beta generation prefer the currently reliable provider', () => {
-  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['groq',\s*'openrouter'\]/);
+  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['groq',\s*'cloudflare',\s*'openrouter'\]/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*openrouter:\s*'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:\s*'openai\/gpt-oss-120b'/);
+  assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*cloudflare:\s*'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
   assert.match(contentAdmin, /order,record:/);
-  assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['groq','openrouter'\]/);
+  assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['groq','cloudflare','openrouter'\]/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*openrouter:'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:'openai\/gpt-oss-120b'/);
+  assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*cloudflare:'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
   assert.match(betaRunner, /order:BETA_TEXT_ORDER/);
 });
 
@@ -260,21 +262,28 @@ test('AI router records privacy-minimized usage metadata for each provider attem
   assert.ok(events.every((event) => !('prompt' in event) && !('output' in event) && !('error' in event)));
 });
 
-test('Groq-first route falls back to OpenRouter after a provider or schema failure', async () => {
+test('Groq-first route tries Cloudflare before OpenRouter after a provider or schema failure', async () => {
   const { routeAi } = await routerRuntime;
-  const order = ['groq', 'openrouter'];
+  const order = ['groq', 'cloudflare', 'openrouter'];
   const attempted = [];
   const recorded = [];
   const result = await routeAi({ taskName: 'topic_rewrite', prompt: 'synthetic rewrite fixture', maxTokens: 40 }, {
     order,
     load: async (provider) => ({ credentials: {
       apiKey: `${provider}-test-key`,
-      model: provider === 'groq' ? 'openai/gpt-oss-120b' : 'nvidia/nemotron-3-ultra-550b-a55b:free'
+      accountId: provider === 'cloudflare' ? 'a'.repeat(32) : undefined,
+      model: {
+        groq: 'openai/gpt-oss-120b',
+        cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+        openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free'
+      }[provider]
     } }),
     record: async (provider, error, model, telemetry) => recorded.push({ provider, failed: Boolean(error), model, ...telemetry }),
     fetcher: async (endpoint, init) => {
-      const provider = new URL(endpoint).hostname === 'api.groq.com' ? 'groq' : 'openrouter';
+      const host = new URL(endpoint).hostname;
+      const provider = host === 'api.groq.com' ? 'groq' : host === 'api.cloudflare.com' ? 'cloudflare' : 'openrouter';
       attempted.push(provider);
+      if (provider === 'cloudflare') return new Response(JSON.stringify({ success: false, errors: [{ message: 'synthetic upstream failure' }] }), { status: 503 });
       const content = provider === 'groq'
         ? '{"intro":"ready","forText":"","againstText":"balanced"}'
         : '{"intro":"ready","forText":"balanced option A","againstText":"balanced option B"}';
@@ -290,8 +299,33 @@ test('Groq-first route falls back to OpenRouter after a provider or schema failu
   assert.deepEqual(attempted, order);
   assert.equal(result.provider, 'openrouter');
   assert.deepEqual(recorded.map(({ provider, outcome, isFallback }) => [provider, outcome, isFallback]), [
-    ['groq', 'failure', false], ['openrouter', 'success', true]
+    ['groq', 'failure', false], ['cloudflare', 'failure', true], ['openrouter', 'success', true]
   ]);
+});
+
+test('route accepts a valid Cloudflare response and does not call the final fallback', async () => {
+  const { routeAi } = await routerRuntime;
+  const attempted = [];
+  const result = await routeAi({ taskName: 'topic_generation', prompt: 'synthetic topic', maxTokens: 40 }, {
+    order: ['groq', 'cloudflare', 'openrouter'],
+    load: async (provider) => ({ credentials: {
+      apiKey: `${provider}-test-key`,
+      accountId: provider === 'cloudflare' ? 'b'.repeat(32) : undefined,
+      model: provider === 'cloudflare' ? '@cf/meta/llama-3.3-70b-instruct-fp8-fast' : 'openai/gpt-oss-120b'
+    } }),
+    record: async () => {},
+    fetcher: async (endpoint) => {
+      const host = new URL(endpoint).hostname;
+      attempted.push(host === 'api.groq.com' ? 'groq' : host === 'api.cloudflare.com' ? 'cloudflare' : 'openrouter');
+      if (host === 'api.groq.com') return new Response(JSON.stringify({ error: { message: 'synthetic failure' } }), { status: 503 });
+      return new Response(JSON.stringify({ success: true, result: { response: '{"ok":true}' }, usage: { prompt_tokens: 12, completion_tokens: 4 } }), { status: 200 });
+    },
+    validate: (value) => { if (value.ok !== true) throw new Error('unexpected output'); }
+  });
+
+  assert.deepEqual(attempted, ['groq', 'cloudflare']);
+  assert.equal(result.provider, 'cloudflare');
+  assert.equal(result.parsed.ok, true);
 });
 
 test('AI router retains provider usage counts when a successful HTTP response has invalid JSON', async () => {
@@ -392,10 +426,10 @@ test('production text routes record fixed task labels for admin and beta generat
   assert.match(betaRunner, /recordAiUsage\(service,\s*\{provider,model,\.\.\.telemetry\}\)/);
 });
 
-test('social draft instructions do not promise web search on the Groq/OpenRouter production route', () => {
+test('social draft instructions do not promise web search on the production text route', () => {
   const prompt = contentAdmin.match(/function promptFor\([\s\S]*?(?=\nfunction openAiImagePayload)/)?.[0] || '';
   assert.ok(prompt);
-  assert.match(contentAdmin, /const PRODUCTION_TEXT_ORDER = \['groq', 'openrouter'\]/);
+  assert.match(contentAdmin, /const PRODUCTION_TEXT_ORDER = \['groq', 'cloudflare', 'openrouter'\]/);
   assert.match(prompt, /입력된 출처만 참고하고, 입력에 없는 자료나 출처를 추가하지 않는다/);
   assert.doesNotMatch(contentAdmin, /runAi\(\{prompt:promptFor\(input\),search:true/);
   assert.doesNotMatch(prompt, /웹 검색으로 확인되는 자료/);
@@ -509,7 +543,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /연결 테스트 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-failure-alerts-20261214/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-fallback-order-20261214/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {
