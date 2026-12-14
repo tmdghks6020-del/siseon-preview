@@ -23,7 +23,7 @@ const betaContentPolicy = import(pathToFileURL(path.resolve(__dirname, '..', 'su
 const privacyRedactionRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/privacy-redaction.ts')).href);
 
 test('community comment review redacts common direct identifiers before provider submission', async () => {
-  const { redactPublicTextForAi } = await privacyRedactionRuntime;
+  const { redactPublicTextForAi, redactTextFieldsForAi } = await privacyRedactionRuntime;
   const sourceText = '010-1234-5678 / 02 123 4567 / 900101-1234567 / person@example.com / @member_22 / https://example.com/profile';
   const redacted = redactPublicTextForAi(sourceText);
   assert.match(redacted, /\[전화번호\]/);
@@ -32,8 +32,12 @@ test('community comment review redacts common direct identifiers before provider
   assert.match(redacted, /\[계정표시\]/);
   assert.match(redacted, /\[링크\]/);
   assert.doesNotMatch(redacted, /010-1234-5678|02 123 4567|900101-1234567|person@example\.com|@member_22|https:\/\//);
+  const safePayload = redactTextFieldsForAi({ title: '안건 person@example.com', facts: ['010-1234-5678'], voteOptions: ['@member_22'], metadata: { url: 'https://example.com/profile', count: 3 } });
+  assert.deepEqual(safePayload, { title: '안건 [이메일]', facts: ['[전화번호]'], voteOptions: ['[계정표시]'], metadata: { url: '[링크]', count: 3 } });
   assert.match(contentAdmin, /prompt:JSON\.stringify\(\{title:redactPublicTextForAi\(title\),body:redactPublicTextForAi\(body\),comments:comments\.map\(\(text,i\)=>\(\{id:i\+1,text:redactPublicTextForAi\(text\)\}\)\)\}\)/);
   assert.match(contentAdmin, /taskName:'community_comment_review'/);
+  const rewrite = contentAdmin.slice(contentAdmin.indexOf("if (action === 'topics-rewrite')"), contentAdmin.indexOf("if (action === 'topics-save')"));
+  assert.match(rewrite, /prompt:\s*JSON\.stringify\(redactTextFieldsForAi\(original\)\)/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['groq', 'openrouter'\]/);
 });
 

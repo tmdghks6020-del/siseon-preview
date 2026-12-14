@@ -13,3 +13,13 @@ export function redactPublicTextForAi(value: string): string {
     .replace(webLinkPattern, '[링크]')
     .replace(accountMentionPattern, '[계정표시]');
 }
+
+/** Redacts identifiers in every string of a JSON-like user-provided AI payload. */
+export function redactTextFieldsForAi(value: unknown): unknown {
+  if (typeof value === 'string') return redactPublicTextForAi(value);
+  if (Array.isArray(value)) return value.map(redactTextFieldsForAi);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactTextFieldsForAi(item)]));
+  }
+  return value;
+}
