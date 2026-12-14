@@ -69,15 +69,21 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(automation, /Developer tier는 모델별 토큰 단가로 청구됩니다/);
   assert.match(automation, /Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다/);
   assert.match(automation, /Groq \(openai\/gpt-oss-120b\) → Cloudflare \(@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast\) → OpenRouter/);
-  assert.match(automation, /자동 전환 경로 테스트는 Groq → Cloudflare → OpenRouter를 실제 호출하며 사용량·요금이 발생할 수 있습니다/);
+  assert.match(automation, /자동 전환 경로 시험은 Groq → Cloudflare → OpenRouter를 실제 호출하며 사용량·요금이 발생할 수 있습니다/);
+  assert.match(automation, /과거 시험 응답이며 현재 운영 모델의 정상 작동이나 잔액을 보증하지 않습니다/);
+  assert.match(automation, /마지막 시험 기록 성공`/);
+  assert.match(automation, /마지막 시험 응답 모델.*운영 경로 모델이라고 단정하지 않습니다/);
+  assert.match(automation, /Gemini 검수 실패 때만 대체로 호출됩니다/);
   assert.match(automation, /하루 10,000 Neurons까지 무료이며 초과 요청은 거부됩니다/);
   assert.match(automation, /Paid 요금제는 무료 할당량 초과분에 \$0\.011\/1,000 Neurons가 적용됩니다/);
-  assert.match(automation, /운영 설정 ON\/OFF와 연결 테스트 결과를 따로 표시합니다/);
-  assert.match(automation, /OFF 공급자는 서버 실행 순서에서 건너뜁니다/);
+  assert.match(automation, /운영 ON\/OFF와 마지막 시험 결과는 별도 정보입니다/);
+  assert.match(automation, /OFF 공급자와 재시도 대기 중인 공급자는 서버 실행 순서에서 건너뜁니다/);
   assert.match(automation, /summarizeIntegrationStates/);
   assert.match(testPage, /실제 API 요청이며 유료 사용량/);
   assert.match(testPage, /운영 경로: 텍스트 Groq → Cloudflare → OpenRouter/);
   assert.match(testPage, /외부 AI 업체에 전송/);
+  assert.match(testPage, /OpenRouter 텍스트 시험은 Nemotron 3\.5 Lightning Free, 운영 fallback은 Nemotron 3 Ultra Free/);
+  assert.match(testPage, /이 페이지 결과만으로 운영 모델의 품질 순위를 판단하지 마세요/);
 });
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
@@ -93,9 +99,10 @@ test('integration cards label saved AI account labels as test records, not activ
   const definition = automation.match(/function integrationIdentityLabel\(provider\) \{[\s\S]*?\n\}/)?.[0];
   assert.ok(definition, 'integration identity label helper exists');
   const label = new Function(`${definition}; return integrationIdentityLabel;`)();
-  assert.equal(label('gemini'), '최근 테스트 모델');
-  assert.equal(label('openrouter'), '최근 테스트 모델');
+  assert.equal(label('gemini'), '마지막 시험 응답 모델');
+  assert.equal(label('openrouter'), '마지막 시험 응답 모델');
   assert.equal(label('facebook'), '연결 계정');
+  assert.match(automation, /function connectionLight\(status\).*마지막 연결 시험 성공.*연결 시험 기록 없음/);
 });
 
 test('EXAONE test model uses the provider documented model ID', () => {
@@ -238,6 +245,23 @@ test('AI router falls back from OpenRouter to Groq using only the injected mock 
   assert.deepEqual(recorded.map(({ provider, failed }) => [provider, failed]), [['openrouter', true], ['groq', false]]);
   assert.equal(requests[0].body.model, 'nvidia/nemotron-3-ultra-550b-a55b:free');
   assert.equal(requests[1].body.model, 'openai/gpt-oss-120b');
+});
+
+test('Groq GPT-OSS requests JSON object mode and parses it without a live provider call', async () => {
+  const { requestAi } = await routerRuntime;
+  let requestBody;
+  const result = await requestAi('groq', { apiKey: 'fixture-key', model: 'openai/gpt-oss-120b' }, {
+    prompt: 'synthetic fixture', maxTokens: 25
+  }, async (endpoint, init) => {
+    assert.equal(new URL(endpoint).hostname, 'api.groq.com');
+    requestBody = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { content: '{"ok":true}' } }]
+    }), { status: 200 });
+  });
+
+  assert.deepEqual(requestBody.response_format, { type: 'json_object' });
+  assert.deepEqual(result.parsed, { ok: true });
 });
 
 test('AI router records privacy-minimized usage metadata for each provider attempt', async () => {
@@ -540,7 +564,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(automation, /추정 비용은 공개 단가 기준이며 실제 청구액은 계정 요금제·무료 할당량에 따라 다를 수 있습니다/);
   assert.match(apiSettings, /마지막 확인/);
   assert.match(apiSettings, /운영 설정 ON/);
-  assert.match(apiSettings, /연결 테스트 성공/);
+  assert.match(apiSettings, /마지막 연결 시험 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
   assert.match(indexHtml, /content-automation\.js\?v=ai-provider-fallback-order-20261214/);

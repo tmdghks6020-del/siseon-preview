@@ -181,10 +181,10 @@ const integrationMeta = {
   instagram: { title: 'Instagram', group: 'marketing', description: '비즈니스/크리에이터 계정의 게시 권한 토큰과 계정 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 액세스 토큰' }, { name: 'accountId', label: 'Instagram 계정 ID', type: 'text', placeholder: 'Instagram professional account ID' }] },
   facebook: { title: 'Facebook 페이지', group: 'marketing', description: '게시 권한이 있는 Facebook 페이지 토큰과 페이지 ID를 연결합니다.', fields: [{ name: 'accessToken', label: '페이지 액세스 토큰', type: 'password', placeholder: 'Meta에서 발급한 페이지 액세스 토큰' }, { name: 'accountId', label: 'Facebook 페이지 ID', type: 'text', placeholder: 'Facebook Page ID' }] }
 };
-function connectionLight(status) { const label = status === 'connected' ? '연결 테스트 성공' : status === 'error' ? '연결 테스트 실패' : '연결 테스트 전'; return `<span class="connection-light ${status === 'connected' ? 'is-on' : 'is-off'}" aria-label="${label}"></span>`; }
+function connectionLight(status) { const label = status === 'connected' ? '마지막 연결 시험 성공' : status === 'error' ? '마지막 연결 시험 실패' : '연결 시험 기록 없음'; return `<span class="connection-light ${status === 'connected' ? 'is-on' : 'is-off'}" aria-label="${label}"></span>`; }
 function integrationIdentityLabel(provider) {
   return ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'].includes(provider)
-    ? '최근 테스트 모델' : '연결 계정';
+    ? '마지막 시험 응답 모델' : '연결 계정';
 }
 async function getIntegrations() {
   if (!isAdmin) throw new Error('운영자 로그인이 필요합니다.');
@@ -259,7 +259,7 @@ async function renderApiSettings() {
       const runtimeState = window.SISEON_ADMIN_OPERATIONS.integrationRuntimeState(row);
       const runtimeLabel = runtimeState === 'enabled' ? '운영 설정 ON' : runtimeState === 'disabled' ? '운영 설정 OFF' : '운영 설정 확인 필요';
       const runtimeClass = runtimeState === 'enabled' ? 'active' : 'inactive';
-      const connectionLabel = active ? '연결 테스트 성공' : row?.status === 'error' ? '연결 테스트 실패' : '연결 테스트 전';
+      const connectionLabel = active ? '마지막 연결 시험 성공' : row?.status === 'error' ? '마지막 연결 시험 실패' : '연결 시험 기록 없음';
       const fields = meta.fields.map((field) => `<label>${esc(field.label)}<input name="${field.name}" type="${field.type}" ${field.name === 'apiKey' ? 'autocomplete="new-password"' : ''} placeholder="${esc(field.placeholder)}" ${field.name === 'model' ? '' : 'required'}></label>`).join('');
       const tested = (row?.last_tested_at ? `마지막 확인 ${esc(new Date(row.last_tested_at).toLocaleString('ko-KR'))}` : '아직 연결 테스트를 하지 않았습니다.') + (row?.cooldown_until && Date.parse(row.cooldown_until)>Date.now() ? ` · ${esc(new Date(row.cooldown_until).toLocaleTimeString('ko-KR'))} 이후 재시도` : '');
       const error = row?.status === 'error' && row.last_error ? `<p class="integration-error">${esc(row.last_error)}</p>` : '';
@@ -268,7 +268,7 @@ async function renderApiSettings() {
     };
     const summary = (providers) => {
       const state = window.SISEON_ADMIN_OPERATIONS.summarizeIntegrationStates(rows, providers);
-      return `${state.enabled}/${state.total} 운영 설정 ON · ${state.connected}/${state.total} 연결 테스트 통과`;
+      return `${state.enabled}/${state.total} 운영 설정 ON · ${state.connected}/${state.total} 마지막 시험 기록 성공`;
     };
     const aiProviders = ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'];
     const socialProviders = ['facebook', 'instagram'];
@@ -281,9 +281,9 @@ async function renderApiSettings() {
         <div class="integration-card">
           <h3>자동 전환 순서</h3>
           <p><strong>시사 소재·안건/SNS 초안·네이버 블로그 편집·베타 커뮤니티</strong> · Groq (openai/gpt-oss-120b) → Cloudflare (@cf/meta/llama-3.3-70b-instruct-fp8-fast) → OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free)</p>
-          <p><strong>이미지 생성</strong> · OpenAI API 고정</p>
-          <p><strong>사진 검수</strong> · Gemini (gemini-3.5-flash-lite) → OpenAI (gpt-6-luna)</p>
-          <p>각 공급자의 운영 설정 ON/OFF와 연결 테스트 결과를 따로 표시합니다. OFF 공급자는 서버 실행 순서에서 건너뜁니다. 자동 전환 경로 테스트는 Groq → Cloudflare → OpenRouter를 실제 호출하며 사용량·요금이 발생할 수 있습니다. Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다. Cloudflare Free tier는 무료 한도 초과 요청을 거부하며 Paid 요금제는 초과 사용량을 청구할 수 있습니다. OpenAI 연결 테스트는 이미지를 생성합니다.</p>
+          <p><strong>이미지 생성</strong> · OpenAI API 고정 (현재 운영 모델은 연결 시험 카드와 다를 수 있음)</p>
+          <p><strong>사진 검수</strong> · Gemini (gemini-3.5-flash-lite) → OpenAI (gpt-6-luna). OpenAI는 Gemini 검수 실패 때만 대체로 호출됩니다.</p>
+          <p>각 공급자의 운영 ON/OFF와 마지막 시험 결과는 별도 정보입니다. 카드의 성공 표시는 저장된 설정을 사용한 과거 시험 응답이며 현재 운영 모델의 정상 작동이나 잔액을 보증하지 않습니다. ‘마지막 시험 응답 모델’은 그 연결 시험이 응답한 모델명이며 운영 경로 모델이라고 단정하지 않습니다. EXAONE은 현재 자동 작성 경로에서 사용하지 않습니다. OFF 공급자와 재시도 대기 중인 공급자는 서버 실행 순서에서 건너뜁니다. 자동 전환 경로 시험은 Groq → Cloudflare → OpenRouter를 실제 호출하며 사용량·요금이 발생할 수 있습니다. Groq Free tier 한도 초과 시 요청은 거부되고 Developer tier는 과금됩니다. Cloudflare Free tier는 무료 한도 초과 요청을 거부하며 Paid 요금제는 초과 사용량을 청구할 수 있습니다. OpenAI 연결 시험은 이미지 한 장을 생성합니다.</p>
           <div class="integration-actions"><button type="button" class="table-action" data-integration-action="fallback-test">자동 전환 경로 테스트</button></div>
           <p id="aiFallbackTestResult" aria-live="polite"></p>
         </div>
