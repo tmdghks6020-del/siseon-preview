@@ -2295,7 +2295,7 @@ document.querySelector('#archivePageList').addEventListener('click', (event) => 
 const adminView = document.querySelector('#adminView');
 const adminEntryButton = document.querySelector('#adminEntryButton');
 const editorialForm = document.querySelector('#editorialForm');
-const editorialFieldNames = ['category', 'title', 'intro', 'facts', 'imageKeywords', 'forText', 'againstText'];
+const editorialFieldNames = ['category', 'title', 'intro', 'facts', 'imageKeywords', 'source', 'sourceDate', 'sourceUrl', 'forText', 'againstText'];
 let isVerifiedAdmin = false;
 let requestedAdminPage = new URLSearchParams(window.location.search).get('adminPage') === 'announcements' ? 'announcements' : 'overview';
 
@@ -2332,7 +2332,7 @@ function currentDraftFromForm() {
     id: activeDraftId || editorialState.pending[0]?.id || `editorial-${Date.now()}`,
     category: values.category.trim(), title: values.title.trim(), intro: values.intro.trim(),
     facts: values.facts.split('\n').map((fact) => fact.trim()).filter(Boolean),
-    source: savedMetadata.source || '', sourceUrl: savedMetadata.sourceUrl || '',
+    source: values.source.trim(), sourceDate: values.sourceDate.trim() || null, sourceUrl: values.sourceUrl.trim(),
     forText: values.forText.trim(), againstText: values.againstText.trim()
   };
 }
@@ -3491,7 +3491,29 @@ document.querySelector('#rewriteDraftButton').addEventListener('click', async (e
   }
 });
 
+function validateAdminSourceUrl() {
+  const sourceUrl = String(editorialForm.elements.namedItem('sourceUrl')?.value || '').trim();
+  if (!sourceUrl) return true;
+  const field = editorialForm.elements.namedItem('sourceUrl');
+  const status = document.querySelector('#draftStatus');
+  if (sourceUrl) {
+    let valid = false;
+    try {
+      const url = new URL(sourceUrl);
+      const host = url.hostname.toLowerCase().replace(/\.$/, '');
+      valid = url.protocol === 'https:' && !url.username && !url.password && host.includes('.') && !host.includes(':') && !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && !/^(?:localhost|.*\.localhost|.*\.local|.*\.internal|.*\.test|(?:.*\.)?bing\.com)$/.test(host);
+    } catch { /* Invalid URL. */ }
+    if (!valid) {
+      status.textContent = '공개 출처의 HTTPS 링크를 확인해 주세요.';
+      field?.focus();
+      return false;
+    }
+  }
+  return true;
+}
+
 document.querySelector('#saveDraftButton').addEventListener('click', async () => {
+  if (!validateAdminSourceUrl()) return;
   const draft = saveCurrentDraft();
   if (!draft) return;
   if (!window.SISEON_TOPIC_ADMIN) { document.querySelector('#draftStatus').textContent = 'Supabase 안건 검토 연결을 확인해 주세요.'; return; }
@@ -3522,6 +3544,7 @@ document.querySelector('#rejectDraftButton').addEventListener('click', async () 
 });
 document.querySelector('#approveDraftButton').addEventListener('click', async (event) => {
   event.preventDefault();
+  if (!validateAdminSourceUrl()) return;
   document.querySelector('#draftStatus').textContent = '승인할 내용을 확인하고 있습니다…';
   const draft = currentDraftFromForm();
   const requiredFields = [
@@ -3572,6 +3595,7 @@ document.querySelector('#approveDraftButton').addEventListener('click', async (e
   renderAdminDashboard();
 });
 document.querySelector('#publishDraftNowButton').addEventListener('click', async () => {
+  if (!validateAdminSourceUrl()) return;
   const draft = currentDraftFromForm();
   const requiredFields = [
     ['카테고리', draft.category], ['투표 제목', draft.title], ['주제 설명', draft.intro],
