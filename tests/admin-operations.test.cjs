@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows } = require('../admin-operations.js');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
@@ -20,6 +21,32 @@ const reversibleTopicMigrationPath = path.resolve(__dirname, '..', 'supabase/mig
 const reversibleTopicMigration = require('node:fs').existsSync(reversibleTopicMigrationPath) ? readFileSync(reversibleTopicMigrationPath, 'utf8') : '';
 const suspensionExpiryPreflightPath = path.resolve(__dirname, '..', 'docs/operations/admin-migrations-readonly-preflight-2026-12-12.sql');
 const suspensionExpiryPreflight = require('node:fs').existsSync(suspensionExpiryPreflightPath) ? readFileSync(suspensionExpiryPreflightPath, 'utf8') : '';
+
+test('member inquiry history displays the available reply when either request rejects', async () => {
+  const start = app.indexOf('async function loadMyInquiries(');
+  const end = app.indexOf('function openInquiryReply(', start);
+  const render = app.slice(start, end);
+  const routes = {
+    get_my_siseon_inquiries: '#memberInquiries',
+    get_my_siseon_partnership_inquiries: '#memberPartnershipInquiries'
+  };
+  for (const [failedRpc, failedSelector] of Object.entries(routes)) {
+    const targets = Object.fromEntries(Object.values(routes).map(selector => [selector, { isConnected: true }]));
+    await runInNewContext(render + '\nloadMyInquiries("member", 1);', {
+      document: { querySelector: selector => targets[selector] },
+      memberPageLoad: 1,
+      memberSession: { user: { id: 'member' } },
+      escapeSiteText: String,
+      memberAuth: { rpc: async name => {
+        if (name === failedRpc) throw new Error('Network failure');
+        return { data: [{ title: '문의', message: '본문', reply: '답변 예시', created_at: '2026-12-14', replied_at: '2026-12-14' }] };
+      } }
+    });
+    const available = Object.values(routes).find(selector => selector !== failedSelector);
+    assert.match(targets[failedSelector].textContent, /불러오지 못했습니다/);
+    assert.match(targets[available].innerHTML, /답변 예시/);
+  }
+});
 
 test('admin operations notice describes current save and AI review behavior', () => {
   const notice = indexHtml.slice(indexHtml.indexOf('class="admin-demo-notice"'), indexHtml.indexOf('</details>', indexHtml.indexOf('class="admin-demo-notice"')));
