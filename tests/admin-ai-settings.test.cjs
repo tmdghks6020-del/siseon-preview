@@ -392,7 +392,8 @@ test('social draft instructions do not promise web search on the Groq/OpenRouter
   const prompt = contentAdmin.match(/function promptFor\([\s\S]*?(?=\nfunction openAiImagePayload)/)?.[0] || '';
   assert.ok(prompt);
   assert.match(contentAdmin, /const PRODUCTION_TEXT_ORDER = \['groq', 'openrouter'\]/);
-  assert.match(prompt, /입력된 출처만 참고하고/);
+  assert.match(prompt, /입력된 출처만 참고하고, 입력에 없는 자료나 출처를 추가하지 않는다/);
+  assert.doesNotMatch(contentAdmin, /runAi\(\{prompt:promptFor\(input\),search:true/);
   assert.doesNotMatch(prompt, /웹 검색으로 확인되는 자료/);
 });
 
