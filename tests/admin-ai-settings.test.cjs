@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { runInNewContext } = require('node:vm');
 
 const source = (file) => readFileSync(path.resolve(__dirname, '..', file), 'utf8');
 const automation = source('content-automation.js');
@@ -158,6 +159,25 @@ test('OpenRouter JSON format failures are distinguished from API connectivity fa
   assert.match(message, /인증 또는 네트워크 연결 오류와 구분됩니다/);
   assert.match(message, /운영 생성에도 JSON 응답이 필요하므로/);
   assert.equal(integrationFailureMessage('openrouter', new AiFailure('openrouter: 키·권한 확인 필요 (HTTP 401)', 401)), 'openrouter: 키·권한 확인 필요 (HTTP 401)');
+});
+
+test('production social draft requires usable text for every channel', async () => {
+  const start = contentAdmin.indexOf('async function generate(input:');
+  const end = contentAdmin.indexOf('async function loadAi(', start);
+  const generate = contentAdmin.slice(start, end)
+    .replace('input: Record<string, unknown>', 'input')
+    .replace('value:any', 'value')
+    .replace('value: unknown', 'value');
+  const platforms = ['instagram', 'facebook', 'naver_blog'];
+  for (const badDraft of [{ title: {}, body: '본문' }, { title: '제목', body: '  ' }, null]) {
+    const parsed = Object.fromEntries(platforms.map(platform => [platform, { title: '제목', body: '본문' }]));
+    parsed.instagram = badDraft;
+    await assert.rejects(runInNewContext(generate + '\ngenerate({})', {
+      platforms,
+      promptFor: () => 'fixture',
+      runAi: async (_, validate) => { validate(parsed); return { parsed }; }
+    }), /플랫폼 초안 누락/);
+  }
 });
 
 test('AI router records timeouts during response body reads before using fallback', async () => {

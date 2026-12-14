@@ -155,7 +155,11 @@ async function getOpenAiKey() {
 
 async function generate(input: Record<string, unknown>) {
   const result=await runAi({prompt:promptFor(input),search:true,maxTokens:7000,taskName:'social_draft'}, (value:any)=>{
-    if(platforms.some(p=>!value[p]?.title || !value[p]?.body)) throw new Error('플랫폼 초안 누락');
+    if (platforms.some(platform => {
+      const draft = value?.[platform];
+      return typeof draft?.title !== 'string' || !draft.title.trim()
+        || typeof draft?.body !== 'string' || !draft.body.trim();
+    })) throw new Error('플랫폼 초안 누락: 제목과 본문은 비어 있지 않은 문자열이어야 합니다.');
     for(const p of platforms) {value[p].needsReview=true;}
   });
   const blog = result.parsed.naver_blog;
