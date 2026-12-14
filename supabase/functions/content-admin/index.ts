@@ -9,6 +9,7 @@ import { TOPIC_GUIDELINES, TOPIC_GUIDELINES_VERSION } from '../_shared/topic-gui
 import { AI_ORDER, DEFAULT_MODELS, integrationFailureMessage, requestAi, routeAi, type AiUsageTask, type Provider } from '../_shared/ai-router.ts';
 import { extractUsageCounts, extractImageUsage, normalizeAiCallFailure, trackAiCall, recordAiUsage } from '../_shared/ai-telemetry.ts';
 import { redactPublicTextForAi, redactTextFieldsForAi } from '../_shared/privacy-redaction.ts';
+import { validateApiRoleTestOutput } from '../_shared/api-role-test-validation.ts';
 
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
@@ -1312,11 +1313,13 @@ async function handle(request: Request) {
             const result=await requestAi(provider as Provider,{...loaded.credentials,model},{prompt,taskName,maxTokens:role==='topic_selection'?1000:1500,timeoutMs:60000}); tokenUsage=result.usage; output=result.parsed;
           }
         }
+        if (role !== 'image_generate' && role !== 'image_review') output = validateApiRoleTestOutput(role, output);
         await recordAiUsage(service,{provider,model,task:taskName,outcome:'success',errorKind:null,latencyMs:Math.max(0,Date.now()-startedAt),...tokenUsage,isFallback:false});
         return respond({ok:true,role,provider,model,elapsedMs:Date.now()-startedAt,output,...(image?{image}:{})});
       } catch(error) {
         const message=clean((error as Error)?.message||'테스트 요청에 실패했습니다.',300).replace(/(?:Bearer\s+)?[A-Za-z0-9_-]{40,}/g,'[숨김]');
-        await recordAiUsage(service,{provider,model,task:taskName,outcome:'failure',errorKind:normalizeAiCallFailure(provider as Provider,error),latencyMs:Math.max(0,Date.now()-startedAt),inputTokens:null,outputTokens:null,isFallback:false});
+        const failureUsage=(error as any)?.usage;
+        await recordAiUsage(service,{provider,model,task:taskName,outcome:'failure',errorKind:normalizeAiCallFailure(provider as Provider,error),latencyMs:Math.max(0,Date.now()-startedAt),inputTokens:failureUsage?.inputTokens ?? tokenUsage.inputTokens,outputTokens:failureUsage?.outputTokens ?? tokenUsage.outputTokens,isFallback:false});
         console.error('api role test failed',role,provider,message);
         return respond({ok:false,role,provider,model,elapsedMs:Date.now()-startedAt,error:message},200);
       }

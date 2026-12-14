@@ -21,6 +21,7 @@ const telemetryRuntime = existsSync(telemetryModulePath) ? import(pathToFileURL(
 const routerRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-router.ts')).href);
 const betaContentPolicy = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/beta-content-policy.ts')).href);
 const privacyRedactionRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/privacy-redaction.ts')).href);
+const apiRoleValidationRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/api-role-test-validation.ts')).href);
 
 test('community comment review redacts common direct identifiers before provider submission', async () => {
   const { redactPublicTextForAi, redactTextFieldsForAi } = await privacyRedactionRuntime;
@@ -160,6 +161,27 @@ test('AI comparison UI labels the exact models sent by the Edge Function', () =>
   assert.doesNotMatch(testPage, /nvidia\/nemotron-3-ultra-550b-a55b:free/);
   assert.match(testPage, /gemini:'gemini-3\.5-flash'/);
   assert.match(testPage, /cloudflare:'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
+});
+
+test('API role tests reject incomplete JSON schemas and retain valid empty topic lists', async () => {
+  const { validateApiRoleTestOutput } = await apiRoleValidationRuntime;
+  const topic = { sourceTitle: '자료', question: '무엇을 선택할까?', decisionMaker: '주최자', choiceA: 'A', choiceB: 'B', reason: '가치 비교' };
+  assert.deepEqual(validateApiRoleTestOutput('topic_selection', { topics: [] }), { topics: [] });
+  assert.deepEqual(validateApiRoleTestOutput('topic_selection', { topics: [topic] }), { topics: [topic] });
+  assert.throws(() => validateApiRoleTestOutput('topic_selection', { topics: [{ ...topic, sourceTitle: undefined }] }), /sourceTitle 검증/);
+  const malformedKey = { ...topic, '/sourceTitle': topic.sourceTitle };
+  delete malformedKey.sourceTitle;
+  assert.throws(() => validateApiRoleTestOutput('topic_selection', { topics: [malformedKey] }), /sourceTitle 검증/);
+  assert.throws(() => validateApiRoleTestOutput('topic_selection', { topics: [topic, topic, topic, topic] }), /최대 3개/);
+  assert.throws(() => validateApiRoleTestOutput('social_draft', { facebook: '본문', instagram: '' }), /instagram 검증/);
+  assert.throws(() => validateApiRoleTestOutput('naver_edit', { title: '제목', body: '본문' }), /editorNotes 검증/);
+});
+
+test('API role test marks schema validation as invalid response and logs provider usage on post-response failure', () => {
+  assert.match(contentAdmin, /output = validateApiRoleTestOutput\(role, output\)/);
+  assert.match(contentAdmin, /failureUsage\?\.inputTokens \?\? tokenUsage\.inputTokens/);
+  assert.match(contentAdmin, /failureUsage\?\.outputTokens \?\? tokenUsage\.outputTokens/);
+  assert.match(contentAdmin, /normalizeAiCallFailure\(provider as Provider,error\)/);
 });
 
 test('Gemini image review connection test and production review share one model constant', () => {
