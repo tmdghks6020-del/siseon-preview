@@ -385,6 +385,14 @@ test('production text routes record fixed task labels for admin and beta generat
   assert.match(betaRunner, /recordAiUsage\(service,\s*\{provider,model,\.\.\.telemetry\}\)/);
 });
 
+test('social draft instructions do not promise web search on the Groq/OpenRouter production route', () => {
+  const prompt = contentAdmin.match(/function promptFor\([\s\S]*?(?=\nfunction openAiImagePayload)/)?.[0] || '';
+  assert.ok(prompt);
+  assert.match(contentAdmin, /const PRODUCTION_TEXT_ORDER = \['groq', 'openrouter'\]/);
+  assert.match(prompt, /입력된 출처만 참고하고/);
+  assert.doesNotMatch(prompt, /웹 검색으로 확인되는 자료/);
+});
+
 test('runtime AI usage does not overwrite the integration connection test state', () => {
   const adminRecorder = contentAdmin.match(/async function runAi\([\s\S]*?\n\}/)?.[0] || '';
   const betaRecorder = betaRunner.match(/async function runAi\([\s\S]*?\n\}/)?.[0] || '';
