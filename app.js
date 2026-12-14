@@ -4096,14 +4096,15 @@ document.querySelector('#topicGenerationMode').addEventListener('change',event=>
 async function loadMyInquiries(userId, request) {
   const target = document.querySelector('#memberInquiries');
   const partnershipTarget = document.querySelector('#memberPartnershipInquiries');
-  const [inquiries, partnerships] = await Promise.all([
+  const [inquiries, partnerships] = await Promise.allSettled([
     memberAuth.rpc('get_my_siseon_inquiries'),
     memberAuth.rpc('get_my_siseon_partnership_inquiries')
   ]);
   if (request !== memberPageLoad || memberSession?.user?.id !== userId) return;
-  const renderRows = (result, target, emptyText) => {
+  const renderRows = (settled, target, emptyText) => {
     if (!target?.isConnected) return;
-    if (result.error) { target.textContent = '내역을 불러오지 못했습니다. 마이페이지를 다시 열어 주세요.'; return; }
+    if (settled.status === 'rejected' || settled.value.error) { target.textContent = '내역을 불러오지 못했습니다. 마이페이지를 다시 열어 주세요.'; return; }
+    const result = settled.value;
     target.innerHTML = (result.data || []).map(item => {
       const repliedAt = item.replied_at || item.answered_at;
       return `<details class="member-activity"><summary>${escapeSiteText(item.title)} · ${repliedAt ? '답변 완료' : '답변 대기'}</summary><p class="member-caption">${new Date(item.created_at).toLocaleString('ko-KR')}</p><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.message)}</p>${repliedAt ? `<div class="member-record"><strong>[운영자]</strong><small>${new Date(repliedAt).toLocaleString('ko-KR')}</small><p style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeSiteText(item.reply || '')}</p></div>` : ''}</details>`;
