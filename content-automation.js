@@ -206,18 +206,43 @@ function renderAiUsageSummaryRow(row) {
   const taskLabel = aiUsageTaskLabels[row.task] || '기타';
   return `<tr><td>${esc(taskLabel)}</td><td>${esc(row.provider)}</td><td>${esc(row.model)}</td><td>${count(row.attempts)}</td><td>${rate}</td><td>${latency(row.p50_latency_ms)} / ${latency(row.p95_latency_ms)}</td><td>${count(row.input_tokens)}</td><td>${count(row.output_tokens)}</td><td>${cost}</td></tr>`;
 }
+function renderAiUsageFailureWarning(rows, days=30) {
+  const productionTasks = new Set(['topic_news_screen','community_comment_review','topic_generation','topic_rewrite','social_draft','blog_edit','image_generation','image_review','beta_bot_content']);
+  const providerFailures = new Map();
+  for (const row of rows) {
+    const attempts = Number(row.attempts);
+    const successRate = Number(row.success_rate);
+    if (!productionTasks.has(row.task) || !Number.isFinite(attempts) || attempts < 1 || row.success_rate == null || !Number.isFinite(successRate)) continue;
+    const summary = providerFailures.get(row.provider) || { attempts: 0, successes: 0, tasks: new Set() };
+    summary.attempts += attempts;
+    summary.successes += Math.round(attempts * successRate / 100);
+    summary.tasks.add(aiUsageTaskLabels[row.task] || '기타');
+    providerFailures.set(row.provider, summary);
+  }
+  const warnings = [...providerFailures.entries()].filter(([, summary]) => summary.attempts >= 3 && summary.successes / summary.attempts < 0.8);
+  if (!warnings.length) return '';
+  return `<strong>AI 공급자 오류를 확인해 주세요</strong><ul>${warnings.map(([provider, summary]) => `<li>${esc(provider)} · 선택한 ${Number(days)}일 동안 운영 요청 ${summary.attempts}회 중 ${summary.attempts-summary.successes}회 실패 · ${esc([...summary.tasks].join(', '))}</li>`).join('')}</ul><p>실패 원인은 한도 초과·공급자 장애·응답 형식 오류 등일 수 있습니다. 이 집계만으로 원인을 단정하지 말고 공급자 상태와 연결 시험 결과를 함께 확인하세요.</p>`;
+}
 async function loadAiUsageSummary(days=30) {
   const target = document.querySelector('#aiUsageSummaryRows');
   const status = document.querySelector('#aiUsageSummaryStatus');
+  const alert = document.querySelector('#aiUsageSummaryAlert');
   if (!target || !status || !isAdmin) return;
   status.textContent = 'AI 사용 현황을 불러오는 중입니다.';
   target.innerHTML = '<tr><td colspan="9">조회 중…</td></tr>';
+  if (alert) { alert.hidden = true; alert.textContent = ''; }
   try {
     const { rows = [] } = await call('ai-usage-summary',{days:Number(days)});
     target.innerHTML = rows.length ? rows.map(renderAiUsageSummaryRow).join('') : '<tr><td colspan="9">선택한 기간의 AI 호출 기록이 없습니다.</td></tr>';
+    const warningMarkup = renderAiUsageFailureWarning(rows, days);
+    if (alert && warningMarkup) {
+      alert.innerHTML = warningMarkup;
+      alert.hidden = false;
+    }
     status.textContent = '공급자가 제공한 사용량만 합산합니다. 추정 비용은 공개 단가 기준이며 실제 청구액은 계정 요금제·무료 할당량에 따라 다를 수 있습니다. 토큰·요금 정보가 없는 모델은 산정 불가로 표시됩니다.';
   } catch (error) {
     target.innerHTML = '<tr><td colspan="9">사용 현황을 불러오지 못했습니다.</td></tr>';
+    if (alert) { alert.hidden = true; alert.textContent = ''; }
     status.textContent = error.message || '권한 또는 데이터베이스 상태를 확인해 주세요.';
   }
 }
@@ -266,7 +291,7 @@ async function renderApiSettings() {
       </section>
       <section class="integration-group" aria-labelledby="aiUsageHeading">
         <div class="integration-group-heading"><div><h2 id="aiUsageHeading">AI 사용 현황</h2><p>실제 호출 시도별 공급자·모델 사용량과 응답 결과입니다. 프롬프트와 생성 문장은 저장하지 않습니다.</p></div><label>조회 기간 <select data-ai-usage-days><option value="7">최근 7일</option><option value="30" selected>최근 30일</option><option value="90">최근 90일</option></select></label></div>
-        <p id="aiUsageSummaryStatus" class="admin-footnote" aria-live="polite">조회 중…</p>
+        <div id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden></div><p id="aiUsageSummaryStatus" class="admin-footnote" aria-live="polite">조회 중…</p>
         <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>기능</th><th>공급자</th><th>모델</th><th>호출</th><th>성공률</th><th>응답시간 p50/p95</th><th>입력 토큰</th><th>출력 토큰</th><th>추정 비용(USD)</th></tr></thead><tbody id="aiUsageSummaryRows"><tr><td colspan="9">조회 중…</td></tr></tbody></table></div>
       </section>
       <section class="integration-group">

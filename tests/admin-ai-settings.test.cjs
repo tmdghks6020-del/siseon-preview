@@ -78,7 +78,10 @@ test('API settings show every provider and the actual production routes', () => 
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-failure-alerts-20261214/);
+  assert.match(automation, /id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden/);
+  assert.match(automation, /function renderAiUsageFailureWarning\(rows, days=30\)/);
+  assert.match(automation, /summary\.attempts >= 3 && summary\.successes \/ summary\.attempts < 0\.8/);
 });
 
 test('integration cards label saved AI account labels as test records, not active routing', () => {
@@ -501,7 +504,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /연결 테스트 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-failure-alerts-20261214/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {
@@ -530,4 +533,18 @@ test('AI usage rows distinguish unknown cost and tokens and escape model labels'
   assert.match(row, /75%/);
   assert.match(row, /120 ms/);
   assert.doesNotMatch(row, /NaN|undefined/);
+});
+
+test('AI usage warning flags repeated production failures but ignores isolated tests', () => {
+  const labels = automation.match(/const aiUsageTaskLabels = \{[\s\S]*?\n\};/)?.[0];
+  const definition = automation.match(/function renderAiUsageFailureWarning\(rows, days=30\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(definition, 'AI provider warning renderer exists');
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[char]);
+  const render = new Function('esc', `${labels};${definition}; return renderAiUsageFailureWarning;`)(escapeHtml);
+  assert.equal(render([{task:'beta_bot_content',provider:'openrouter',attempts:7,success_rate:0}],7).includes('7회 중 7회 실패'), true);
+  assert.equal(render([{task:'beta_bot_content',provider:'groq',attempts:20,success_rate:90}],30), '');
+  assert.equal(render([{task:'role_social_draft',provider:'openrouter',attempts:5,success_rate:0}],30), '');
+  assert.equal(render([{task:'beta_bot_content',provider:'openrouter',attempts:2,success_rate:0}],30), '');
+  assert.equal(render([{task:'beta_bot_content',provider:'openrouter',attempts:3,success_rate:null}],30), '');
+  assert.match(render([{task:'topic_generation',provider:'<provider>',attempts:3,success_rate:0}],30), /&lt;provider&gt;/);
 });
