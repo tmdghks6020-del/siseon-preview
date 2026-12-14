@@ -336,7 +336,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=atomic-announcement-audit-20261212/);
   assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
-  assert.match(indexHtml, /app\.js\?v=member-inquiry-load-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-review-source-links-20261214/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -470,9 +470,17 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /matchingDrafts\.slice\(\(reviewQueuePage - 1\) \* reviewQueuePageSize, reviewQueuePage \* reviewQueuePageSize\)/);
   assert.match(review, /editorialState\.pending\.find\(\(item\) => item\.id === activeDraftId\)/);
   assert.match(review, /rerenderReviewQueuePreservingEditor/);
+  assert.match(review, /dataSignals\?\.coverageSources/);
+  assert.match(review, /dataSignals\?\.primarySources/);
+  assert.match(review, /draft\.sourceUrl/);
+  assert.match(review, /seenSourceUrls/);
+  assert.match(review, /safeHttpsUrl\(source\.url\)/);
+  assert.match(review, /rel="noopener noreferrer"/);
+  assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=member-inquiry-load-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-review-source-links-20261214/);
+  assert.match(indexHtml, /styles\.css\?v=admin-review-source-links-20261214/);
 });
 
 test('audit view queries both server audit sources and keeps errors separate from empty results', () => {
@@ -730,5 +738,5 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=member-inquiry-load-20261214/);
+  assert.match(indexHtml, /app\.js\?v=admin-review-source-links-20261214/);
 });

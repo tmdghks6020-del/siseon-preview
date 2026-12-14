@@ -2414,10 +2414,25 @@ function renderReviewQueue() {
     const batchLabel = draft.dataSignals?.generationMode === 'manual' ? '운영자 직접 작성 · 검토 필요' : batch.length ? `이번 생성 후보 ${batch.length}개 중 ${batchPosition}번` : 'AI 검토 안건';
     const recency = draft.trendingReason ? `<small>주제 선정 이유 · ${escapeAdminHtml(draft.trendingReason)}</small>` : '';
     const selectedField = (draft.dataSignals?.manualReviewRequired ? '<small>관리자 직접 승인 필요 · 자동 승인 제외</small>' : '') + (draft.selectedField ? `<small>후보 생성 분야 · ${escapeAdminHtml(draft.selectedField)}</small>` : '');
+    const sourceCandidates = [
+      ...(draft.sourceUrl ? [{ title: draft.source || '대표 기사', publisher: draft.source || '', publishedAt: draft.sourceDate || '', url: draft.sourceUrl, kind: '대표 기사' }] : []),
+      ...(Array.isArray(draft.dataSignals?.coverageSources) ? draft.dataSignals.coverageSources.map((source) => ({ ...source, kind: '수집 기사', publisher: source.source || source.publisher })) : []),
+      ...(Array.isArray(draft.dataSignals?.primarySources) ? draft.dataSignals.primarySources.map((source) => ({ ...source, kind: '원자료' })) : [])
+    ].filter((source) => safeHttpsUrl(source.url));
+    const seenSourceUrls = new Set();
+    const sourceRows = sourceCandidates.filter((source) => {
+      const url = safeHttpsUrl(source.url);
+      if (seenSourceUrls.has(url)) return false;
+      seenSourceUrls.add(url);
+      return true;
+    }).slice(0, 10);
+    const evidence = sourceRows.length
+      ? `<section class="review-source-list"><strong>검토 출처</strong><ul>${sourceRows.map((source) => `<li><span>${escapeAdminHtml(source.kind)}${source.publisher ? ` · ${escapeAdminHtml(source.publisher)}` : ''}${source.publishedAt ? ` · ${escapeAdminHtml(source.publishedAt)}` : ''}</span><a href="${escapeAdminHtml(safeHttpsUrl(source.url))}" target="_blank" rel="noopener noreferrer">${escapeAdminHtml(source.title || source.url)}</a>${source.supports ? `<small>${escapeAdminHtml(source.supports)}</small>` : ''}</li>`).join('')}</ul></section>`
+      : '<p class="review-source-warning">검증 가능한 출처 링크가 없습니다. 원자료를 확인하기 전에는 공개하지 마세요.</p>';
     const reviewNote = [draft.dataSignals?.aiProvider ? `생성 AI: ${draft.dataSignals.aiProvider} · ${draft.dataSignals.aiModel || ''}` : '', draft.dataSignals?.editorialReview].filter(Boolean).join('\n');
     const guidelineNote = draft.dataSignals?.guidelineVersion ? `<small>작성 지침 · ${escapeAdminHtml(draft.dataSignals.guidelineVersion)}</small>` : '<small>새 작성 지침 적용 전 후보</small>';
     const bingEvidence = `${guidelineNote}${reviewNote ? `<details><summary>AI 편집 검토 의견</summary><p style="white-space:pre-wrap">${escapeAdminHtml(reviewNote)}</p></details>` : ''}`;
-    return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} · 운영자 검토 필요</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<details><summary>편집 정보</summary>${selectedField}${recency}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? '검토 중' : '검토하기'} <span>→</span></button></article>`;
+    return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} · 운영자 검토 필요</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<details><summary>편집 정보</summary>${selectedField}${recency}${evidence}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? '검토 중' : '검토하기'} <span>→</span></button></article>`;
   }).join('') || `<div class="empty-draft">${matchingDrafts.length ? '이 페이지에 표시할 후보가 없습니다.' : searchQuery ? '검색 조건에 맞는 검토 후보가 없습니다.' : categoryDrafts.length ? '선택한 분야의 검토 대기 안건이 없습니다.' : '검토 대기 안건이 없습니다.'}</div>`;
   const scheduledMarkup = scheduledTopicQueue.length ? `<section class="scheduled-topic-queue"><h3>예약 공개 안건 ${scheduledTopicQueue.length}건</h3>${scheduledTopicQueue.map((topic) => `<article><strong>${escapeAdminHtml(topic.title)}</strong><span>${escapeAdminHtml(topic.category)} · ${new Date(topic.scheduled_for).toLocaleString('ko-KR')} 공개 예정</span></article>`).join('')}</section>` : '';
   queue.innerHTML = `${pendingMarkup}${scheduledMarkup}`;

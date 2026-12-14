@@ -566,3 +566,5 @@ button:disabled{cursor:not-allowed;opacity:.58}
   #homeView .home-intro-actions{margin-top:16px}
   #homeView .home-intro-actions a{min-height:44px}
 }
+
+.review-source-list{margin-top:10px;padding-top:9px;border-top:1px solid #eee8e2}.review-source-list>strong{display:block;color:#28463c;font-size:11px}.review-source-list ul{display:grid;gap:9px;margin:7px 0 0;padding:0;list-style:none}.review-source-list li{display:grid;gap:2px}.review-source-list li span,.review-source-list li small{color:#81756f;font-size:10px;line-height:1.5}.review-source-list a{color:#8e3f2b;font-size:11px;line-height:1.5;text-decoration:underline;overflow-wrap:anywhere}.review-source-warning{margin:9px 0 2px;padding:8px 10px;border-radius:7px;background:#fff4ed;color:#8d3e29;font-size:10px;line-height:1.6}
