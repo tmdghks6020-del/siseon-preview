@@ -45,6 +45,10 @@
     element.setAttribute('aria-label', `${value}건`);
   }
 
+  function countOutstandingSupport(rows) {
+    return (Array.isArray(rows) ? rows : []).filter((item) => !['답변 완료', '완료'].includes(item?.status)).length;
+  }
+
   function integrationRuntimeState(row) {
     return row?.enabled === true ? 'enabled' : row?.enabled === false ? 'disabled' : 'unknown';
   }
@@ -121,7 +125,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

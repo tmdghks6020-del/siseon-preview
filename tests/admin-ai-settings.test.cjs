@@ -77,7 +77,7 @@ test('API settings show every provider and the actual production routes', () => 
 });
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
-  assert.match(indexHtml, /admin-operations\.js\?v=admin-list-pagination-20261212/);
+  assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
   assert.match(indexHtml, /content-automation\.js\?v=ai-provider-failure-alerts-20261214/);
   assert.match(automation, /id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden/);
   assert.match(automation, /function renderAiUsageFailureWarning\(rows, days=30\)/);
