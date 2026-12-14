@@ -4,6 +4,7 @@ const root = () => document.querySelector('#contentAutomationRoot');
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const platformNames = { instagram: '인스타그램', facebook: '페이스북', naver_blog: '네이버 블로그' };
 let supabase; let currentUser = null; let isAdmin = false; let contents = [];
+let contentPage = 1; let contentPageInfo = null;
 function topicDraftFromRow(row) {
   return {
     voteOptions: row.vote_options || ['찬성','반대','판단 보류'], id: row.id, batchId: row.batch_id, category: row.category, title: row.title, intro: row.intro,
@@ -52,10 +53,15 @@ function render() {
   const target = root(); if (!target) return;
   const scoped = contents.filter(item => item.issueId === target.dataset.issueId && item.status !== 'rejected');
   const counts = scoped.reduce((acc, item) => (acc[item.status] = (acc[item.status] || 0) + 1, acc), {});
+  const pageInfo = contentPageInfo;
+  const pageCount = pageInfo?.total == null ? null : Math.max(1, Math.ceil(pageInfo.total / pageInfo.pageSize));
+  const pageNav = pageInfo && (pageInfo.page > 1 || pageInfo.hasMore)
+    ? `<nav class="content-auto-pagination" aria-label="홍보 콘텐츠 페이지"><span>${pageInfo.start}–${pageInfo.end}${pageInfo.total == null ? '건' : ` / ${pageInfo.total}건`} · ${pageInfo.page}${pageCount ? ` / ${pageCount}페이지` : '페이지'}</span><div><button type="button" data-content-page="previous" ${pageInfo.page <= 1 ? 'disabled' : ''}>이전</button><button type="button" data-content-page="next" ${!pageInfo.hasMore ? 'disabled' : ''}>다음</button></div></nav>`
+    : '';
   target.innerHTML = `
     <div class="content-auto-toolbar"><div><strong>승인 전 자동 발행 차단</strong><p>게시물은 관리자 검토·승인 후에만 예약 대기열에 들어갑니다. 네이버 블로그는 복사·수동 게시 방식입니다.</p><p>서비스 키와 계정 토큰은 API 설정에서 서버에 암호화 저장합니다.</p></div><button type="button" class="table-action" data-content-action="refresh">새로고침</button></div>
-    <div class="content-status-strip"><span>검토 대기 <b>${counts.review_required || 0}</b></span><span>승인 <b>${counts.approved || 0}</b></span><span>예약·발행 대기 <b>${counts.queued || 0}</b></span><span>발행 완료 <b>${counts.published || 0}</b></span><span>실패 <b>${counts.failed || 0}</b></span></div>
-    <div class="content-auto-list">${scoped.map(renderContent).join('') || '<p class="table-empty">아직 생성된 콘텐츠가 없습니다.</p>'}</div>`;
+    <div class="content-status-strip"><span>현재 페이지 검토 대기 <b>${counts.review_required || 0}</b></span><span>현재 페이지 승인 <b>${counts.approved || 0}</b></span><span>현재 페이지 예약·발행 대기 <b>${counts.queued || 0}</b></span><span>현재 페이지 발행 완료 <b>${counts.published || 0}</b></span><span>현재 페이지 실패 <b>${counts.failed || 0}</b></span></div>
+    <div class="content-auto-list">${scoped.map(renderContent).join('') || '<p class="table-empty">아직 생성된 콘텐츠가 없습니다.</p>'}</div>${pageNav}`;
 }
 
 async function findPollPhotos(query) {
@@ -81,8 +87,6 @@ async function previewPollPhoto(info, title, color, format, brief) {
   const photo = await createImageBitmap(await response.blob());
   try { return makePollShareCard({ ...brief, title, color, format, credit: info.sourceName }, photo); } finally { photo.close(); }
 }
-
-const searchedDrafts = new Set();
 
 function naverBlogPreview(data, images, forClipboard = false) {
   const title = '<h2 style="margin:0 0 16px;font-size:28px;font-weight:800;line-height:1.35;color:#2d211d">' + esc(data.title || '') + '</h2>';
@@ -306,12 +310,16 @@ async function renderApiSettings() {
 async function loadContents() {
   if (!isAdmin) return;
   renderNotice('콘텐츠와 게시 이력을 불러오는 중입니다.');
-  try { ({ contents } = await call('list')); render();
-    for (const button of root()?.querySelectorAll('[data-content-action="search-photos"]') || []) {
-      if (searchedDrafts.has(button.dataset.id)) continue;
-      searchedDrafts.add(button.dataset.id);
-      button.click();
-    } }
+  try {
+    const target = root();
+    const issueId = target?.dataset.issueId || '';
+    if (!issueId) contentPage = 1;
+    const result = await call('list', { ...(issueId ? { issueId } : {}), page: contentPage });
+    contents = result.contents || [];
+    contentPageInfo = result.pageInfo || null;
+    contentPage = contentPageInfo?.page || 1;
+    render();
+  }
   catch (error) { renderPollPromotionStatuses(true); renderNotice(error.message || '콘텐츠를 불러오지 못했습니다.', true); }
 }
 function renderAuthState() {
@@ -598,6 +606,13 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
       }
     } catch (error) { window.alert(error.message || 'API 설정을 변경하지 못했습니다.'); }
     finally { integrationButton.disabled = false; }
+    return;
+  }
+  const pageButton = event.target.closest('[data-content-page]');
+  if (pageButton) {
+    if (pageButton.disabled) return;
+    contentPage = Math.max(1, contentPage + (pageButton.dataset.contentPage === 'next' ? 1 : -1));
+    await loadContents();
     return;
   }
   const button = event.target.closest('[data-content-action]'); if (!button) return;

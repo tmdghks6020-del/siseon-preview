@@ -219,6 +219,23 @@ test('AI integration summary separates runtime enablement from connection test s
   assert.match(renderer, /연결 테스트/);
 });
 
+test('promotion content is paged per issue and photo search waits for an explicit click', () => {
+  const renderer = readFileSync(path.resolve(__dirname, '..', 'content-automation.js'), 'utf8');
+  const handler = readFileSync(path.resolve(__dirname, '..', 'supabase/functions/content-admin/index.ts'), 'utf8');
+  const listAction = handler.slice(handler.indexOf("if (action === 'list')"), handler.indexOf("if (action === 'save')", handler.indexOf("if (action === 'list')")));
+  const loadContents = renderer.match(/async function loadContents\(\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(listAction, /\.select\('\*', \{ count: 'exact' \}\)/);
+  assert.match(listAction, /\.eq\('issue_id', issueId\)/);
+  assert.match(listAction, /\.range\(start, start \+ pageSize\)/);
+  assert.match(listAction, /pageInfo: \{ page, pageSize, total: count \?\? null, hasMore/);
+  assert.match(listAction, /for \(const job of jobs\) if \(!jobMap\.has\(job\.content_id\)\)/);
+  assert.match(loadContents, /call\('list', \{ .*issueId.*page: contentPage/s);
+  assert.doesNotMatch(loadContents, /\.click\(\)/);
+  assert.match(renderer, /data-content-page="next"/);
+  assert.match(renderer, /data-content-page="previous"/);
+  assert.match(renderer, /aria-label="홍보 콘텐츠 페이지"/);
+});
+
 test('admin audit failures are surfaced and every completed admin action awaits its log result', () => {
   const logger = app.match(/async function logAdminAction\([\s\S]*?\n\}/)?.[0] || '';
   assert.match(logger, /persistAdminAuditAction/);
@@ -343,7 +360,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 });
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-fallback-order-20261214/);
+  assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
   assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
   assert.match(indexHtml, /app\.js\?v=audit-retention-limit-label-20261214/);
 });

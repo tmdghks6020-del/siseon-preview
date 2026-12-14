@@ -1564,13 +1564,33 @@ async function handle(request: Request) {
       return respond({ok:true});
     }
     if (action === 'list') {
-      const [{ data: rows, error }, { data: jobs, error: jobsError }] = await Promise.all([
-        service.from('generated_contents').select('*').order('created_at', { ascending: false }).limit(100),
-        service.from('publishing_jobs').select('*').order('created_at', { ascending: false }).limit(100)
-      ]);
-      if (error || jobsError) throw error || jobsError;
-      const jobMap = new Map((jobs || []).map((job: any) => [job.content_id, job]));
-      return respond({ contents: (rows || []).filter((row: any) => row.platform !== 'threads').map((row: any) => ({ ...row, id: row.id, issueId: row.issue_id, issueTitle: row.issue_title, approvedAt: row.approved_at, errorMessage: row.error_message, externalPostUrl: row.external_post_url, scheduledAt: (jobMap.get(row.id) as any)?.scheduled_at || null, jobStatus: (jobMap.get(row.id) as any)?.status || null, retryCount: (jobMap.get(row.id) as any)?.retry_count || 0 })) });
+      const page = Number(body.page || 1);
+      const pageSize = 50;
+      const issueId = clean(body.issueId, 64);
+      if (!Number.isSafeInteger(page) || page < 1 || page > 10000) return fail('홍보 콘텐츠 페이지 번호가 올바르지 않습니다.', 400);
+      if (issueId && !/^[0-9a-f-]{36}$/i.test(issueId)) return fail('안건 ID가 올바르지 않습니다.', 400);
+      const start = (page - 1) * pageSize;
+      let contentQuery = service.from('generated_contents').select('*', { count: 'exact' })
+        .neq('platform', 'threads').order('created_at', { ascending: false }).order('id', { ascending: false });
+      if (issueId) contentQuery = contentQuery.eq('issue_id', issueId);
+      const { data: pageRows, error, count } = await contentQuery.range(start, start + pageSize);
+      if (error) throw error;
+      const hasMore = (pageRows || []).length > pageSize;
+      const rows = (pageRows || []).slice(0, pageSize);
+      const contentIds = rows.map((row: any) => row.id);
+      let jobs: any[] = [];
+      if (contentIds.length) {
+        const { data, error: jobsError } = await service.from('publishing_jobs').select('*').in('content_id', contentIds)
+          .order('created_at', { ascending: false }).limit(pageSize * 5);
+        if (jobsError) throw jobsError;
+        jobs = data || [];
+      }
+      const jobMap = new Map<string, any>();
+      for (const job of jobs) if (!jobMap.has(job.content_id)) jobMap.set(job.content_id, job);
+      return respond({
+        contents: rows.map((row: any) => ({ ...row, id: row.id, issueId: row.issue_id, issueTitle: row.issue_title, approvedAt: row.approved_at, errorMessage: row.error_message, externalPostUrl: row.external_post_url, scheduledAt: jobMap.get(row.id)?.scheduled_at || null, jobStatus: jobMap.get(row.id)?.status || null, retryCount: jobMap.get(row.id)?.retry_count || 0 })),
+        pageInfo: { page, pageSize, total: count ?? null, hasMore, start: rows.length ? start + 1 : 0, end: start + rows.length }
+      });
     }
     if (action === 'save') {
       const { error } = await service.rpc('admin_save_content', { p_content_id: body.id, p_actor: actor.id, p_content: body.content });
