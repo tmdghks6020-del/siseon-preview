@@ -11,6 +11,7 @@ import { AI_ORDER, DEFAULT_MODELS, integrationFailureMessage, requestAi, routeAi
 import { extractUsageCounts, extractImageUsage, normalizeAiCallFailure, trackAiCall, recordAiUsage } from '../_shared/ai-telemetry.ts';
 import { redactPublicTextForAi, redactTextFieldsForAi } from '../_shared/privacy-redaction.ts';
 import { validateApiRoleTestOutput } from '../_shared/api-role-test-validation.ts';
+import { allowedProvider, configuredRoleOrder, isAiRole, roleCatalog, roleForTask } from '../_shared/ai-role-settings.ts';
 
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
@@ -218,8 +219,9 @@ async function loadAi(provider:Provider) {
 }
 async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order?:readonly Provider[], progress?:(event:any)=>void) {
   const selectedOrder=order || PRODUCTION_TEXT_ORDER;
+  const configuredOrder=await configuredRoleOrder(service,roleForTask(task.taskName,selectedOrder),selectedOrder);
   const routedTask=selectedOrder[0]==='gemini' && !task.timeoutMs ? {...task,timeoutMs:task.taskName==='social_draft'?120000:60000} : task;
-  return routeAi(routedTask,{load:loadAi,validate,order:selectedOrder,progress,record:async(provider,error,model,telemetry)=>{
+  return routeAi(routedTask,{load:loadAi,validate,order:configuredOrder,progress,record:async(provider,error,model,telemetry)=>{
       const {error:dbError}=await service.from('integration_connections').update({cooldown_until:error?new Date(Date.now()+error.retryAfter*1000).toISOString():null}).eq('provider',provider);
     if(dbError) throw new Error('AI 재시도 대기 상태 저장에 실패했습니다.');
     if (telemetry) await recordAiUsage(service,{provider,model,...telemetry});
@@ -1228,6 +1230,28 @@ async function handle(request: Request) {
       const { data, error } = await service.from('integration_connections').select('provider,connection_group,status,account_label,last_tested_at,last_error,updated_at,cooldown_until,enabled').order('provider');
       if (error) throw error;
       return respond({ integrations: data || [] });
+    }
+    if (action === 'ai-role-settings-list') {
+      const {data,error}=await service.from('ai_role_preferences').select('role,provider');
+      if(error) throw new Error('AI 역할 설정을 불러오지 못했습니다.');
+      const {data:connections,error:connectionError}=await service.from('integration_connections').select('provider,enabled,cooldown_until,status');
+      if(connectionError) throw new Error('AI 연결 상태를 불러오지 못했습니다.');
+      const states=new Map((connections || []).map((row:any)=>[row.provider,row]));
+      const preferences=new Map((data || []).map((row:any)=>[row.role,row.provider]));
+      return respond({roles:roleCatalog().map(item=>({...item,preferred:preferences.get(item.role) || null,
+        options:item.options.map(option=>({...option,enabled:states.get(option.provider)?.enabled !== false,
+          cooldownUntil:states.get(option.provider)?.cooldown_until || null,
+          connected:states.get(option.provider)?.status === 'connected'}))}))});
+    }
+    if (action === 'ai-role-settings-save') {
+      if(!isAiRole(body.role) || (body.provider!==null && !allowedProvider(body.role,body.provider))) {
+        return fail('허용된 역할과 모델을 선택해 주세요.',400);
+      }
+      const {error}=await service.rpc('service_set_ai_role_preference',{
+        p_actor:actor.id,p_role:body.role,p_provider:body.provider
+      });
+      if(error) throw new Error('AI 역할 설정을 저장하지 못했습니다.');
+      return respond({ok:true});
     }
     if (action === 'ai-usage-summary') {
       const days = Number(body.days);

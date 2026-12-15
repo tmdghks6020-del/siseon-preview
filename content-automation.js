@@ -346,13 +346,18 @@ async function renderApiSettings() {
     const aiProviders = ['openrouter', 'groq', 'gemini', 'openai', 'exaone', 'cloudflare'];
     const socialProviders = ['facebook', 'instagram'];
     target.innerHTML = `
+      <section class="integration-group" aria-labelledby="aiRoleSettingsHeading">
+        <div class="integration-group-heading"><div><h2 id="aiRoleSettingsHeading">기능별 AI 모델 선택</h2><p>허용된 모델 중 첫 번째 모델을 선택합니다. 실패하면 기존 순서의 나머지 모델을 시도합니다.</p></div></div>
+        <div id="aiRoleSettings" aria-live="polite">모델 설정을 불러오는 중입니다.</div>
+      </section>
       <section class="integration-group">
         <div class="integration-card"><div class="integration-card-head"><div><h3>역할별 API 테스트</h3></div><span class="integration-state manual">운영 경로 미변경</span></div><p>안건 선별·SNS/네이버 문안·이미지 생성·사진 검수를 역할별 고정 모델로 시험합니다. 실제 요청 결과만 화면에 표시합니다.</p><a href="./ai-api-test.html" class="primary-button" style="display:inline-block;text-decoration:none">테스트 페이지 열기 →</a></div>
       </section>
       <section class="integration-group">
         <div class="integration-group-heading"><div><h2>AI 서비스</h2><p>안건·홍보 문구와 이미지 생성에 사용합니다.</p></div><span class="integration-summary">${summary(aiProviders)}</span></div>
         <div class="integration-card">
-          <h3>자동 전환 순서</h3>
+          <h3>기본 자동 전환 순서</h3>
+          <p>기능별 모델 선택을 저장하면 해당 기능의 첫 모델이 바뀝니다. 나머지는 아래 기본 순서를 유지합니다.</p>
           <p><strong>공개 자료 SNS·블로그 초안, 자동 뉴스 검토·후보 생성</strong> · Gemini (gemini-4-hydrogen) → Groq (openai/gpt-oss-120b) → Cloudflare (@cf/meta/llama-3.3-70b-instruct-fp8-fast) → OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free)</p>
           <p><strong>베타 커뮤니티·기타 텍스트</strong> · Groq (openai/gpt-oss-120b) → Cloudflare (@cf/meta/llama-3.3-70b-instruct-fp8-fast) → OpenRouter (nvidia/nemotron-3-ultra-550b-a55b:free). 미공개 입력은 Hydrogen 경로에서 제외합니다.</p>
           <p><strong>이미지 생성</strong> · OpenAI API 고정 (현재 운영 모델은 연결 시험 카드와 다를 수 있음)</p>
@@ -375,7 +380,24 @@ async function renderApiSettings() {
       <details><summary>연결 테스트 및 키 보관 안내</summary><p class="integration-security-note">API 키와 액세스 토큰은 Supabase Vault에 암호화해 저장합니다. 이 화면은 저장된 비밀값을 다시 표시하지 않습니다. AI 연결 테스트는 짧은 실제 생성 요청이며 사용량이 소모될 수 있습니다. 초록색은 마지막 테스트 성공을 뜻하며 무료 한도나 잔액을 보장하지 않습니다. 마케팅 채널 테스트는 계정 접근만 확인합니다.</p></details>`;
     target.querySelector('[data-ai-usage-days]')?.addEventListener('change',(event)=>loadAiUsageSummary(event.target.value));
     void loadAiUsageSummary(30);
+    void loadAiRoleSettings();
   } catch (error) { target.innerHTML = `<div class="moderation-guidance"><strong>연결 확인 실패</strong><span>${esc(error.message)}. 새 API 설정 데이터베이스 구조가 아직 배포되지 않았는지 확인해 주세요.</span></div>`; }
+}
+async function loadAiRoleSettings() {
+  const target=document.querySelector('#aiRoleSettings');
+  if(!target || !isAdmin) return;
+  try {
+    const {roles=[]}=await call('ai-role-settings-list');
+    if(!target.isConnected) return;
+    target.innerHTML=roles.map(role=>`<form class="integration-card" data-ai-role-form="${esc(role.role)}">
+      <label>${esc(role.label)} <select name="provider">
+        <option value="" ${role.preferred==null?'selected':''}>기본 순서 · ${esc(role.options[0]?.model || '')}</option>
+        ${role.options.map(option=>`<option value="${esc(option.provider)}" ${role.preferred===option.provider?'selected':''} ${option.enabled===false?'disabled':''}>${esc(option.provider)} · ${esc(option.model)}${option.enabled===false?' · 운영 OFF':option.cooldownUntil && Date.parse(option.cooldownUntil)>Date.now()?' · 재시도 대기':option.connected?' · 마지막 시험 성공':' · 연결 시험 확인 필요'}</option>`).join('')}
+      </select></label><button type="submit" class="table-action">모델 설정 저장</button>
+      <p data-ai-role-message role="status"></p></form>`).join('');
+  } catch(error) {
+    if(target.isConnected) target.textContent='기능별 모델 설정을 불러오지 못했습니다. 운영 설정 배포 상태를 확인해 주세요.';
+  }
 }
 async function loadContents() {
   if (!isAdmin) return;
@@ -619,6 +641,25 @@ document.querySelector('.admin-sidebar')?.addEventListener('click', (event) => {
   }, 0);
 });
 document.querySelector('#adminPageContent')?.addEventListener('submit', async (event) => {
+  const roleForm=event.target.closest('[data-ai-role-form]');
+  if(roleForm) {
+    event.preventDefault();
+    const provider=new FormData(roleForm).get('provider') || null;
+    if(!window.confirm('이 기능의 우선 모델을 변경할까요? 다음 AI 요청부터 적용됩니다.')) return;
+    const button=event.submitter;
+    const select=roleForm.querySelector('select');
+    const message=roleForm.querySelector('[data-ai-role-message]');
+    if(button) button.disabled=true;
+    if(select) select.disabled=true;
+    if(message) message.textContent='저장 중입니다.';
+    try {
+      await call('ai-role-settings-save',{role:roleForm.dataset.aiRoleForm,provider});
+      if(message) message.textContent='저장했습니다.';
+    } catch(error) {
+      if(message) message.textContent=error.message || '저장하지 못했습니다.';
+    } finally { if(button) button.disabled=false; if(select) select.disabled=false; }
+    return;
+  }
   const integrationForm = event.target.closest('[data-integration-form]');
   if (integrationForm) {
     event.preventDefault();

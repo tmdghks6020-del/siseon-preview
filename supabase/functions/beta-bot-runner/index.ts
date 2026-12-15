@@ -2,6 +2,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { DEFAULT_MODELS, routeAi, type Credentials, type Provider } from '../_shared/ai-router.ts';
 import { recordAiUsage } from '../_shared/ai-telemetry.ts';
 import { containsUnattributedPersonalExperience } from '../_shared/beta-content-policy.ts';
+import { configuredRoleOrder } from '../_shared/ai-role-settings.ts';
 
 const secretKeys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
 const serverKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || secretKeys.default || Object.values(secretKeys)[0];
@@ -33,8 +34,9 @@ async function loadAi(provider: Provider) {
   return {credentials,cooldownUntil:state?.cooldown_until};
 }
 async function runAi(prompt:string,validate:(value:any)=>void) {
+  const order=await configuredRoleOrder(service,'beta_bot_content',BETA_TEXT_ORDER);
   return routeAi({prompt,taskName:'beta_bot_content',instructions:'당신은 시선의 베타테스트 운영 AI입니다. 사이트 커뮤니티 원칙과 운영 지침을 반드시 따르세요.',maxTokens:6500,timeoutMs:28000},{
-    load:loadAi,validate,order:BETA_TEXT_ORDER,
+    load:loadAi,validate,order,
     record:async(provider,error,model,telemetry)=>{
       const {error:dbError}=await service.from('integration_connections').update({
         cooldown_until:error?new Date(Date.now()+error.retryAfter*1000).toISOString():null

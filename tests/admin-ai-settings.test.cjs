@@ -141,7 +141,7 @@ test('API settings show every provider and the actual production routes', () => 
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
-  assert.match(indexHtml, /content-automation\.js\?v=public-source-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-role-settings-20261215/);
   assert.match(automation, /id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden/);
   assert.match(automation, /function renderAiUsageFailureWarning\(rows, days=30\)/);
   assert.match(automation, /summary\.attempts >= 3 && summary\.successes \/ summary\.attempts < 0\.8/);
@@ -167,11 +167,13 @@ test('admin text routes and beta generation prefer the currently reliable provid
   assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['groq',\s*'cloudflare',\s*'openrouter'\]/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*openrouter:\s*'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:\s*'openai\/gpt-oss-120b'/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*cloudflare:\s*'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
-  assert.match(contentAdmin, /order:selectedOrder,progress,record:/);
+  assert.match(contentAdmin, /configuredRoleOrder\(service,roleForTask\(task.taskName,selectedOrder\),selectedOrder\)/);
+  assert.match(contentAdmin, /order:configuredOrder,progress,record:/);
   assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['groq','cloudflare','openrouter'\]/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*openrouter:'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:'openai\/gpt-oss-120b'/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*cloudflare:'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
-  assert.match(betaRunner, /order:BETA_TEXT_ORDER/);
+  assert.match(betaRunner, /configuredRoleOrder\(service,'beta_bot_content',BETA_TEXT_ORDER\)/);
+  assert.match(betaRunner, /load:loadAi,validate,order,/);
 });
 
 test('topic rewrite follows the shared free-tier-first fallback and validates before accepting a provider', () => {
@@ -672,7 +674,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /마지막 연결 시험 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=public-source-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-role-settings-20261215/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {
