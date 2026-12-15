@@ -161,6 +161,11 @@ const normalizeTopicUuid = (value: unknown) => {
   const id = clean(value,100).replace(/^topic-/i,'');
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : '';
 };
+function draftWithChannelLink(platform: string, content: Record<string, any>, issueId: string) {
+  if (platform !== 'facebook') return content;
+  const id = normalizeTopicUuid(issueId);
+  return id ? { ...content, linkUrl: 'https://siseontalk.com/?issue=' + encodeURIComponent(id) } : content;
+}
 
 async function publicSocialInput(issueId: string) {
   const topicId = normalizeTopicUuid(issueId);
@@ -1468,7 +1473,7 @@ async function handle(request: Request) {
       const publicInput = HYDROGEN_PRODUCTION_ENABLED ? await publicSocialInput(issueId) : null;
       const { parsed, citations } = await generate({ title, ...brief, sources }, publicInput);
       const finalSources = [...new Set([...sources, ...citations])];
-      const rows = selectedPlatforms.map((platform) => ({ issue_id: issueId, issue_title: title, platform, content: parsed[platform] || {}, sources: finalSources, brief, status: 'review_required', created_by: actor.id }));
+      const rows = selectedPlatforms.map((platform) => ({ issue_id: issueId, issue_title: title, platform, content: draftWithChannelLink(platform, parsed[platform] || {}, issueId), sources: finalSources, brief, status: 'review_required', created_by: actor.id }));
       const { data: drafts, error } = await service.from('generated_contents').insert(rows).select('id,platform,content');
       if (error) throw error;
       const { error: auditError } = await service.from('content_audit').insert({ action: 'generated', actor: actor.id, details: { issue_id: issueId, platforms: selectedPlatforms } });
@@ -1750,7 +1755,7 @@ async function handle(request: Request) {
       if (['queued','publishing','published'].includes(row.status)) return fail('게시 대기 또는 완료된 초안은 재생성할 수 없습니다.', 409);
       const publicInput = HYDROGEN_PRODUCTION_ENABLED ? await publicSocialInput(row.issue_id) : null;
       const { parsed, citations } = await generate({ title: row.issue_title, ...row.brief, sources: row.sources || [] }, publicInput);
-      const { error: updateError } = await service.from('generated_contents').update({ content: parsed[row.platform] || {}, sources: [...new Set([...(row.sources || []), ...citations])], status: 'review_required', approved_by: null, approved_at: null }).eq('id', row.id);
+      const { error: updateError } = await service.from('generated_contents').update({ content: draftWithChannelLink(row.platform, parsed[row.platform] || {}, row.issue_id), sources: [...new Set([...(row.sources || []), ...citations])], status: 'review_required', approved_by: null, approved_at: null }).eq('id', row.id);
       if (updateError) throw updateError;
       await audit('regenerated', row.id, actor.id); return respond({ ok: true });
     }

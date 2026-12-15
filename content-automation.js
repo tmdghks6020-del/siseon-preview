@@ -207,7 +207,12 @@ function renderContent(item) {
     : ['instagram','facebook'].includes(item.platform) && imageUrl ? `<img class="content-image-preview" src="${esc(imageUrl)}" alt="홍보 이미지 시안" loading="lazy">` : '';
   const review = item.content?.imageReview;
   const reviewSummary = review?.summary ? `<details class="admin-image-review"><summary>사진 검수 결과 · ${esc(review.provider || '')} ${esc(review.model || '')}</summary><p>${esc(review.summary)}</p></details>` : '';
-  const preview = item.platform === 'naver_blog' ? naverBlogPreview(item.content || {}, draftCards) : imagePreview + '<strong>' + esc(item.content?.title || '') + '</strong>' + naverParagraph(item.content?.body || item.content?.intro || '');
+  let preview = item.platform === 'naver_blog' ? naverBlogPreview(item.content || {}, draftCards) : imagePreview + '<strong>' + esc(item.content?.title || '') + '</strong>' + naverParagraph(item.content?.body || item.content?.intro || '');
+  const facebookIssueId = normalizePromoIssueId(item.issueId);
+  if (item.platform === 'facebook' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(facebookIssueId)) {
+    const link = 'https://siseontalk.com/?issue=' + encodeURIComponent(facebookIssueId);
+    preview += `<p class="admin-footnote">게시 링크 · <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(link)}</a></p>`;
+  }
   const publishedLink = item.externalPostUrl && !removed ? `<p><a href="${esc(item.externalPostUrl)}" target="_blank" rel="noopener noreferrer">게시물 확인 ↗</a></p>` : '';
   const scheduleLabel = item.scheduledAt ? `<p class="admin-footnote">게시 예약 시각: ${esc(new Date(item.scheduledAt).toLocaleString('ko-KR'))} · 작업 ${esc(item.jobStatus || '')} · 재시도 ${Number(item.retryCount || 0)}회</p>` : '';
   const buttons = [

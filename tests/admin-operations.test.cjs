@@ -508,7 +508,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 });
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=promo-layout-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=facebook-link-20261215/);
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
   assert.match(indexHtml, /app\.js\?v=promo-layout-20261215/);
 });

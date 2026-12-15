@@ -7,7 +7,7 @@ const service = createClient(Deno.env.get('SUPABASE_URL')!, serverKey);
 const clean = (v: unknown, n = 10000) => String(v ?? '').trim().slice(0, n);
 const base = `https://graph.facebook.com/${Deno.env.get('META_GRAPH_VERSION') || 'v27.0'}`;
 function targetUrl(row: any) {
-  const root = new URL(Deno.env.get('SISEON_SITE_URL')?.trim() || 'https://tmdghks6020-del.github.io/siseon-preview/');
+  const root = new URL(row.platform === 'facebook' ? 'https://siseontalk.com/' : Deno.env.get('SISEON_SITE_URL')?.trim() || 'https://tmdghks6020-del.github.io/siseon-preview/');
   const url = new URL(root); url.searchParams.set('issue', row.issue_id); url.searchParams.set('utm_source', row.platform);
   url.searchParams.set('utm_medium', row.platform === 'naver_blog' ? 'blog' : 'social'); url.searchParams.set('utm_campaign', row.issue_id); url.searchParams.set('utm_content', row.id);
   return url.toString();
