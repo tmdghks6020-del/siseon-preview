@@ -20,6 +20,28 @@ const telemetryModulePath = path.resolve(__dirname, '..', 'supabase/functions/_s
 const telemetryRuntime = existsSync(telemetryModulePath) ? import(pathToFileURL(telemetryModulePath).href) : Promise.resolve({});
 const routerRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-router.ts')).href);
 
+test('Hydrogen failure falls back to Groq with separate usage records', async () => {
+  const { routeAi } = await routerRuntime;
+  const records = [];
+  const result = await routeAi({prompt:'가상 자료',taskName:'social_draft'}, {
+    order:['gemini','groq'],
+    load:async () => ({credentials:{apiKey:'fixture'}}),
+    record:async (provider,error,model,usage) => records.push([provider,usage.outcome,usage.isFallback]),
+    fetcher:async url => String(url).includes('googleapis.com')
+      ? Response.json({error:{message:'fixture'}},{status:429})
+      : Response.json({choices:[{message:{content:'{"ok":true}'}}],usage:{prompt_tokens:4,completion_tokens:2}})
+  });
+  assert.equal(result.provider,'groq');
+  assert.deepEqual(records,[['gemini','failure',false],['groq','success',true]]);
+});
+
+test('Hydrogen production routing is limited to verified public input paths', () => {
+  assert.match(contentAdmin, /\.not\('published_at','is',null\)\.is\('hidden_at',null\)/);
+  assert.match(contentAdmin, /HYDROGEN_PRODUCTION_ENABLED && publicInput \? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER/);
+  assert.match(contentAdmin, /mode === 'news' && !Array\.isArray\(input\.selectedNews\)/);
+  assert.match(contentAdmin, /!keyword && !suppliedText && !suppliedUrl && !clean\(input\.brief\)/);
+});
+
 test('Hydrogen text requests use JSON and exclude thought parts', async () => {
   const { requestAi } = await routerRuntime;
   const result = await requestAi('gemini', { apiKey: 'fixture' }, {
