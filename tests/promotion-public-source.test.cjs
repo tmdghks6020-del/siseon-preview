@@ -28,3 +28,6 @@ test('source lookup is limited to published non-hidden topics and validates URLs
   assert.match(block,/parsePublisherHttps\(clean\(topic\.source_url,1500\)\)/);
   assert.match(block,/publicSourceLookupFailed = Boolean\(topicError\)/);
 });
+test('promotion lists match both legacy and normalized topic identifiers',()=>{
+  assert.match(backend,/contentQuery\.in\('issue_id', \[issueId, 'topic-' \+ issueId\]\)/);
+});

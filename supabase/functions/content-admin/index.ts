@@ -1737,7 +1737,7 @@ async function handle(request: Request) {
       const start = (page - 1) * pageSize;
       let contentQuery = service.from('generated_contents').select('*', { count: 'exact' })
         .neq('platform', 'threads').neq('status', 'rejected').order('created_at', { ascending: false }).order('id', { ascending: false });
-      if (issueId) contentQuery = contentQuery.eq('issue_id', issueId);
+      if (issueId) contentQuery = contentQuery.in('issue_id', [issueId, 'topic-' + issueId]);
       const { data: pageRows, error, count } = await contentQuery.range(start, start + pageSize);
       if (error) throw error;
       const hasMore = (pageRows || []).length > pageSize;

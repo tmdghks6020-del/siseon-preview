@@ -371,7 +371,7 @@ test('promotion content is paged per issue and photo search waits for an explici
   const listAction = handler.slice(handler.indexOf("if (action === 'list')"), handler.indexOf("if (action === 'save')", handler.indexOf("if (action === 'list')")));
   const loadContents = renderer.match(/async function loadContents\(\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.match(listAction, /\.select\('\*', \{ count: 'exact' \}\)/);
-  assert.match(listAction, /\.eq\('issue_id', issueId\)/);
+  assert.match(listAction, /\.in\('issue_id', \[issueId, 'topic-' \+ issueId\]\)/);
   assert.match(listAction, /\.neq\('status', 'rejected'\)/);
   assert.match(listAction, /\.range\(start, start \+ pageSize\)/);
   assert.match(listAction, /pageInfo: \{ page, pageSize, total: count \?\? null, hasMore/);
