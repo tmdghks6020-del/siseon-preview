@@ -110,7 +110,8 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(automation, /OFF 공급자와 재시도 대기 중인 공급자는 서버 실행 순서에서 건너뜁니다/);
   assert.match(automation, /summarizeIntegrationStates/);
   assert.match(testPage, /실제 API 요청이며 유료 사용량/);
-  assert.match(testPage, /운영 경로: 텍스트 Groq → Cloudflare → OpenRouter/);
+  assert.match(testPage, /공개 자료 SNS·블로그 초안과 자동 뉴스 검토·후보 생성은 Hydrogen → Groq → Cloudflare → OpenRouter/);
+  assert.match(automation, /Gemini \(gemini-4-hydrogen\) → Groq/);
   assert.match(testPage, /외부 AI 업체에 전송/);
   assert.match(testPage, /OpenRouter 텍스트 시험은 Nemotron 3\.5 Lightning Free, 운영 fallback은 Nemotron 3 Ultra Free/);
   assert.match(testPage, /이 페이지 결과만으로 운영 모델의 품질 순위를 판단하지 마세요/);

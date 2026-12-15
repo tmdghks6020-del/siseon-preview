@@ -16,7 +16,7 @@ const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
 const PRODUCTION_TEXT_ORDER = ['groq', 'cloudflare', 'openrouter'] as const satisfies readonly Provider[];
 const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { gemini: 'gemini-4-hydrogen', openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' };
 const HYDROGEN_TEXT_ORDER: readonly Provider[] = ['gemini', ...PRODUCTION_TEXT_ORDER];
-const HYDROGEN_PRODUCTION_ENABLED = false;
+const HYDROGEN_PRODUCTION_ENABLED = true;
 const IMAGE_REVIEW_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const IMAGE_REVIEW_OPENAI_MODEL = 'gpt-6-luna';
 const integrationProviders = [...AI_ORDER, 'gemini', 'instagram', 'facebook'] as const;
@@ -204,7 +204,8 @@ async function loadAi(provider:Provider) {
 }
 async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order?:readonly Provider[]) {
   const selectedOrder=order || PRODUCTION_TEXT_ORDER;
-  return routeAi(task,{load:loadAi,validate,order:selectedOrder,record:async(provider,error,model,telemetry)=>{
+  const routedTask=selectedOrder[0]==='gemini' && !task.timeoutMs ? {...task,timeoutMs:60000} : task;
+  return routeAi(routedTask,{load:loadAi,validate,order:selectedOrder,record:async(provider,error,model,telemetry)=>{
       const {error:dbError}=await service.from('integration_connections').update({cooldown_until:error?new Date(Date.now()+error.retryAfter*1000).toISOString():null}).eq('provider',provider);
     if(dbError) throw new Error('AI 재시도 대기 상태 저장에 실패했습니다.');
     if (telemetry) await recordAiUsage(service,{provider,model,...telemetry});
