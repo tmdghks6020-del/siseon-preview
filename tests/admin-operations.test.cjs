@@ -4,7 +4,33 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, countOutstandingSupport, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows } = require('../admin-operations.js');
-const { loadMemberStatusCounts, formatAdminCount } = require('../admin-operations.js');
+const { loadMemberStatusCounts, formatAdminCount, loadReportedTargets } = require('../admin-operations.js');
+
+test('reported targets outside the loaded list are fetched by type and failures remain unknown', async () => {
+  const calls = [];
+  const client = {
+    from(table) {
+      return {
+        select() { return this; },
+        async in(column, ids) {
+          calls.push({ table, ids });
+          if (table === 'open_talk_posts') return { error: { message: 'denied' } };
+          return { data: [{ id: 'old', author_id: 'member', status: 'hidden', topic_id: 'topic' }] };
+        }
+      };
+    }
+  };
+  const targets = await loadReportedTargets(client, [
+    { target_type: 'issue_post', target_id: 'old' },
+    { target_type: 'open_talk_post', target_id: 'old' },
+    { target_type: 'issue_post', target_id: 'old' }
+  ], [], [{ id: 'recent', status: 'published', topic_id: 'recent-topic' }]);
+  assert.equal(targets.get('issue_post:old').status, 'hidden');
+  assert.equal(targets.get('issue_post:old').topicId, 'topic');
+  assert.equal(targets.get('issue_post:recent').topicId, 'recent-topic');
+  assert.equal(targets.has('open_talk_post:old'), false);
+  assert.equal(calls.length, 2);
+});
 
 test('member summary counts use exact server totals and exclude expired suspensions', async () => {
   const filters = [];
@@ -183,8 +209,8 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
-  assert.match(indexHtml, /admin-operations\.js\?v=member-status-counts-20261215/);
+  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=reported-targets-20261215/);
 });
 
 test('archive pages use a stable bounded server cursor and retain unique rows', () => {
@@ -408,8 +434,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=member-status-counts-20261215/);
-  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=reported-targets-20261215/);
+  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -564,7 +590,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
+  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -736,7 +762,7 @@ test('topic lifecycle state changes use one audited database transaction', () =>
 test('all admin post moderation uses one RPC for post and audit changes', () => {
   const handler = app.match(/async function handleAdminAction\(action, id\) \{[\s\S]*?\n\}/)?.[0] || '';
   const branch = handler.match(/else if \(\['hide-post', 'delete-post', 'restore-post', 'dismiss-report'\]\.includes\(action\)\) \{[\s\S]*?(?=\n  \} else if \(action\.startsWith\()/)?.[0] || '';
-  assert.match(branch, /persistAdminModeration\(\{targetType:report\.issueId==='open-talk'\?'open_talk_post':'issue_post',targetId:report\.postId,reportId:report\.id,action,reason:reason\.trim\(\)\}\)/);
+  assert.match(branch, /persistAdminModeration\(\{targetType:report\.targetType,targetId:report\.postId,reportId:report\.id,action,reason:reason\.trim\(\)\}\)/);
   assert.match(branch, /adminOperations\.reports\.filter\(item=>item\.issueId===report\.issueId&&item\.postId===report\.postId\)\.forEach\(item=>\{item\.postStatus=postStatusLabel;\}\)/);
   assert.match(branch, /report\.status=action==='dismiss-report'\?'위반 아님':'조치 완료'/);
   assert.match(branch, /if\(action!=='dismiss-report'\)\{[\s\S]*?adminOperations\.hiddenDiscussionPosts\s*=/);
@@ -816,7 +842,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
+  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {

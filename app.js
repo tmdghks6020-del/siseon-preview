@@ -1226,9 +1226,9 @@ async function refreshAdminOperations() {
     }
   }
   memberTotalCount=queries[0].count ?? members.length;
-  const targetMap=new Map([...talk.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}]),...posts.map(x=>[x.id,{owner:x.author_id,nickname:x.author_nickname,title:x.title,status:x.status}])]);
-  adminOperations.members=members.map(x=>{const expiry=x.suspended_until?Date.parse(x.suspended_until):null;const status=x.status==='suspended'?(suspensionExpirySchemaReady?(expiry===null?'정지(기한 미설정)':expiry<=Date.now()?'정지 기간 만료':'7일 정지'):'정지(기한 미설정)'):({active:'정상',warned:'주의',deleted:'탈퇴'})[x.status]||'상태 확인 필요';return {id:x.user_id,nickname:x.nickname,authRef:x.user_id,joined:new Date(x.created_at).toLocaleDateString('ko-KR'),status,suspendedUntil:x.suspended_until||null,role:x.trust_level==='trusted'?'신뢰 회원':'일반 회원',reports:reports.filter(r=>targetMap.get(r.target_id)?.owner===x.user_id).length};});
-  adminOperations.reports=reports.map(x=>{const target=targetMap.get(x.target_id)||{};return {id:x.id,memberId:target.owner||'',nickname:target.nickname||'익명 작성자',area:x.target_type==='open_talk_post'?'자유게시판':'토론 게시글',summary:x.details,reason:x.reason,count:1,status:({pending:'미검토',reviewing:'검토 중',resolved:'조치 완료',dismissed:'위반 아님'})[x.status],postStatus:({published:'공개',hidden:'숨김',removed:'삭제됨'})[target.status]||'공개',postId:x.target_id,postTitle:target.title,issueId:x.target_type==='open_talk_post'?'open-talk':`topic-${posts.find(p=>p.id===x.target_id)?.topic_id||''}`,reportedAt:x.created_at};});
+  const targetMap=await window.SISEON_ADMIN_OPERATIONS.loadReportedTargets(memberAuth,reports,talk,posts);
+  adminOperations.members=members.map(x=>{const expiry=x.suspended_until?Date.parse(x.suspended_until):null;const status=x.status==='suspended'?(suspensionExpirySchemaReady?(expiry===null?'정지(기한 미설정)':expiry<=Date.now()?'정지 기간 만료':'7일 정지'):'정지(기한 미설정)'):({active:'정상',warned:'주의',deleted:'탈퇴'})[x.status]||'상태 확인 필요';return {id:x.user_id,nickname:x.nickname,authRef:x.user_id,joined:new Date(x.created_at).toLocaleDateString('ko-KR'),status,suspendedUntil:x.suspended_until||null,role:x.trust_level==='trusted'?'신뢰 회원':'일반 회원',reports:reports.filter(r=>targetMap.get(r.target_type+':'+r.target_id)?.owner===x.user_id).length};});
+  adminOperations.reports=reports.map(x=>{const target=targetMap.get(x.target_type+':'+x.target_id);return {id:x.id,targetType:x.target_type,memberId:target?.owner||'',nickname:target?.nickname||'작성자 확인 불가',area:x.target_type==='open_talk_post'?'자유게시판':'토론 게시글',summary:x.details,reason:x.reason,count:1,status:({pending:'미검토',reviewing:'검토 중',resolved:'조치 완료',dismissed:'위반 아님'})[x.status]||'상태 확인 필요',postStatus:({published:'공개',hidden:'숨김',removed:'삭제됨'})[target?.status]||'상태 확인 불가',postId:x.target_id,postTitle:target?.title,issueId:x.target_type==='open_talk_post'?'open-talk':target?.topicId?'topic-'+target.topicId:'',reportedAt:x.created_at};});
   adminOperations.inquiries=inquiries.map(x=>mapSupportRecord('inquiries',x));
   adminOperations.partnerships=partners.map(x=>mapSupportRecord('partnerships',x));
   adminOperations.announcements=notices.map(x=>({id:x.id,category:x.category,title:x.title,summary:x.summary,body:x.body,published:x.published,pinned:x.pinned,createdAt:x.created_at,updatedAt:x.updated_at}));
@@ -2836,7 +2836,10 @@ function renderAdminPage(page = currentAdminPage) {
     adminListViews.reports.page = reportView.page;
     content.innerHTML = `${header('SAFETY & MODERATION', '신고·게시글 관리', '신고 맥락을 확인하고 게시글과 회원에 각각 비례한 조치를 적용하세요.')}<div class="moderation-guidance"><strong>검토 기준</strong><span>비판 의견과 인격 모독을 구분하고, 표현의 맥락·반복성·피해 정도를 살핀 뒤 사유를 기록합니다.</span></div>${adminListSearchMarkup('reports', reportView, '신고', '내용·사유·작성자 검색')}<div class="report-list">${reportView.rows.map((report) => {
       const actionable = ['미검토', '검토 중'].includes(report.status);
-      const actions = actionable ? `<div class="report-actions"><button data-admin-action="dismiss-report" data-id="${report.id}">위반 아님</button>${report.postStatus !== '공개' ? `<button data-admin-action="restore-post" data-id="${report.id}">게시글 복구</button>` : `<button data-admin-action="hide-post" data-id="${report.id}">게시글 숨김</button><button data-admin-action="delete-post" data-id="${report.id}">삭제 처리</button>`}<button class="danger-action" data-admin-action="suspend-member" data-id="${escapeAdminHtml(report.memberId)}">회원 제재 검토</button></div>` : '<p class="admin-footnote">처리가 완료된 신고입니다. 게시글 복구가 필요하면 게시글 관리 메뉴를 이용하세요.</p>';
+      const supportedTarget = ['open_talk_post','issue_post'].includes(report.targetType);
+      const knownPost = ['공개','숨김','삭제됨'].includes(report.postStatus);
+      const postActions = !knownPost ? '<span>게시글 상태를 확인할 수 없습니다. 다시 불러와 주세요.</span>' : report.postStatus !== '공개' ? `<button data-admin-action="restore-post" data-id="${report.id}">게시글 복구</button>` : `<button data-admin-action="hide-post" data-id="${report.id}">게시글 숨김</button><button data-admin-action="delete-post" data-id="${report.id}">삭제 처리</button>`;
+      const actions = actionable && supportedTarget ? `<div class="report-actions"><button data-admin-action="dismiss-report" data-id="${report.id}">위반 아님</button>${postActions}${report.memberId ? `<button class="danger-action" data-admin-action="suspend-member" data-id="${escapeAdminHtml(report.memberId)}">회원 제재 검토</button>` : ''}</div>` : !actionable ? '<p class="admin-footnote">처리가 완료된 신고입니다. 게시글 복구가 필요하면 게시글 관리 메뉴를 이용하세요.</p>' : '<p class="admin-footnote">신고 대상을 확인해 주세요.</p>';
       return `<article class="report-card"><div class="report-card-top"><span class="report-reason">${escapeAdminHtml(report.reason)}</span><span class="admin-status ${actionable ? 'status-warn' : 'status-good'}">${escapeAdminHtml(report.status)}</span></div>${report.postTitle ? `<p class="reported-object">신고 대상 글: ${escapeAdminHtml(report.postTitle)}</p>` : ''}<h2>${escapeAdminHtml(report.summary)}</h2><p>${escapeAdminHtml(report.area)} · 작성자 ${escapeAdminHtml(report.nickname)} · 신고 ${report.count}건 · 게시글 ${escapeAdminHtml(report.postStatus)}</p><details class="report-detail"><summary>신고 맥락과 검토 안내</summary><p>신고 원문과 관련 대화, 반복 여부, 대상 회원의 설명 및 기존 운영 기록을 함께 확인하세요. 회원 정보는 필요한 범위에서만 열람하고, 조치 사유와 검토 결과를 운영 기록에 남기세요.</p></details>${actions}</article>`;
     }).join('') || '<div class="community-empty">검색 조건에 맞는 신고가 없습니다.</div>'}</div>`;
   } else if (page === 'inquiries' || page === 'partnerships') {
@@ -3060,11 +3063,15 @@ async function handleAdminAction(action, id) {
   } else if (['hide-post', 'delete-post', 'restore-post', 'dismiss-report'].includes(action)) {
     const report = adminOperations.reports.find((item) => item.id === id);
     if (!report) return;
+    if (!['open_talk_post','issue_post'].includes(report.targetType) || (action !== 'dismiss-report' && !['공개','숨김','삭제됨'].includes(report.postStatus))) {
+      showUserActionToast('신고 대상 상태를 확인한 뒤 다시 시도해 주세요.');
+      return;
+    }
     const actionLabel = action === 'hide-post' ? '게시글 숨김' : action === 'delete-post' ? '게시글 삭제(복구 가능)' : action === 'restore-post' ? '게시글 복구' : '위반 아님 처리';
     const reason = await requestAdminActionInput({title:actionLabel,message:'처리 사유를 운영 기록에 남겨 주세요.',confirmLabel:'처리하기'});
     if (!reason?.trim()) return;
     let moderationResult;
-    try { moderationResult=await persistAdminModeration({targetType:report.issueId==='open-talk'?'open_talk_post':'issue_post',targetId:report.postId,reportId:report.id,action,reason:reason.trim()}); }
+    try { moderationResult=await persistAdminModeration({targetType:report.targetType,targetId:report.postId,reportId:report.id,action,reason:reason.trim()}); }
     catch(error) { showUserActionToast(error.message); return; }
     const postStatusLabel=action==='hide-post'?'숨김':action==='delete-post'?'삭제됨':action==='restore-post'?'공개':null;
     if(postStatusLabel)adminOperations.reports.filter(item=>item.issueId===report.issueId&&item.postId===report.postId).forEach(item=>{item.postStatus=postStatusLabel;});

@@ -67,6 +67,27 @@
     return Number.isFinite(count) ? count.toLocaleString('ko-KR') + '명' : '확인 불가';
   }
 
+  async function loadReportedTargets(client, reports, openPosts, issuePosts) {
+    const targets = new Map();
+    const remember = (type, row) => targets.set(type + ':' + row.id, {
+      owner: row.author_id, nickname: row.author_nickname, title: row.title, status: row.status, topicId: row.topic_id
+    });
+    for (const row of openPosts) remember('open_talk_post', row);
+    for (const row of issuePosts) remember('issue_post', row);
+    for (const [type, table] of [['open_talk_post', 'open_talk_posts'], ['issue_post', 'issue_posts']]) {
+      const missing = [...new Set(reports.filter(row => row.target_type === type && row.target_id && !targets.has(type + ':' + row.target_id)).map(row => row.target_id))];
+      for (let index = 0; index < missing.length; index += 100) {
+        const ids = missing.slice(index, index + 100);
+        const columns = 'id,author_id,author_nickname,title,status' + (type === 'issue_post' ? ',topic_id' : '');
+        try {
+          const result = await client.from(table).select(columns).in('id', ids);
+          if (!result.error) for (const row of result.data || []) remember(type, row);
+        } catch {}
+      }
+    }
+    return targets;
+  }
+
   function integrationRuntimeState(row) {
     return row?.enabled === true ? 'enabled' : row?.enabled === false ? 'disabled' : 'unknown';
   }
@@ -143,7 +164,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
