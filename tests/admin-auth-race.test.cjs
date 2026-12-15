@@ -70,3 +70,11 @@ test('initial member authentication does not trigger an admin sign-out navigatio
   assert.equal(h.events.includes('siseon-admin-signed-out'), false);
   assert.equal(h.admin(), false);
 });
+
+test('admin data refresh discards responses from a revoked session', () => {
+  const app = fs.readFileSync('app.js', 'utf8');
+  assert.match(app, /const revision=\+\+adminDataRevision/);
+  assert.match(app, /const isCurrent=\(\)=>isVerifiedAdmin&&revision===adminDataRevision/);
+  assert.ok((app.match(/if\(!isCurrent\(\)\)return;/g) || []).length >= 4);
+  assert.match(app, /'siseon-admin-signed-out', \(\) => \{\s*adminDataRevision\+\+/);
+});

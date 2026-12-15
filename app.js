@@ -1190,6 +1190,8 @@ async function refreshMemberStatusCounts(expiryReady) {
 }
 
 async function refreshAdminOperations() {
+  const revision=++adminDataRevision;
+  const isCurrent=()=>isVerifiedAdmin&&revision===adminDataRevision;
   if(!memberAuth)throw new Error('Supabase 설정이 없습니다.');
   if(!memberSession?.user){const {data}=await memberAuth.auth.getSession();memberSession=data?.session||null;}
   if(!memberSession?.user)throw new Error('운영자 인증 세션이 없습니다. 다시 로그인해 주세요.');
@@ -1220,9 +1222,11 @@ async function refreshAdminOperations() {
     paged(()=>memberAuth.from('admin_audit_log').select('id,action,target,reason,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false}),1000),
     paged(()=>memberAuth.from('content_audit').select('id,action,content_id,actor,details,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false}),1000)
   ]);
+  if(!isCurrent())return;
   const failed=queries.slice(0,8).find(x=>x.error);if(failed)throw failed.error;
   adminOperations.suspensionExpirySchemaReady=suspensionExpirySchemaReady;
   await refreshMemberStatusCounts(suspensionExpirySchemaReady);
+  if(!isCurrent())return;
   const [members,reports,inquiries,partners,notices,talk,suggestions,posts]=queries.map(x=>x.data||[]);
   const [audit,contentAudit]=auditQueries.map(x=>x.data||[]);
   Object.assign(adminListViews.reports, { loadedRows: reports.length, totalRows: queries[1].count, hasMoreOlder: Boolean(queries[1].truncated), loadingOlder: false, loadOlderError: '' });
@@ -1242,6 +1246,7 @@ async function refreshAdminOperations() {
         : paged(()=>memberAuth.from('member_profiles').select('user_id,status').in('status',['active','warned']),10000),
       paged(()=>memberAuth.from('topic_suggestion_interests').select('suggestion_id,user_id').in('suggestion_id',suggestions.map(x=>x.id)),10000)
     ]);
+    if(!isCurrent())return;
     if(eligibleMembers.error||interestRows.error) console.warn('제안 실제 회원 반응 집계 실패:',eligibleMembers.error?.message||interestRows.error?.message);
     else {
       suggestionMemberCountsAvailable=true;
@@ -1253,6 +1258,7 @@ async function refreshAdminOperations() {
   }
   memberTotalCount=queries[0].count ?? members.length;
   const targetMap=await window.SISEON_ADMIN_OPERATIONS.loadReportedTargets(memberAuth,reports,talk,posts);
+  if(!isCurrent())return;
   adminOperations.members=members.map(x=>mapAdminMember(x,suspensionExpirySchemaReady,reports.filter(r=>targetMap.get(r.target_type+':'+r.target_id)?.owner===x.user_id).length));
   adminOperations.reports=reports.map(x=>mapAdminReport(x,targetMap));
   adminOperations.inquiries=inquiries.map(x=>mapSupportRecord('inquiries',x));
@@ -1262,6 +1268,7 @@ async function refreshAdminOperations() {
   adminOperations.topicSuggestions=suggestions.map(x=>mapAdminCommunityRow('topic-suggestions',x,suggestionMemberCountsAvailable?(suggestionMemberCounts.get(x.id)||0):null));
   adminDiscussionPosts=posts.map(x=>mapAdminCommunityRow('discussion-management',x));
   const talkCommentsResult=await paged(()=>memberAuth.from('open_talk_comments').select('id,post_id,author_nickname,body,created_at').order('created_at'),10000);
+  if(!isCurrent())return;
   const {data:talkComments,error:talkCommentsError}=talkCommentsResult;
   const loadedTalkComments=window.SISEON_ADMIN_OPERATIONS.normalizeAdminComments({data:talkComments,error:talkCommentsError});
   if(talkCommentsError) console.warn('자유토론 댓글을 불러오지 못했습니다:',talkCommentsError.message);
@@ -2349,6 +2356,7 @@ const adminEntryButton = document.querySelector('#adminEntryButton');
 const editorialForm = document.querySelector('#editorialForm');
 const editorialFieldNames = ['category', 'title', 'intro', 'facts', 'imageKeywords', 'source', 'sourceDate', 'sourceUrl', 'forText', 'againstText'];
 let isVerifiedAdmin = false;
+let adminDataRevision = 0;
 let requestedAdminPage = new URLSearchParams(window.location.search).get('adminPage') === 'announcements' ? 'announcements' : 'overview';
 
 function showAdminView(pushHistory = true) {
@@ -3780,6 +3788,9 @@ window.addEventListener('siseon-admin-authenticated', () => {
   else if (requestedAdminRoute) showAdminView(false);
 });
 window.addEventListener('siseon-admin-signed-out', () => {
+  adminDataRevision++;
+  memberCountRefreshVersion++;
+  adminQueueCountVersion++;
   isVerifiedAdmin = false;
   invalidateMemberPage();
   adminEntryButton.classList.add('hidden');
