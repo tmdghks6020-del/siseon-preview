@@ -2729,17 +2729,18 @@ async function loadOlderSupportRecords(key) {
       ? 'id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at'
       : 'id,category,title,organization,user_id,message,status,admin_note,admin_reply,replied_at,created_at';
     const cursorDate = cursorRow.createdAt;
-    const { data, error } = await memberAuth.from(table).select(columns)
+    const { data, error, count } = await memberAuth.from(table).select(columns, { count: 'exact' })
       .or(`created_at.lt.${cursorDate},and(created_at.eq.${cursorDate},id.lt.${cursorRow.id})`)
-      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1001);
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1000);
     if (error) throw error;
     const rows = Array.isArray(data) ? data : [];
-    const batch = rows.slice(0, 1000).map((row) => mapSupportRecord(key, row));
+    if (!rows.length && Number.isFinite(count) && count > 0) throw new Error('조회 결과를 확인할 수 없습니다.');
+    const batch = rows.map((row) => mapSupportRecord(key, row));
     const merged = window.SISEON_ADMIN_OPERATIONS.appendUniqueById(current, batch);
     if (key === 'inquiries') adminOperations.inquiries = merged;
     else adminOperations.partnerships = merged;
     state.loadedRows = merged.length;
-    state.hasMoreOlder = rows.length > 1000;
+    state.hasMoreOlder = Number.isFinite(count) ? count > rows.length : rows.length > 0;
     state.totalRows = Math.max(Number.isFinite(state.totalRows) ? state.totalRows : 0, merged.length);
     if (!state.hasMoreOlder) {
       const sourceLabel = key === 'inquiries' ? '문의' : '제휴';

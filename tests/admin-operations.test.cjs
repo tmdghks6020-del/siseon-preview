@@ -258,8 +258,8 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
-  assert.match(indexHtml, /admin-operations\.js\?v=member-server-pages-20261215/);
+  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=support-page-limit-20261215/);
 });
 
 test('archive pages use a stable bounded server cursor and retain unique rows', () => {
@@ -313,7 +313,9 @@ test('support queues expose older server pages with a stable created-at and ID c
   assert.match(loader, /created_at\.lt\.\$\{cursorDate\},and\(created_at\.eq\.\$\{cursorDate\},id\.lt\.\$\{cursorRow\.id\}\)/);
   assert.match(loader, /const cursorDate = cursorRow\.createdAt/);
   assert.doesNotMatch(loader, /new Date\(cursorRow\.createdAt\)\.toISOString\(\)/);
-  assert.match(loader, /\.limit\(1001\)/);
+  assert.match(loader, /\.limit\(1000\)/);
+  assert.match(loader, /select\(columns, \{ count: 'exact' \}\)/);
+  assert.match(loader, /Number\.isFinite\(count\) \? count > rows\.length : rows\.length > 0/);
   assert.match(loader, /appendUniqueById\(current, batch\)/);
   assert.match(app, /data-admin-load-older/);
   assert.match(app, /const totalSupportRows = Number\.isFinite\(inboxState\.totalRows\) \? inboxState\.totalRows : items\.length/);
@@ -483,8 +485,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=member-server-pages-20261215/);
-  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=support-page-limit-20261215/);
+  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -639,7 +641,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
+  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -891,7 +893,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
+  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
