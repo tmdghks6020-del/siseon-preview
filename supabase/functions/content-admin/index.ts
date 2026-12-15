@@ -1476,10 +1476,10 @@ async function handle(request: Request) {
       const { parsed, citations } = await generate({ title, ...brief, sources }, publicInput, progress);
       const finalSources = [...new Set([...sources, ...citations])];
       const rows = selectedPlatforms.map((platform) => ({ issue_id: issueId, issue_title: title, platform, content: draftWithChannelLink(platform, parsed[platform] || {}, issueId), sources: finalSources, brief, status: 'review_required', created_by: actor.id }));
-      const { data: drafts, error } = await service.from('generated_contents').insert(rows).select('id,platform,content');
+      const { data: drafts, error } = await service.rpc('service_manage_promo_draft', {
+        p_action:'create', p_actor:actor.id, p_payload:rows
+      });
       if (error) throw error;
-      const { error: auditError } = await service.from('content_audit').insert({ action: 'generated', actor: actor.id, details: { issue_id: issueId, platforms: selectedPlatforms } });
-      if (auditError) throw auditError;
       return { ok: true, platforms: selectedPlatforms, count: selectedPlatforms.length, drafts };
       };
       if (body.progress === true) {
@@ -1763,12 +1763,11 @@ async function handle(request: Request) {
     }
     if (action === 'review') {
       if (body.decision === 'reject') {
-        const { data: row, error: readError } = await service.from('generated_contents').select('id,status,platform').eq('id', body.id).maybeSingle();
-        if (readError) throw readError;
-        if (!row || !['review_required','rejected'].includes(row.status)) return fail('검토 대기 또는 반려된 초안만 삭제할 수 있습니다.', 409);
-        const { error } = await service.from('generated_contents').delete().eq('id', row.id);
+        const { error } = await service.rpc('service_manage_promo_draft', {
+          p_action:'delete', p_actor:actor.id, p_payload:{id:body.id}
+        });
+        if (error?.message === 'content_locked') return fail('검토 대기 또는 반려된 초안만 삭제할 수 있습니다.',409);
         if (error) throw error;
-        await audit('content_rejected_deleted', row.id, actor.id);
         return respond({ ok: true, deleted: true });
       }
       const { error } = await service.rpc('admin_set_content_review', { p_content_id: body.id, p_actor: actor.id, p_decision: body.decision, p_note: clean(body.note, 1000) });
@@ -1780,9 +1779,15 @@ async function handle(request: Request) {
       if (['queued','publishing','published'].includes(row.status)) return fail('게시 대기 또는 완료된 초안은 재생성할 수 없습니다.', 409);
       const publicInput = HYDROGEN_PRODUCTION_ENABLED ? await publicSocialInput(row.issue_id) : null;
       const { parsed, citations } = await generate({ title: row.issue_title, ...row.brief, sources: row.sources || [] }, publicInput);
-      const { error: updateError } = await service.from('generated_contents').update({ content: draftWithChannelLink(row.platform, parsed[row.platform] || {}, row.issue_id), sources: [...new Set([...(row.sources || []), ...citations])], status: 'review_required', approved_by: null, approved_at: null }).eq('id', row.id);
+      const { error: updateError } = await service.rpc('service_manage_promo_draft', {
+        p_action:'regenerate',p_actor:actor.id,p_payload:{id:row.id,updated_at:row.updated_at,
+          content:draftWithChannelLink(row.platform, parsed[row.platform] || {}, row.issue_id),
+          sources:[...new Set([...(row.sources || []), ...citations])]}
+      });
+      if (updateError?.message === 'content_changed' || updateError?.message === 'content_locked')
+        return fail('생성 중 다른 작업으로 초안이 변경됐습니다. 목록을 새로고침해 주세요.',409);
       if (updateError) throw updateError;
-      await audit('regenerated', row.id, actor.id); return respond({ ok: true });
+      return respond({ ok: true });
     }
     if (action === 'queue') {
       const { error } = await service.rpc('admin_queue_content', { p_content_id: body.id, p_actor: actor.id, p_schedule: body.scheduleAt || null, p_naver_url: clean(body.naverPostUrl, 1000) });
