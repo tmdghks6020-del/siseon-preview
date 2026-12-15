@@ -258,8 +258,8 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
-  assert.match(indexHtml, /admin-operations\.js\?v=support-page-limit-20261215/);
+  assert.match(indexHtml, /app\.js\?v=report-history-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=report-history-20261215/);
 });
 
 test('archive pages use a stable bounded server cursor and retain unique rows', () => {
@@ -457,7 +457,7 @@ test('admin operational tables use the shared paged reader', () => {
 
 test('admin safety and contact queues select only fields used by the interface', () => {
   const refresh = app.slice(app.indexOf('async function refreshAdminOperations()'), app.indexOf('const adminActionDialog ='));
-  assert.match(refresh, /from\('user_reports'\)\.select\('id,target_type,target_id,reason,details,status,created_at'\)/);
+  assert.match(refresh, /from\('user_reports'\)\.select\('id,target_type,target_id,reason,details,status,created_at',\{count:'exact'\}\)/);
   assert.match(refresh, /from\('user_inquiries'\)\.select\('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',\{count:'exact'\}\)/);
   assert.match(refresh, /from\('partnership_inquiries'\)\.select\('id,category,title,organization,user_id,message,status,admin_note,admin_reply,replied_at,created_at',\{count:'exact'\}\)/);
   for (const table of ['user_reports', 'user_inquiries', 'partnership_inquiries']) {
@@ -485,8 +485,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=support-page-limit-20261215/);
-  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=report-history-20261215/);
+  assert.match(indexHtml, /app\.js\?v=report-history-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -641,7 +641,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
+  assert.match(indexHtml, /app\.js\?v=report-history-20261215/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -893,7 +893,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=support-page-limit-20261215/);
+  assert.match(indexHtml, /app\.js\?v=report-history-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
@@ -942,4 +942,21 @@ test('late public community refresh cannot overwrite admin lists after admin ver
 
   assert.deepEqual(context.adminOperations.openTalkPosts, [{ id: 'admin-talk', status: 'hidden' }]);
   assert.deepEqual(context.adminOperations.topicSuggestions, [{ id: 'admin-suggestion', status: '후보 등록됨', candidateId: 'candidate-1' }]);
+});
+
+test('older reports resolve their targets and preserve the original cursor and status', () => {
+  const mapper = app.match(/function mapAdminReport\([\s\S]*?\n\}/)?.[0];
+  assert.ok(mapper);
+  const map = runInNewContext(mapper + '\nmapAdminReport');
+  const row = { id: 'report', target_type: 'issue_post', target_id: 'post', status: 'pending', created_at: '2026-12-15T01:00:00.123456+00:00' };
+  const mapped = map(row, new Map([['issue_post:post', { owner: 'member', status: 'hidden', topicId: 'topic' }]]));
+  assert.equal(mapped.memberId, 'member');
+  assert.equal(mapped.postStatus, '숨김');
+  assert.equal(mapped.createdAt, row.created_at);
+  assert.equal(mapped.issueId, 'topic-topic');
+  assert.equal(map(row, new Map()).postStatus, '상태 확인 불가');
+  const loader = app.slice(app.indexOf('async function loadOlderSupportRecords(key)'), app.indexOf('function rerenderAdminList(key)'));
+  assert.match(loader, /loadReportedTargets\(memberAuth, rows, \[\], \[\]\)/);
+  assert.match(loader, /mapAdminReport\(row, targets\)/);
+  assert.match(app, /adminListOlderMarkup\('reports', '신고'\)/);
 });
