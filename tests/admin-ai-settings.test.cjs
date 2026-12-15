@@ -141,7 +141,7 @@ test('API settings show every provider and the actual production routes', () => 
 
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
-  assert.match(indexHtml, /content-automation\.js\?v=promo-caption-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=promo-layout-20261215/);
   assert.match(automation, /id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden/);
   assert.match(automation, /function renderAiUsageFailureWarning\(rows, days=30\)/);
   assert.match(automation, /summary\.attempts >= 3 && summary\.successes \/ summary\.attempts < 0\.8/);
@@ -671,7 +671,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /마지막 연결 시험 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=promo-caption-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=promo-layout-20261215/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {

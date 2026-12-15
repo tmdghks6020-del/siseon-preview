@@ -199,8 +199,11 @@ function renderContent(item) {
   const imageUrl = /^https:\/\//i.test(item.content?.imageUrl || '') ? item.content.imageUrl : '';
   const draftCards = Array.isArray(item.content?.imageUrls)
     ? item.content.imageUrls.filter(url => /^https:\/\//i.test(url)) : [];
-  const imagePreview = draftCards.length === 3
-    ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:10px">' + draftCards.map((url,index) => `<figure style="margin:0"><img class="content-image-preview" src="${esc(url)}" alt="${['메인 상황','배경','선택 질문'][index]}"><figcaption>${['메인 상황','배경','선택 질문'][index]}</figcaption></figure>`).join('') + '</div>'
+  const imagePreview = draftCards.length >= 3 && draftCards.length <= 5
+    ? '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:10px">' + draftCards.map((url,index) => {
+      const label = index === 0 ? '안건 제목' : index === draftCards.length - 1 ? '참여 질문' : '쟁점 ' + index;
+      return `<figure style="margin:0"><img class="content-image-preview" src="${esc(url)}" alt="${label}"><figcaption>${label}</figcaption></figure>`;
+    }).join('') + '</div>'
     : ['instagram','facebook'].includes(item.platform) && imageUrl ? `<img class="content-image-preview" src="${esc(imageUrl)}" alt="홍보 이미지 시안" loading="lazy">` : '';
   const review = item.content?.imageReview;
   const reviewSummary = review?.summary ? `<details class="admin-image-review"><summary>사진 검수 결과 · ${esc(review.provider || '')} ${esc(review.model || '')}</summary><p>${esc(review.summary)}</p></details>` : '';
@@ -208,7 +211,7 @@ function renderContent(item) {
   const publishedLink = item.externalPostUrl && !removed ? `<p><a href="${esc(item.externalPostUrl)}" target="_blank" rel="noopener noreferrer">게시물 확인 ↗</a></p>` : '';
   const scheduleLabel = item.scheduledAt ? `<p class="admin-footnote">게시 예약 시각: ${esc(new Date(item.scheduledAt).toLocaleString('ko-KR'))} · 작업 ${esc(item.jobStatus || '')} · 재시도 ${Number(item.retryCount || 0)}회</p>` : '';
   const buttons = [
-    draftCards.length === 3 && ['facebook','instagram'].includes(item.platform) && ['review_required','failed'].includes(item.status)
+    draftCards.length >= 3 && draftCards.length <= 5 && ['facebook','instagram'].includes(item.platform) && ['review_required','failed'].includes(item.status)
       ? `<button type="button" data-content-action="save-background-caption" data-id="${esc(item.id)}">두 번째 카드 문구 수정</button>` : '',
     ['facebook','instagram'].includes(item.platform) && ['review_required','failed'].includes(item.status)
       ? `<button type="button" data-content-action="attach-finished-image" data-id="${esc(item.id)}">완성 이미지로 첨부</button>` : '',
@@ -412,12 +415,13 @@ async function init() {
         const drafts = (result.drafts || []).filter(draft => ['facebook','instagram'].includes(draft.platform));
         const imageErrors = [];
         const backgrounds = [];
-        const cardRoles = ['main', 'conflict', 'choice'];
+        const count = [3,4,5].includes(Number(issue.cardCount)) ? Number(issue.cardCount) : 3;
+        const cardRoles = ['main', ...Array.from({length:count-2}, () => 'conflict'), 'choice'];
         try {
           const blogs = (result.drafts || []).filter(draft => draft.platform === 'naver_blog');
           if (drafts.length || blogs.length) onImages?.();
           const reusable = Array.isArray(issue.cardImages) ? issue.cardImages.slice(0,5) : [];
-          const roles = reusable.length ? reusable.map((_,index)=>'사진 '+(index+1)) : cardRoles;
+          const roles = cardRoles;
           for (const [index,cardRole] of (drafts.length ? roles : []).entries()) {
             try {
               let source;
@@ -439,7 +443,7 @@ async function init() {
           for (const draft of drafts) {
             try {
               await loadCardBrandMark();
-              const photos = reusable.length && draft.platform === 'instagram' ? backgrounds.slice(-3) : backgrounds.slice(0,3);
+              const photos = backgrounds.slice(0,count);
               const images = makeSocialCardSet(issue, draft, photos);
               await call('save-poll-share-card', { id: draft.id, images });
             } catch (error) {
@@ -732,8 +736,8 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
       try {
         const item = contents.find(entry => entry.id === id);
         const urls = item?.content?.imageUrls;
-        if (!Array.isArray(urls) || urls.length !== 3 || !urls.every(url => typeof url === 'string' && /^https:\/\//i.test(url))) {
-          throw new Error('미리보기에 사진 3장을 먼저 생성해 주세요.');
+        if (!Array.isArray(urls) || urls.length < 3 || urls.length > 5 || !urls.every(url => typeof url === 'string' && /^https:\/\//i.test(url))) {
+          throw new Error('미리보기에 카드 3~5장을 먼저 생성해 주세요.');
         }
         if (!window.showDirectoryPicker) throw new Error('폴더 저장을 지원하는 Chrome 또는 Edge에서 열어 주세요.');
         const parent = await window.showDirectoryPicker({ id: 'siseon-naver-images', mode: 'readwrite', startIn: 'pictures' });
@@ -755,7 +759,7 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
           await writer.write(blob);
           await writer.close();
         }
-        button.textContent = '3장 저장 완료';
+        button.textContent = images.length + '장 저장 완료';
         setTimeout(() => { button.textContent = '이미지 저장'; }, 1600);
       } catch (error) {
         if (error.name !== 'AbortError') throw error;
@@ -809,7 +813,7 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
     }
     else if (action === 'save-background-caption') {
       const item = contents.find(entry => entry.id === id);
-      if (item?.content?.imageUrls?.length !== 3) throw new Error('기존 카드 3장을 확인해 주세요.');
+      if (!Array.isArray(item?.content?.imageUrls) || item.content.imageUrls.length < 3 || item.content.imageUrls.length > 5) throw new Error('기존 카드 3~5장을 확인해 주세요.');
       const caption = window.prompt('두 번째 카드에 넣을 안건 배경 설명을 입력해 주세요. (최대 140자)', backgroundCaption({ ...item.brief, title: item.issueTitle }));
       if (caption === null) { button.disabled = false; return; }
       if (!caption.trim() || caption.length > 140) throw new Error('배경 설명을 140자 이내로 입력해 주세요.');
@@ -1013,44 +1017,33 @@ function makePollShareCard(issue, photo = null, photoSize = 0) {
   throw new Error('카드 파일이 너무 큽니다. 다른 사진을 선택해 주세요.');
 }
 
-function makeSocialCardSet(issue, draft, [cover, detail, choice]) {
-  if (draft.platform === 'facebook') return makeFacebookCards(issue, cover, detail, choice);
-  const platform = draft.platform;
-  const baseStyle = pickPhotoCardStyle(cover || detail || choice);
-  const style = { ...baseStyle };
-  const heading = draft.content?.title || issue.title;
-  const fact = backgroundCaption(issue);
-  const render = (photo, text, label, lines = []) => renderPhotoFocusCard({
-    photo, heading: text, label, lines, platform, style, fixedBand: true,
-    format: 'image/jpeg'
-  });
-  return [
-    render(cover, heading, ''),
-    render(detail, '안건의 배경', '', fact ? [fact] : []),
-    render(choice, platform === 'instagram' ? '당신의 선택은?' : '여러분이라면 어떻게 하겠어요?', '', [platform === 'instagram' ? '프로필 링크에서 안건 보기' : '시선에서 안건 확인하기'])
-  ];
+function socialCardPlan(issue, count, platform) {
+  const size = [3,4,5].includes(Number(count)) ? Number(count) : 3;
+  const compact = (value, limit = 115) => {
+    const text = String(value || '').split('\n')[0].replace(/^\s*[-•]\s*/, '').replace(/\s+/g, ' ').trim();
+    return text.length <= limit ? text : text.slice(0, limit - 1).replace(/\s+\S*$/, '') + '…';
+  };
+  const context = compact(backgroundCaption({summary:issue.summary || issue.intro || ''}));
+  const firstView = compact(issue.forView, size === 5 ? 115 : 60);
+  const otherView = compact(issue.againstView, size === 5 ? 115 : 60);
+  const contextCard = {heading:'쟁점 · 상황', lines:context ? [context] : []};
+  const viewsCard = {heading:'핵심 쟁점', lines:[firstView,otherView].filter(Boolean)};
+  const middle = size === 3
+    ? [{heading:'핵심 쟁점', lines:[firstView,otherView].filter(Boolean).length ? [firstView,otherView].filter(Boolean) : [context].filter(Boolean)}]
+    : size === 4 ? [contextCard, viewsCard]
+    : [contextCard, {heading:'쟁점 · 첫 번째 관점',lines:[firstView].filter(Boolean)},
+      {heading:'쟁점 · 다른 관점',lines:[otherView].filter(Boolean)}];
+  return [{heading:issue.title || '',lines:[]}, ...middle,
+    {heading:'당신의 선택은?',lines:[platform === 'instagram' ? '프로필 링크에서 안건 보기' : '시선에서 안건 읽고 투표하기']}];
 }
 
-function makeFacebookCards(issue, cover, detail, choice) {
-  const style = pickPhotoCardStyle(cover || detail);
-  const originalTitle = String(issue.title || '');
-  const employment = /일용직/.test(originalTitle) && /실업급여/.test(originalTitle) && /부정/.test(originalTitle) && /제재/.test(originalTitle);
-  const foodComparison = /라면\s*(?:vs\.?|대|과|그리고)\s*통조림/i.test(originalTitle);
-  const voting = /사전투표/.test(originalTitle) && /폐지|없앨/.test(originalTitle);
-  const coverTitle = foodComparison ? '라면 vs 통조림' : employment ? '일용직 실업급여 부정수급' : voting ? '사전투표' : originalTitle;
-  const coverQuestion = foodComparison ? '무엇을 먼저 챙길까?' : employment ? '제재를 더 강화할까?' : voting ? '유지할까, 없앨까?' : '';
-  const facts = String(issue.summary || '').split('확인된 사실\n')[1]?.split('\n').map(line => line.replace(/^\s*•\s*/, '').trim()).filter(Boolean) || [];
-  const render = (label, heading, lines, photo, highlight, coverLayout) => renderPhotoFocusCard({
-    photo, heading, lines, label, highlight, coverLayout, style, platform:'facebook', fixedBand:true,
+function makeSocialCardSet(issue, draft, photos) {
+  const platform = draft.platform;
+  const style = pickPhotoCardStyle(photos.find(Boolean));
+  return socialCardPlan(issue, photos.length, platform).map((card,index) => renderPhotoFocusCard({
+    photo:photos[index], heading:card.heading, lines:card.lines, platform, style, fixedBand:true,
     format:'image/jpeg'
-  });
-  const caption = backgroundCaption(issue);
-  const factLines = [caption || facts[0] || originalTitle];
-  return [
-    render('',coverTitle,coverQuestion ? [coverQuestion] : [],cover || detail,coverQuestion, foodComparison ? { kicker: /전쟁|전시/.test(originalTitle) ? '전쟁 상황에서' : '비상식량을 고른다면' } : undefined),
-    render('','안건의 배경',factLines,detail),
-    render('','다른 사람들은 어떤 선택을 했을까요?',['시선에서 안건 읽고 투표 확인하기'],choice,'시선에서 안건 읽고 투표 확인하기')
-  ];
+  }));
 }
 
 function renderPhotoFocusCard({photo, heading, lines = [], platform, credit, label, highlight, accent, coverLayout, style = pickPhotoCardStyle(photo), fixedBand = false, format = 'image/png'}) {

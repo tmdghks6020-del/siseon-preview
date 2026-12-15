@@ -71,7 +71,7 @@ async function post(row: any) {
     body.set('access_token', pageToken);
     const imageUrl = clean(data.imageUrl, 1500);
     const images = Array.isArray(data.imageUrls) ? data.imageUrls : [];
-    if (images.length === 3 && images.every((url: unknown) => typeof url === 'string' && /^https:\/\//i.test(url))) {
+    if (images.length >= 3 && images.length <= 5 && images.every((url: unknown) => typeof url === 'string' && /^https:\/\//i.test(url))) {
       for (const [index, image] of images.entries()) {
         const upload = await fetch(`${base}/${pageId}/photos`, {
           method: 'POST', body: new URLSearchParams({access_token:pageToken,url:image,published:'false'})

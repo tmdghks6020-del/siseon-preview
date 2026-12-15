@@ -1498,7 +1498,7 @@ async function handle(request: Request) {
     if (action === 'save-poll-share-card') {
       const group = Array.isArray(body.images);
       const encodings = group ? body.images : [body.image];
-      if (group && encodings.length !== 3) return fail('홍보 카드 세 장이 필요합니다.');
+      if (group && (encodings.length < 3 || encodings.length > 5)) return fail('홍보 카드 3~5장이 필요합니다.');
       const cards = [];
       for (const encoded of encodings) {
       if (typeof encoded !== 'string' || !encoded || encoded.length > 1800000) return fail('카드 이미지 크기가 올바르지 않습니다.');

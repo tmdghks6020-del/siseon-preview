@@ -281,7 +281,7 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=promo-progress-20261215/);
+  assert.match(indexHtml, /app\.js\?v=promo-layout-20261215/);
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
 });
 
@@ -508,9 +508,9 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 });
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=promo-caption-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=promo-layout-20261215/);
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
-  assert.match(indexHtml, /app\.js\?v=promo-progress-20261215/);
+  assert.match(indexHtml, /app\.js\?v=promo-layout-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -665,7 +665,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=promo-progress-20261215/);
+  assert.match(indexHtml, /app\.js\?v=promo-layout-20261215/);
   assert.match(indexHtml, /styles\.css\?v=promo-progress-20261215/);
 });
 
@@ -917,7 +917,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=promo-progress-20261215/);
+  assert.match(indexHtml, /app\.js\?v=promo-layout-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
@@ -1058,4 +1058,18 @@ test('promotion background captions use the brief without requiring a source URL
   assert.equal(caption({summary:'확인된 사실\n• 확인된 조건'}), '확인된 조건');
   assert.ok(caption({summary:'가'.repeat(180)}).length <= 140);
   assert.equal(caption({summary:'최근 문제가 되고 있습니다. 실제 상황이 확인됐습니다.',title:'어떤 기준을 적용할까요?'}), '실제 상황이 확인됐습니다. 어떤 기준을 적용할까요?');
+});
+
+test('social card plans keep the title and participation question around 1–3 issue cards', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'content-automation.js'), 'utf8');
+  const helper = source.slice(source.indexOf('function backgroundCaption('), source.indexOf('function renderContent('));
+  const plan = source.slice(source.indexOf('function socialCardPlan('), source.indexOf('function makeSocialCardSet('));
+  const build = require('node:vm').runInNewContext(helper + '\n' + plan + '\nsocialCardPlan');
+  for (const count of [3, 4, 5]) {
+    const cards = build({title:'어떤 기준일까?',summary:'확인된 상황입니다.',forView:'강화 의견',againstView:'완화 의견'}, count, 'instagram');
+    assert.equal(cards.length, count);
+    assert.equal(cards[0].heading, '어떤 기준일까?');
+    assert.equal(cards[count-1].heading, '당신의 선택은?');
+    assert.ok(cards[1].heading.includes('쟁점'));
+  }
 });

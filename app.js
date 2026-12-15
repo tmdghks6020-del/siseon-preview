@@ -3613,7 +3613,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
         return `<label class="promo-platform-choice ${active ? '' : 'inactive'}"><input type="checkbox" name="platform" value="${key}" ${active ? 'checked' : 'disabled'}><span class="connection-light ${active ? 'is-on' : 'is-off'}"></span>${label}<small>${active ? escapeAdminHtml(row.accountLabel || '연결됨') : 'API 설정에서 연결 필요'}</small></label>`;
       }).join('');
       const dialog = document.createElement('dialog'); dialog.className = 'promo-compose-dialog';
-      dialog.innerHTML = `<form method="dialog" class="promo-dialog-close"><button aria-label="닫기">×</button></form><h2>${naverOnly ? '네이버 블로그 초안 만들기' : '투표 홍보 콘텐츠 만들기'}</h2><p>${escapeAdminHtml(issue.title)}</p><form id="pollPromoForm">${naverOnly ? '<p class="admin-footnote">글과 사진 세 장을 생성합니다. 네이버 블로그 편집기에 본문을 붙여넣고 사진을 표시된 위치에 추가해 직접 발행하세요.</p>' : `<span class="section-kicker">게시할 채널</span><div class="promo-platform-list">${options}</div><p class="admin-footnote">선택한 채널별 초안을 생성해 검토 대기 상태로 저장합니다.</p>`}<div class="promo-dialog-actions"><button type="button" class="table-action" data-promo-cancel>취소</button><button class="primary-button" type="submit">초안 생성 및 검토</button></div></form>`;
+      dialog.innerHTML = `<form method="dialog" class="promo-dialog-close"><button aria-label="닫기">×</button></form><h2>${naverOnly ? '네이버 블로그 초안 만들기' : '투표 홍보 콘텐츠 만들기'}</h2><p>${escapeAdminHtml(issue.title)}</p><form id="pollPromoForm">${naverOnly ? '<p class="admin-footnote">글과 사진 세 장을 생성합니다. 네이버 블로그 편집기에 본문을 붙여넣고 사진을 표시된 위치에 추가해 직접 발행하세요.</p>' : `<span class="section-kicker">게시할 채널</span><div class="promo-platform-list">${options}</div><label>카드 장수 <select name="cardCount">${[3,4,5].map(n => `<option value="${n}" ${n === Math.max(3, Math.min(5, issue.cardImages?.length || 3)) ? 'selected' : ''}>${n}장</option>`).join('')}</select></label><p class="admin-footnote">첫 장은 안건, 가운데는 쟁점, 마지막은 참여 질문으로 구성합니다.</p>`}<div class="promo-dialog-actions"><button type="button" class="table-action" data-promo-cancel>취소</button><button class="primary-button" type="submit">초안 생성 및 검토</button></div></form>`;
       const progressPanel = document.createElement('div');
       progressPanel.className = 'promo-generation-progress';
       progressPanel.hidden = true;
@@ -3626,6 +3626,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
       dialog.querySelector('#pollPromoForm')?.addEventListener('submit', async (submitEvent) => {
         submitEvent.preventDefault();
         const selected = naverOnly ? ['naver_blog'] : new FormData(submitEvent.currentTarget).getAll('platform');
+        const cardCount = Number(new FormData(submitEvent.currentTarget).get('cardCount') || 3);
         if (!selected.length) { window.alert('게시할 채널을 하나 이상 선택해 주세요.'); return; }
         const submit = submitEvent.submitter; submit.disabled = true; submit.textContent = '초안을 만들고 있습니다…';
         progressPanel.hidden = false;
@@ -3655,7 +3656,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
         const forView = (issue.forArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         const againstView = (issue.againstArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         try {
-          const result = await automation.generateForPoll({ issueId, title: issue.title, cardImages:issue.cardImages || [], summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; }, onProgress);
+          const result = await automation.generateForPoll({ issueId, title: issue.title, cardCount, cardImages:issue.cardImages || [], summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; }, onProgress);
           if (result.imageErrors?.length) window.alert('글 초안은 저장했습니다. 이미지는 홍보 관리에서 다시 생성할 수 있습니다.\n' + result.imageErrors.join('\n'));
           dialog.close();
           if (history.state?.promoIssueId !== issueId) pushAppRoute('admin', {adminPage:'content-automation', promoIssueId:issueId});
