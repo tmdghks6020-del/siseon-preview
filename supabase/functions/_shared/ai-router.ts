@@ -200,17 +200,19 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
   load:(p:Provider)=>Promise<{credentials:Credentials|null;disabled?:boolean;cooldownUntil?:string|null}>;
   record:(p:Provider,error:AiFailure|null,model?:string,telemetry?:AiAttemptTelemetry)=>Promise<void>;
   fetcher?:typeof fetch; validate?:(value:any)=>void; order?:readonly Provider[];
+  progress?:(event:{provider:Provider;status:'started'|'failed'|'skipped'|'succeeded';reason?:string})=>void;
 }) {
   const attempts:{provider:Provider;status:string;message?:string}[]=[];
   for(const provider of options.order || AI_ORDER.filter(provider => provider !== 'openai')) {
     // Credential-store failures are not provider outages; don't hide DB failures.
     const config=await options.load(provider);
-    if(config.disabled || !config.credentials?.apiKey) {attempts.push({provider,status:'미연결'});continue;}
-    if(config.cooldownUntil && Date.parse(config.cooldownUntil)>Date.now()) {attempts.push({provider,status:'재시도 대기'});continue;}
+    if(config.disabled || !config.credentials?.apiKey) {options.progress?.({provider,status:'skipped',reason:'미연결'});attempts.push({provider,status:'미연결'});continue;}
+    if(config.cooldownUntil && Date.parse(config.cooldownUntil)>Date.now()) {options.progress?.({provider,status:'skipped',reason:'재시도 대기'});attempts.push({provider,status:'재시도 대기'});continue;}
     let result;
+    options.progress?.({provider,status:'started'});
     const attemptStartedAt = Date.now();
     try {
-      result=await requestAi(provider,config.credentials,task,options.fetcher);
+      result=await requestAi(provider,config.credentials,provider!=='gemini' && task.taskName==='social_draft' && task.timeoutMs===120000 ? {...task,timeoutMs:60000} : task,options.fetcher);
       try { options.validate?.(result.parsed); } catch (error) {
         const failure=new AiFailure(`${provider}: ${error instanceof Error ? error.message : '생성 결과 검증 실패'}`,502);
         failure.kind='validation_error';
@@ -222,6 +224,7 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
         task:usageTask(task.taskName),outcome:'failure',errorKind:errorKind(failure),latencyMs:Math.max(0,Date.now()-attemptStartedAt),
         inputTokens:failure.usage?.inputTokens ?? result?.usage?.inputTokens ?? null,outputTokens:failure.usage?.outputTokens ?? result?.usage?.outputTokens ?? null,isFallback:attempts.length>0
       });
+      options.progress?.({provider,status:'failed',reason:failure.message});
       if(failure.terminal) throw failure;
       attempts.push({provider,status:'실패',message:failure.message});continue;
     }
@@ -229,6 +232,7 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
       task:usageTask(task.taskName),outcome:'success',errorKind:null,latencyMs:Math.max(0,Date.now()-attemptStartedAt),
       inputTokens:result.usage.inputTokens,outputTokens:result.usage.outputTokens,isFallback:attempts.length>0
     });
+    options.progress?.({provider,status:'succeeded'});
     attempts.push({provider,status:'성공'});
     return {...result,attempts};
   }

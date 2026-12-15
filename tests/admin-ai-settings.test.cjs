@@ -167,7 +167,7 @@ test('admin text routes and beta generation prefer the currently reliable provid
   assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['groq',\s*'cloudflare',\s*'openrouter'\]/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*openrouter:\s*'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:\s*'openai\/gpt-oss-120b'/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*cloudflare:\s*'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
-  assert.match(contentAdmin, /order:selectedOrder,record:/);
+  assert.match(contentAdmin, /order:selectedOrder,progress,record:/);
   assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['groq','cloudflare','openrouter'\]/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*openrouter:'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:'openai\/gpt-oss-120b'/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*cloudflare:'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
@@ -257,6 +257,7 @@ test('production social draft requires usable text for every channel', async () 
   const generate = contentAdmin.slice(start, end)
     .replace('input: Record<string, unknown>', 'input')
     .replace('publicInput?: Record<string, unknown> | null', 'publicInput')
+    .replace('progress?: (event:any)=>void', 'progress')
     .replace('value:any', 'value')
     .replace('value: unknown', 'value');
   const platforms = ['instagram', 'facebook', 'naver_blog'];

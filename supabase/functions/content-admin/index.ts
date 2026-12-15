@@ -161,6 +161,7 @@ const normalizeTopicUuid = (value: unknown) => {
   const id = clean(value,100).replace(/^topic-/i,'');
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : '';
 };
+
 function draftWithChannelLink(platform: string, content: Record<string, any>, issueId: string) {
   if (platform !== 'facebook') return content;
   const id = normalizeTopicUuid(issueId);
@@ -184,7 +185,7 @@ async function publicSocialInput(issueId: string) {
   };
 }
 
-async function generate(input: Record<string, unknown>, publicInput?: Record<string, unknown> | null) {
+async function generate(input: Record<string, unknown>, publicInput?: Record<string, unknown> | null, progress?: (event:any)=>void) {
   const result=await runAi({prompt:promptFor(HYDROGEN_PRODUCTION_ENABLED && publicInput ? publicInput : input),maxTokens:7000,taskName:'social_draft'}, (value:any)=>{
     if (platforms.some(platform => {
       const draft = value?.[platform];
@@ -192,7 +193,7 @@ async function generate(input: Record<string, unknown>, publicInput?: Record<str
         || typeof draft?.body !== 'string' || !draft.body.trim();
     })) throw new Error('플랫폼 초안 누락: 제목과 본문은 비어 있지 않은 문자열이어야 합니다.');
     for(const p of platforms) {value[p].needsReview=true;}
-  }, HYDROGEN_PRODUCTION_ENABLED && publicInput ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER);
+  }, HYDROGEN_PRODUCTION_ENABLED && publicInput ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER, progress);
   const blog = result.parsed.naver_blog;
   const omitPhotoPreamble = (value: unknown) => String(value ?? '').split('\n').filter(line =>
     !/^(?:아래\s*)?(?:사진|이미지)\s*3\s*장(?:은|을)\s*상황을\s*설명하기\s*위해\s*만든\s*가상\s*이미지입니다[.!]?$/.test(line.trim().replace(/^\*+|\*+$/g,'').trim())
@@ -215,10 +216,10 @@ async function loadAi(provider:Provider) {
   const model=PRODUCTION_TEXT_MODELS[provider] || saved.model || Deno.env.get(`${provider.toUpperCase()}_MODEL`) || DEFAULT_MODELS[provider];
   return {credentials:apiKey?{apiKey,model,accountId:saved.accountId || Deno.env.get('CLOUDFLARE_ACCOUNT_ID')}:null,cooldownUntil:state?.cooldown_until};
 }
-async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order?:readonly Provider[]) {
+async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order?:readonly Provider[], progress?:(event:any)=>void) {
   const selectedOrder=order || PRODUCTION_TEXT_ORDER;
-  const routedTask=selectedOrder[0]==='gemini' && !task.timeoutMs ? {...task,timeoutMs:60000} : task;
-  return routeAi(routedTask,{load:loadAi,validate,order:selectedOrder,record:async(provider,error,model,telemetry)=>{
+  const routedTask=selectedOrder[0]==='gemini' && !task.timeoutMs ? {...task,timeoutMs:task.taskName==='social_draft'?120000:60000} : task;
+  return routeAi(routedTask,{load:loadAi,validate,order:selectedOrder,progress,record:async(provider,error,model,telemetry)=>{
       const {error:dbError}=await service.from('integration_connections').update({cooldown_until:error?new Date(Date.now()+error.retryAfter*1000).toISOString():null}).eq('provider',provider);
     if(dbError) throw new Error('AI 재시도 대기 상태 저장에 실패했습니다.');
     if (telemetry) await recordAiUsage(service,{provider,model,...telemetry});
@@ -1470,15 +1471,39 @@ async function handle(request: Request) {
       }
       const sources = (Array.isArray(body.sources) ? body.sources : []).map((x: unknown) => clean(x, 600)).filter((x: string) => /^https:\/\//i.test(x)).slice(0, 12);
       const brief = { summary: clean(body.summary, 4000), forView: clean(body.forView, 2500), againstView: clean(body.againstView, 2500) };
+      const perform = async (progress?: (event:any)=>void) => {
       const publicInput = HYDROGEN_PRODUCTION_ENABLED ? await publicSocialInput(issueId) : null;
-      const { parsed, citations } = await generate({ title, ...brief, sources }, publicInput);
+      const { parsed, citations } = await generate({ title, ...brief, sources }, publicInput, progress);
       const finalSources = [...new Set([...sources, ...citations])];
       const rows = selectedPlatforms.map((platform) => ({ issue_id: issueId, issue_title: title, platform, content: draftWithChannelLink(platform, parsed[platform] || {}, issueId), sources: finalSources, brief, status: 'review_required', created_by: actor.id }));
       const { data: drafts, error } = await service.from('generated_contents').insert(rows).select('id,platform,content');
       if (error) throw error;
       const { error: auditError } = await service.from('content_audit').insert({ action: 'generated', actor: actor.id, details: { issue_id: issueId, platforms: selectedPlatforms } });
       if (auditError) throw auditError;
-      return respond({ ok: true, platforms: selectedPlatforms, count: selectedPlatforms.length, drafts });
+      return { ok: true, platforms: selectedPlatforms, count: selectedPlatforms.length, drafts };
+      };
+      if (body.progress === true) {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          async start(controller) {
+            let connected = true;
+            const emit = (event:unknown) => {
+              if (!connected) return;
+              try { controller.enqueue(encoder.encode(JSON.stringify(event) + '\n')); }
+              catch { connected = false; }
+            };
+            try {
+              const result = await perform(event => emit({type:'attempt', ...event}));
+              emit({type:'result', result});
+            } catch (error) {
+              emit({type:'error', message:(error as Error).message || '초안 생성에 실패했습니다.'});
+            } finally { if (connected) controller.close(); }
+          },
+          cancel() { /* The server may already have saved drafts. */ }
+        });
+        return new Response(stream, {headers:{...cors,'content-type':'application/x-ndjson; charset=utf-8','cache-control':'no-store'}});
+      }
+      return respond(await perform());
     }
     if (action === 'search-kakao-images') {
       const query = clean(body.query, 120);
