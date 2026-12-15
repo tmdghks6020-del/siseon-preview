@@ -19,6 +19,35 @@ const telemetryMigration = existsSync(telemetryMigrationPath) ? readFileSync(tel
 const telemetryModulePath = path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-telemetry.ts');
 const telemetryRuntime = existsSync(telemetryModulePath) ? import(pathToFileURL(telemetryModulePath).href) : Promise.resolve({});
 const routerRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/ai-router.ts')).href);
+
+test('Hydrogen text requests use JSON and exclude thought parts', async () => {
+  const { requestAi } = await routerRuntime;
+  const result = await requestAi('gemini', { apiKey: 'fixture' }, {
+    prompt: '가상 자료', taskName: 'social_draft', maxTokens: 7000
+  }, async (url, init) => {
+    assert.match(url, /models\/gemini-4-hydrogen:generateContent$/);
+    assert.equal(init.headers['x-goog-api-key'], 'fixture');
+    const body = JSON.parse(init.body);
+    assert.equal(body.generationConfig.responseMimeType, 'application/json');
+    assert.equal(body.generationConfig.maxOutputTokens, 7000);
+    return Response.json({
+      candidates: [{ content: { parts: [{ thought: true, text: 'hidden' }, { text: '{"ok":true}' }] }, finishReason: 'STOP' }],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 3 }
+    });
+  });
+  assert.equal(result.parsed.ok, true);
+  assert.deepEqual(result.usage, { inputTokens: 10, outputTokens: 8 });
+});
+
+test('Hydrogen truncation permits fallback and safety rejection stops it', async () => {
+  const { requestAi } = await routerRuntime;
+  const credentials = { apiKey: 'fixture' };
+  const task = { prompt: '가상 자료' };
+  await assert.rejects(requestAi('gemini', credentials, task, async () =>
+    Response.json({ candidates: [{ finishReason: 'MAX_TOKENS' }] })), error => error.kind === 'invalid_response' && !error.terminal);
+  await assert.rejects(requestAi('gemini', credentials, task, async () =>
+    Response.json({ candidates: [{ finishReason: 'SAFETY' }] })), error => error.terminal === true);
+});
 const betaContentPolicy = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/beta-content-policy.ts')).href);
 const privacyRedactionRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/privacy-redaction.ts')).href);
 const apiRoleValidationRuntime = import(pathToFileURL(path.resolve(__dirname, '..', 'supabase/functions/_shared/api-role-test-validation.ts')).href);
@@ -115,7 +144,7 @@ test('admin text routes and beta generation prefer the currently reliable provid
   assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER\s*=\s*\['groq',\s*'cloudflare',\s*'openrouter'\]/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*openrouter:\s*'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:\s*'openai\/gpt-oss-120b'/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_MODELS:[\s\S]*cloudflare:\s*'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
-  assert.match(contentAdmin, /order,record:/);
+  assert.match(contentAdmin, /order:selectedOrder,record:/);
   assert.match(betaRunner, /BETA_TEXT_ORDER:[\s\S]*=\s*\['groq','cloudflare','openrouter'\]/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*openrouter:'nvidia\/nemotron-3-ultra-550b-a55b:free'[\s\S]*groq:'openai\/gpt-oss-120b'/);
   assert.match(betaRunner, /BETA_TEXT_MODELS:[\s\S]*cloudflare:'@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast'/);
@@ -204,6 +233,7 @@ test('production social draft requires usable text for every channel', async () 
   const end = contentAdmin.indexOf('async function loadAi(', start);
   const generate = contentAdmin.slice(start, end)
     .replace('input: Record<string, unknown>', 'input')
+    .replace('publicInput?: Record<string, unknown> | null', 'publicInput')
     .replace('value:any', 'value')
     .replace('value: unknown', 'value');
   const platforms = ['instagram', 'facebook', 'naver_blog'];
@@ -212,6 +242,7 @@ test('production social draft requires usable text for every channel', async () 
     parsed.instagram = badDraft;
     await assert.rejects(runInNewContext(generate + '\ngenerate({})', {
       platforms,
+      PRODUCTION_TEXT_ORDER: [], HYDROGEN_TEXT_ORDER: [], HYDROGEN_PRODUCTION_ENABLED: false,
       promptFor: () => 'fixture',
       runAi: async (_, validate) => { validate(parsed); return { parsed }; }
     }), /플랫폼 초안 누락/);
@@ -328,7 +359,8 @@ test('Hydrogen candidate test is fixed-input and allowlisted without changing pr
   const event = createAiUsageEvent({provider:'gemini',model:'gemini-4-hydrogen',task:'role_topic_selection',outcome:'success',latencyMs:1,inputTokens:1000,outputTokens:1000});
   assert.equal(event.estimated_cost_usd, 0.009);
   const route = contentAdmin.slice(contentAdmin.indexOf("if (action === 'api-role-test')"), contentAdmin.indexOf("if(action==='ai-fallback-test')"));
-  assert.match(route, /body\.model === 'gemini-4-hydrogen' && provider === 'gemini' && role === 'topic_selection'/);
+  assert.match(route, /body\.model === 'gemini-4-hydrogen' && provider === 'gemini'/);
+  assert.match(route, /\['topic_selection','social_draft','naver_edit','news_review'\]\.includes\(role\)/);
   assert.match(route, /if \(body\.model && !hydrogenTest\) return fail/);
   assert.match(route, /const testInput = hydrogenTest/);
   assert.match(route, /thinkingConfig:\{thinkingLevel:'LOW'\}/);

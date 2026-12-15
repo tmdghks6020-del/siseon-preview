@@ -1,11 +1,11 @@
 // Dependency-injected transport permits offline failure/recovery tests without keys.
 import { extractUsageCounts } from './ai-telemetry.ts';
 export const AI_ORDER = ['exaone', 'groq', 'openai', 'openrouter', 'cloudflare'] as const;
-export type Provider = typeof AI_ORDER[number];
+export type Provider = typeof AI_ORDER[number] | 'gemini';
 export type Credentials = { apiKey: string; model?: string; accountId?: string };
 export const DEFAULT_MODELS: Record<Provider,string> = {
   openai: 'gpt-6.2-astra', openrouter: 'openrouter/auto', exaone: 'k-exaone',
-  groq: 'openai/gpt-oss-120b', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
+  groq: 'openai/gpt-oss-120b', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', gemini: 'gemini-4-hydrogen'
 };
 export const AI_USAGE_TASKS = [
   'topic_news_screen', 'community_comment_review', 'topic_generation', 'topic_rewrite', 'social_draft', 'blog_edit',
@@ -93,6 +93,11 @@ export async function requestAi(provider: Provider, credentials: Credentials,
   if(provider==='openai') {
     endpoint='https://api.openai.com/v1/responses'; headers.authorization=`Bearer ${credentials.apiKey}`;
     body={model,instructions,input:task.prompt,max_output_tokens:max,...(grounded?{tools:[{type:'web_search'}],tool_choice:'required'}:{})};
+  } else if(provider==='gemini') {
+    if(model!=='gemini-4-hydrogen') throw new AiFailure('허용되지 않은 Gemini 텍스트 모델입니다.',400);
+    endpoint='https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent';
+    headers['x-goog-api-key']=credentials.apiKey;
+    body={systemInstruction:{parts:[{text:instructions}]},contents:[{role:'user',parts:[{text:task.prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:max,thinkingConfig:{thinkingLevel:'LOW'}}};
   } else {
     headers.authorization=`Bearer ${credentials.apiKey}`;
     if(provider==='exaone') {
@@ -135,6 +140,14 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       if(chunks.some((x:any)=>x.type==='refusal')) throw new AiFailure('제공자가 콘텐츠 생성을 거절했습니다. 입력을 검토하세요.',422,60,true);
       text=chunks.filter((x:any)=>x.type==='output_text').map((x:any)=>x.text).join('\n');
       citations=chunks.flatMap((x:any)=>x.annotations||[]).filter((x:any)=>x.type==='url_citation').map((x:any)=>x.url);
+    } else if(provider==='gemini') {
+      const candidate=data?.candidates?.[0];
+      if(data?.promptFeedback?.blockReason || candidate?.finishReason==='SAFETY') throw new AiFailure('제공자가 콘텐츠 생성을 거절했습니다.',422,60,true);
+      if(candidate?.finishReason==='MAX_TOKENS') {
+        const failure=new AiFailure('Gemini: 생성 응답이 토큰 한도로 잘렸습니다.',502);
+        failure.kind='invalid_response'; throw failure;
+      }
+      text=(candidate?.content?.parts||[]).filter((part:any)=>!part.thought && typeof part.text==='string').map((part:any)=>part.text).join('\n');
     } else if(provider==='groq' || provider==='openrouter' || provider==='exaone') {
       if(data?.choices?.[0]?.finish_reason==='content_filter') throw new AiFailure('제공자가 콘텐츠 생성을 거절했습니다.',422,60,true);
       const choice=data?.choices?.[0];

@@ -26,7 +26,7 @@ async function loadAi(provider: Provider) {
   const {data,error}=await service.rpc('service_get_integration',{p_provider:provider});
   if(error) throw new Error('AI 키 저장소를 읽지 못했습니다.');
   const saved=data?JSON.parse(data):{};
-  const envName:Record<Provider,string>={openai:'OPENAI_API_KEY',openrouter:'OPENROUTER_API_KEY',exaone:'EXAONE_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN'};
+  const envName:Record<Provider,string>={openai:'OPENAI_API_KEY',openrouter:'OPENROUTER_API_KEY',exaone:'EXAONE_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN',gemini:'GEMINI_API_KEY'};
   const apiKey=saved.apiKey||Deno.env.get(envName[provider])||'';
   const model=BETA_TEXT_MODELS[provider]||saved.model||Deno.env.get(provider.toUpperCase()+'_MODEL')||DEFAULT_MODELS[provider];
   const credentials:Credentials|null=apiKey?{apiKey,model,accountId:saved.accountId||Deno.env.get('CLOUDFLARE_ACCOUNT_ID')}:null;

@@ -28,9 +28,12 @@ function safeCount(...values: unknown[]): number | null {
 
 export function extractUsageCounts(data: any) {
   const usage = data?.usageMetadata || data?.usage || data?.result?.usage;
+  const candidates = safeCount(usage?.candidatesTokenCount);
+  const thoughts = safeCount(usage?.thoughtsTokenCount);
   return {
     inputTokens: safeCount(usage?.input_tokens, usage?.inputTokens, usage?.prompt_tokens, usage?.promptTokenCount, usage?.tokens_in),
-    outputTokens: safeCount(usage?.output_tokens, usage?.outputTokens, usage?.completion_tokens, usage?.candidatesTokenCount, usage?.tokens_out)
+    outputTokens: safeCount(usage?.output_tokens, usage?.outputTokens, usage?.completion_tokens,
+      candidates === null ? null : candidates + (thoughts ?? 0), usage?.tokens_out)
   };
 }
 

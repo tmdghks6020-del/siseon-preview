@@ -14,7 +14,9 @@ import { validateApiRoleTestOutput } from '../_shared/api-role-test-validation.t
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info', 'access-control-allow-methods': 'POST, OPTIONS' };
 const platforms = ['instagram', 'facebook', 'naver_blog'] as const;
 const PRODUCTION_TEXT_ORDER = ['groq', 'cloudflare', 'openrouter'] as const satisfies readonly Provider[];
-const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' };
+const PRODUCTION_TEXT_MODELS: Partial<Record<Provider, string>> = { gemini: 'gemini-4-hydrogen', openrouter: 'nvidia/nemotron-3-ultra-550b-a55b:free', groq: 'openai/gpt-oss-120b', cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast' };
+const HYDROGEN_TEXT_ORDER: readonly Provider[] = ['gemini', ...PRODUCTION_TEXT_ORDER];
+const HYDROGEN_PRODUCTION_ENABLED = false;
 const IMAGE_REVIEW_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const IMAGE_REVIEW_OPENAI_MODEL = 'gpt-6-luna';
 const integrationProviders = [...AI_ORDER, 'gemini', 'instagram', 'facebook'] as const;
@@ -154,15 +156,30 @@ async function getOpenAiKey() {
   return Deno.env.get('OPENAI_API_KEY') || '';
 }
 
-async function generate(input: Record<string, unknown>) {
-  const result=await runAi({prompt:promptFor(input),maxTokens:7000,taskName:'social_draft'}, (value:any)=>{
+async function publicSocialInput(issueId: string) {
+  const { data, error } = await service.from('topic_candidates')
+    .select('title,intro,facts,for_text,against_text,source_url')
+    .eq('id', issueId).in('status',['approved','archived'])
+    .not('published_at','is',null).is('hidden_at',null).maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return {
+    title: data.title,
+    summary: [data.intro, ...(Array.isArray(data.facts) ? data.facts : [])].join('\n'),
+    forView: data.for_text, againstView: data.against_text,
+    sources: typeof data.source_url === 'string' && /^https:\/\//i.test(data.source_url) ? [data.source_url] : []
+  };
+}
+
+async function generate(input: Record<string, unknown>, publicInput?: Record<string, unknown> | null) {
+  const result=await runAi({prompt:promptFor(HYDROGEN_PRODUCTION_ENABLED && publicInput ? publicInput : input),maxTokens:7000,taskName:'social_draft'}, (value:any)=>{
     if (platforms.some(platform => {
       const draft = value?.[platform];
       return typeof draft?.title !== 'string' || !draft.title.trim()
         || typeof draft?.body !== 'string' || !draft.body.trim();
     })) throw new Error('플랫폼 초안 누락: 제목과 본문은 비어 있지 않은 문자열이어야 합니다.');
     for(const p of platforms) {value[p].needsReview=true;}
-  });
+  }, HYDROGEN_PRODUCTION_ENABLED && publicInput ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER);
   const blog = result.parsed.naver_blog;
   const omitPhotoPreamble = (value: unknown) => String(value ?? '').split('\n').filter(line =>
     !/^(?:아래\s*)?(?:사진|이미지)\s*3\s*장(?:은|을)\s*상황을\s*설명하기\s*위해\s*만든\s*가상\s*이미지입니다[.!]?$/.test(line.trim().replace(/^\*+|\*+$/g,'').trim())
@@ -180,13 +197,14 @@ async function loadAi(provider:Provider) {
   const {data,error}=await service.rpc('service_get_integration',{p_provider:provider});
   if(error) throw new Error('AI 키 저장소를 읽지 못했습니다.');
   const saved=data?JSON.parse(data):{};
-  const envKey=Deno.env.get(({openai:'OPENAI_API_KEY',openrouter:'OPENROUTER_API_KEY',exaone:'EXAONE_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN'})[provider]);
+  const envKey=provider==='gemini' ? '' : Deno.env.get(({openai:'OPENAI_API_KEY',openrouter:'OPENROUTER_API_KEY',exaone:'EXAONE_API_KEY',groq:'GROQ_API_KEY',cloudflare:'CLOUDFLARE_API_TOKEN'})[provider]);
   const apiKey=saved.apiKey || envKey || '';
   const model=PRODUCTION_TEXT_MODELS[provider] || saved.model || Deno.env.get(`${provider.toUpperCase()}_MODEL`) || DEFAULT_MODELS[provider];
   return {credentials:apiKey?{apiKey,model,accountId:saved.accountId || Deno.env.get('CLOUDFLARE_ACCOUNT_ID')}:null,cooldownUntil:state?.cooldown_until};
 }
-async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order:readonly Provider[]=PRODUCTION_TEXT_ORDER) {
-  return routeAi(task,{load:loadAi,validate,order,record:async(provider,error,model,telemetry)=>{
+async function runAi(task:Parameters<typeof requestAi>[2], validate?:(value:any)=>void, order?:readonly Provider[]) {
+  const selectedOrder=order || PRODUCTION_TEXT_ORDER;
+  return routeAi(task,{load:loadAi,validate,order:selectedOrder,record:async(provider,error,model,telemetry)=>{
       const {error:dbError}=await service.from('integration_connections').update({cooldown_until:error?new Date(Date.now()+error.retryAfter*1000).toISOString():null}).eq('provider',provider);
     if(dbError) throw new Error('AI 재시도 대기 상태 저장에 실패했습니다.');
     if (telemetry) await recordAiUsage(service,{provider,model,...telemetry});
@@ -576,7 +594,7 @@ async function screenNewsTopics(keyword: string, field: string) {
     if (!Array.isArray(value.topics) || value.topics.some((item: any) =>
       !Number.isInteger(item?.id) || item.id < 1 || item.id > input.length ||
       typeof item.decision !== 'string' || !item.decision.trim())) throw new Error('시사 소재 검토 응답 형식 오류');
-  }, ['groq']);
+  }, HYDROGEN_PRODUCTION_ENABLED ? ['gemini','groq'] : ['groq']);
   const decisions = new Map<number,string>(review.parsed.topics.map((item: any) => [item.id,clean(item.decision,160)]));
   const articles = result.articles.flatMap((article, index) => {
     const decision = decisions.get(index + 1);
@@ -680,6 +698,8 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
   const keyword = clean(input.topicKeyword, 160);
   const suppliedText = clean(input.sourceText, 6000);
   const suppliedUrl = parsePublisherHttps(clean(input.sourceUrl, 1500));
+  const publicNewsOnly = HYDROGEN_PRODUCTION_ENABLED && mode === 'news' && !Array.isArray(input.selectedNews) &&
+    !keyword && !suppliedText && !suppliedUrl && !clean(input.brief);
   if ((mode === 'material' || mode === 'community' && !Array.isArray(input.selectedNews)) && (!suppliedText || !suppliedUrl)) throw new Error('참고 링크(HTTPS)와 자료의 핵심 내용을 입력해 주세요. 링크만으로 원문을 읽지는 않습니다.');
   const queries = mode === 'news' ? ['국내 언론사 공개 RSS'] : [];
   const discoveryWarnings: string[] = [];
@@ -729,7 +749,7 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
 - imageKeywords에는 제목·배경·선택지에서 사진으로 표현할 수 있는 핵심 피사체 2~5개를 짧은 한국어 명사구로 작성한다. 비교 안건은 비교할 양쪽 피사체를 모두 포함한다.
 - 정치·선거·공약의 중립적 비교와 정책 토론도 허용한다. 특정 후보 지지·반대 선동이나 투표 절차를 추측하지 않는다. voteOptions에 질문에 맞는 2~5개의 중립적인 선택지를 작성한다. 선택지 수는 쟁점에 맞게 정하고, 반드시 2개로 고정하지 않는다.
 - 인물 비방, 확인되지 않은 루머, 개인 의료·법률 조언, 개인 맞춤 매수·매도 권유는 제외한다. 증시·손실 대응의 원칙을 토론할 수 있다. 수익률에는 기준일·기간·매수가 대비인지 여부가 필요하며, 자료가 없는 -38% 같은 수치는 가정으로만 사용한다.
-- 같은 사건의 반복 질문은 피하고, 기존 공개 제목과 중복하지 않는다: ${JSON.stringify(existingTitles)}
+- 같은 사건의 반복 질문은 피하고, 기존 공개 제목과 중복하지 않는다: ${JSON.stringify(publicNewsOnly ? [] : existingTitles)}
 - 생성 방식 지침이 우선한다. 재미 투표는 가정 조건을 2~3개 작성하고, 다른 방식은 확인된 사실 또는 확인 필요 항목을 2~3개 작성한다. 후보별 출처 이름·날짜·URL은 headlineRefs의 첫 기사를 서버가 입력 메타데이터에서 채우므로 JSON에서 만들지 않는다. 확인 불가능한 정보와 숫자는 제외한다.
 - 시사 모드에서는 앞의 결정 주체에 따른 질문 기준을 우선 적용한다. 다른 모드의 제목은 독자가 그 상황에 처했다면 무엇을 할지 묻는 한 문장으로 쓴다. 제목에 상황과 선택의 갈림길을 함께 담는다. 예: 퇴근 후 상사 카톡, 지금 답할까 내일 답할까? 사회 이슈는 생활 속 선택으로 풀되, 가정이나 불확실한 내용을 사실처럼 제시하지 않는다. 배경은 intro에 쉬운 말로 2~3문장 안에 정리한다.
 - AI 후보는 행동이 구체적으로 드러나는 선택지를 2~5개 낸다. 질문이 찬반형이면 두 개로, 선택형이면 필요한 만큼 구성한다. forText는 첫 번째, againstText는 두 번째 선택을 지지하는 이유다. 각 필드에 '- '로 시작하는 짧은 이유 2개를 줄바꿈으로 나누고, 양쪽에 비슷한 길이와 구체성을 적용한다. 상대를 비하하지 않고 선택마다 중요하게 보는 가치를 설명한다.
@@ -747,8 +767,13 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
       item.voteOptions = options;
       if(!item.title || !item.forText || !item.againstText || !item.editorialReview || !Array.isArray(item.facts) || item.facts.length<2) throw new Error('필수 항목 누락');
     }
-  });
+  }, HYDROGEN_PRODUCTION_ENABLED && publicNewsOnly ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER);
   const {parsed,citations}=generation;
+  if (publicNewsOnly) {
+    const normalizeTitle = (title: unknown) => clean(title,240).replace(/\s+/g,'').toLowerCase();
+    const previous = new Set(existingTitles.map(normalizeTitle));
+    parsed.candidates = parsed.candidates.filter((item:any) => !previous.has(normalizeTitle(item.title)));
+  }
   if (!parsed.candidates.length) return {candidates:[], aiProvider:generation.provider, attempts:generation.attempts, newsSource:mode, discoveryWarnings:[...discoveryWarnings,'기사에서 별도의 판단거리를 확인하지 못했습니다.']};
   for(const item of parsed.candidates) {
     if(!generation.webSearch) {
@@ -1178,6 +1203,7 @@ async function handle(request: Request) {
         cloudflare: '@cf/meta/llama-3.3-70b-instruct-fp8-fast'
       };
       const roleConfig: Record<string, { models: Record<string,string> }> = {
+        news_review: { models: { gemini: 'gemini-4-hydrogen' } },
         topic_selection: { models: textModels },
         social_draft: { models: textModels },
         naver_edit: { models: textModels },
@@ -1201,12 +1227,14 @@ async function handle(request: Request) {
       const config = roleConfig[role];
       if (!config || !providers.includes(provider) || !config.models[provider] || config.models[provider] === 'unsupported') return fail('허용되지 않은 역할 또는 공급자입니다.');
       let model = config.models[provider];
-      const hydrogenTest = body.model === 'gemini-4-hydrogen' && provider === 'gemini' && role === 'topic_selection';
+      const hydrogenTest = body.model === 'gemini-4-hydrogen' && provider === 'gemini' &&
+        ['topic_selection','social_draft','naver_edit','news_review'].includes(role);
+      if (role === 'news_review' && !hydrogenTest) return fail('허용되지 않은 시험 모델입니다.');
       if (body.model && !hydrogenTest) return fail('허용되지 않은 시험 모델입니다.');
       if (hydrogenTest) model = 'gemini-4-hydrogen';
       const roleTask: Record<string,AiUsageTask> = {
         topic_selection:'role_topic_selection',social_draft:'role_social_draft',naver_edit:'role_naver_edit',
-        image_generate:'role_image_generate',image_review:'role_image_review'
+        image_generate:'role_image_generate',image_review:'role_image_review',news_review:'topic_news_screen'
       };
       const taskName = roleTask[role];
       const startedAt = Date.now();
@@ -1303,14 +1331,16 @@ async function handle(request: Request) {
           }
           if(!output) throw new Error('사진 검수 응답이 비어 있습니다.');
         } else {
-          const prompt = role==='topic_selection'
+          const prompt = role==='news_review'
+            ? '가상 기사 자료에서 토론할 결정 주체와 결정 내용을 확인하세요. 확인되지 않은 사실은 추가하지 마세요. JSON 객체 {"topics":[{"id":1,"decision":"결정 주체와 내용"}]}로 반환하세요. 자료: '+testInput
+            : role==='topic_selection'
             ? '아래의 제공 자료만 검토해 토론 주제 후보를 최대 3개 만드세요. 자료에 없는 사실을 추가하지 말고, 각 질문에 누가 무엇을 결정하는지 드러내며 양측의 합리적 선택을 균형 있게 표현하세요. 최신 뉴스 검색은 하지 않습니다. JSON 객체만 반환: {"topics":[{"sourceTitle":"자료의 핵심","question":"나라면/어떤 기준을 적용할까 형식 질문","decisionMaker":"결정하는 사람","choiceA":"선택 A","choiceB":"선택 B","reason":"쟁점 요약"}]}\n자료: '+testInput
             : role==='social_draft'
               ? 'Facebook과 Instagram 초안만 각각 작성하세요. Threads는 포함하지 않습니다. 각 플랫폼 말투를 구분하고, 배경과 양쪽 이유를 간결하게 제시한 뒤 독자가 나라면 어떻게 할지 묻습니다. 미확인 사실을 만들지 않습니다. JSON 객체만 반환: {"facebook":"...","instagram":"..."}\n소재: '+testInput
               : '아래 네이버 블로그 초안을 더 자연스럽고 읽기 쉽게 최종 편집하세요. 제목, 도입, 구체적 소제목과 문단으로 구성하고, 입력되지 않은 사실·수치를 만들지 않습니다. JSON 객체만 반환: {"title":"...","body":"...","editorNotes":"..."}\n초안: '+testInput;
           if(provider==='gemini'){
             const secret=await integrationSecret('gemini'); if(!secret.apiKey) throw new Error('Gemini API 키가 저장되어 있지 않습니다.');
-            const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':secret.apiKey},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:role==='topic_selection'?1000:1500,temperature:0.4,...(hydrogenTest?{thinkingConfig:{thinkingLevel:'LOW'}}:{})}}),signal:AbortSignal.timeout(60000)});
+            const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':secret.apiKey},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:hydrogenTest && role!=='topic_selection'?2000:role==='topic_selection'?1000:1500,temperature:0.4,...(hydrogenTest?{thinkingConfig:{thinkingLevel:'LOW'}}:{})}}),signal:AbortSignal.timeout(60000)});
             const result=await readJson(response,'Gemini 요청 실패'); tokenUsage=extractUsageCounts(result); const text=(result?.candidates?.[0]?.content?.parts||[]).filter((x:any)=>typeof x.text==='string').map((x:any)=>x.text).join('\n').trim();
             if(!text) throw new Error('Gemini 응답이 비어 있습니다.'); try{output=JSON.parse(text)}catch{output=text}
           } else {
@@ -1318,7 +1348,10 @@ async function handle(request: Request) {
             const result=await requestAi(provider as Provider,{...loaded.credentials,model},{prompt,taskName,maxTokens:role==='topic_selection'?1000:1500,timeoutMs:60000}); tokenUsage=result.usage; output=result.parsed;
           }
         }
-        if (role !== 'image_generate' && role !== 'image_review') output = validateApiRoleTestOutput(role, output);
+        if (role === 'news_review') {
+          const topics = (output as {topics?:any[]})?.topics;
+          if (!Array.isArray(topics) || topics.some((item:any)=>item.id !== 1 || typeof item.decision !== 'string' || !item.decision.trim())) throw new Error('뉴스 검토 형식 오류');
+        } else if (role !== 'image_generate' && role !== 'image_review') output = validateApiRoleTestOutput(role, output);
         await recordAiUsage(service,{provider,model,task:taskName,outcome:'success',errorKind:null,latencyMs:Math.max(0,Date.now()-startedAt),...tokenUsage,isFallback:false});
         return respond({ok:true,role,provider,model,elapsedMs:Date.now()-startedAt,output,...(image?{image}:{})});
       } catch(error) {
@@ -1389,7 +1422,8 @@ async function handle(request: Request) {
       }
       const sources = (Array.isArray(body.sources) ? body.sources : []).map((x: unknown) => clean(x, 600)).filter((x: string) => /^https:\/\//i.test(x)).slice(0, 12);
       const brief = { summary: clean(body.summary, 4000), forView: clean(body.forView, 2500), againstView: clean(body.againstView, 2500) };
-      const { parsed, citations } = await generate({ title, ...brief, sources });
+      const publicInput = HYDROGEN_PRODUCTION_ENABLED ? await publicSocialInput(issueId) : null;
+      const { parsed, citations } = await generate({ title, ...brief, sources }, publicInput);
       const finalSources = [...new Set([...sources, ...citations])];
       const rows = selectedPlatforms.map((platform) => ({ issue_id: issueId, issue_title: title, platform, content: parsed[platform] || {}, sources: finalSources, brief, status: 'review_required', created_by: actor.id }));
       const { data: drafts, error } = await service.from('generated_contents').insert(rows).select('id,platform,content');
@@ -1618,7 +1652,8 @@ async function handle(request: Request) {
       const { data: row, error } = await service.from('generated_contents').select('*').eq('id', body.id).single();
       if (error || !row) throw error || new Error('콘텐츠를 찾지 못했습니다.');
       if (['queued','publishing','published'].includes(row.status)) return fail('게시 대기 또는 완료된 초안은 재생성할 수 없습니다.', 409);
-      const { parsed, citations } = await generate({ title: row.issue_title, ...row.brief, sources: row.sources || [] });
+      const publicInput = HYDROGEN_PRODUCTION_ENABLED ? await publicSocialInput(row.issue_id) : null;
+      const { parsed, citations } = await generate({ title: row.issue_title, ...row.brief, sources: row.sources || [] }, publicInput);
       const { error: updateError } = await service.from('generated_contents').update({ content: parsed[row.platform] || {}, sources: [...new Set([...(row.sources || []), ...citations])], status: 'review_required', approved_by: null, approved_at: null }).eq('id', row.id);
       if (updateError) throw updateError;
       await audit('regenerated', row.id, actor.id); return respond({ ok: true });

@@ -51,6 +51,19 @@ if (geminiTopicButton) {
   geminiTopicButton.after(hydrogenButton);
 }
 $('#reloadStatus').addEventListener('click',()=>load().catch(e=>{authNote.textContent=e.message;authNote.className='error'}));
+for (const [stage, role, label] of [
+  ['social_draft','social_draft','Hydrogen 가상 SNS 시험 1회'],
+  ['naver_edit','naver_edit','Hydrogen 가상 블로그 시험 1회'],
+  ['topic_selection','news_review','Hydrogen 가상 뉴스 검토 시험 1회']
+]) {
+  const anchor = document.querySelector('[data-stage="'+stage+'"] [data-run-test][data-provider="gemini"]');
+  if (!anchor) continue;
+  const button = document.createElement('button');
+  button.type='button'; button.className='primary';
+  button.dataset.runTest=''; button.dataset.role=role; button.dataset.provider='gemini';
+  button.dataset.model='gemini-4-hydrogen'; button.textContent=label;
+  anchor.after(button);
+}
 function show(btn,r,err){const box=$('.result',btn.closest('.test-card'));box.classList.add('visible');if(err){box.innerHTML='<b class="fail">실패</b><p>'+esc(err)+'</p>';return}let h='<b class="'+(r?.ok?'pass':'fail')+'">'+(r?.ok?'응답 성공':'실패')+'</b>';if(r?.model)h+='<p class="meta">모델 <code>'+esc(r.model)+'</code> · '+(Number(r.elapsedMs||0)/1000).toFixed(1)+'초</p>';if(r?.error)h+='<p>'+esc(r.error)+'</p>';if(r?.output!==undefined)h+='<pre>'+esc(typeof r.output==='string'?r.output:JSON.stringify(r.output,null,2))+'</pre>';if(r?.image)h+='<img class="generated-image" alt="임시 생성 이미지" src="'+r.image+'"><p class="muted">임시 미리보기 · 저장되지 않음</p>';box.innerHTML=h}
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-run-test]');if(!b)return;const section=b.closest('[data-stage]'),role=b.dataset.role,provider=b.dataset.provider,file=section.querySelector('[data-image-file]')?.files?.[0];let imageData='',mimeType='';if(role==='image_review'){if(!file){show(b,null,'검수할 이미지를 먼저 선택해 주세요.');return}if(file.size>4.8*1024*1024){show(b,null,'이미지는 4.8MB 이하로 선택해 주세요.');return}mimeType=file.type;imageData=await new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>resolve(String(rd.result).split(',')[1]||'');rd.onerror=()=>reject(Error('이미지를 읽지 못했습니다.'));rd.readAsDataURL(file)})}b.disabled=true;const old=b.textContent;b.textContent='요청 중…';try{const r=await invoke('api-role-test',{role,provider,model:b.dataset.model || undefined,input:b.dataset.model ? '' : section.querySelector('[data-stage-input]').value.trim(),imageData,mimeType});show(b,r)}catch(err){show(b,null,err.message||'요청 실패')}finally{b.disabled=false;b.textContent=old}});
 </script>
