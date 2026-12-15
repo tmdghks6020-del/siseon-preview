@@ -3030,7 +3030,12 @@ function renderMembersTable() {
 
 function renderAdminPage(page = currentAdminPage) {
   currentAdminPage = page;
-  document.querySelectorAll('.admin-nav').forEach((button) => button.classList.toggle('active', button.dataset.adminPage === page));
+  document.querySelectorAll('.admin-nav').forEach((button) => {
+    const active = button.dataset.adminPage === page;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
   const pollNavCount = document.querySelector('#navPollCount');
   window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(pollNavCount, activeIssueIds.length);
   window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(document.querySelector('#navPendingCount'), editorialState.pending.length);
