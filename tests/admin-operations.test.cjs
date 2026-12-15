@@ -4,6 +4,47 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, countOutstandingSupport, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows } = require('../admin-operations.js');
+const { loadMemberStatusCounts, formatAdminCount } = require('../admin-operations.js');
+
+test('member summary counts use exact server totals and exclude expired suspensions', async () => {
+  const filters = [];
+  const client = {
+    from(table) {
+      assert.equal(table, 'member_profiles');
+      const filter = {};
+      const query = {
+        select(columns, options) { assert.deepEqual(options, { count: 'exact', head: true }); return this; },
+        eq(column, value) { filter[column] = value; return this; },
+        or(value) { filter.or = value; return this; },
+        then(resolve) {
+          filters.push(filter);
+          resolve({ count: { active: 1200, warned: 4, suspended: 3 }[filter.status], error: null });
+        }
+      };
+      return query;
+    }
+  };
+  const counts = await loadMemberStatusCounts(client, true, new Date('2026-12-15T00:00:00Z'));
+  assert.deepEqual(counts, { active: 1200, sanctioned: 7 });
+  assert.equal(filters.find(item => item.status === 'suspended').or, 'suspended_until.is.null,suspended_until.gt.2026-12-15T00:00:00.000Z');
+  assert.equal(formatAdminCount(null), '확인 불가');
+  assert.equal(formatAdminCount(1200), '1,200명');
+});
+
+test('member summary shows unavailable counts after a query failure', async () => {
+  const client = {
+    from() {
+      let status;
+      return {
+        select() { return this; },
+        eq(column, value) { status = value; return this; },
+        or() { throw new Error('Legacy schema must not filter expiry'); },
+        then(resolve) { resolve(status === 'warned' ? { error: { message: 'denied' } } : { count: 0 }); }
+      };
+    }
+  };
+  assert.deepEqual(await loadMemberStatusCounts(client, false), { active: 0, sanctioned: null });
+});
 const adminOperationsSource = readFileSync(path.resolve(__dirname, '..', 'admin-operations.js'), 'utf8');
 const app = readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
 const indexHtml = readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
@@ -142,8 +183,8 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
+  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=member-status-counts-20261215/);
 });
 
 test('archive pages use a stable bounded server cursor and retain unique rows', () => {
@@ -367,8 +408,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=support-badge-counts-20261214/);
-  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
+  assert.match(indexHtml, /admin-operations\.js\?v=member-status-counts-20261215/);
+  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -442,7 +483,9 @@ test('member moderation and role changes verify a returned row', () => {
   assert.match(app, /memberTotalCount=queries\[0\]\.count \?\? members\.length/);
   assert.match(app, /const memberStatuses = \['전체', '정상', '주의', '7일 정지', '정지 기간 만료', '정지\(기한 미설정\)', '탈퇴'\]/);
   assert.match(app, /adminListViews\.members\.status === status \? 'selected'/);
-  assert.match(app, /\['주의','7일 정지','정지\(기한 미설정\)'\]\.includes\(m\.status\)/);
+  assert.match(app, /await refreshMemberStatusCounts\(suspensionExpirySchemaReady\)/);
+  assert.match(app, /await refreshMemberStatusCounts\(adminOperations\.suspensionExpirySchemaReady\)/);
+  assert.match(app, /formatAdminCount\(memberStatusCounts\.sanctioned\)/);
 });
 
 test('member moderation and role changes use the atomic moderation RPC before local commit', () => {
@@ -521,7 +564,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
+  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -773,7 +816,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=admin-traffic-estimate-caveat-20261214/);
+  assert.match(indexHtml, /app\.js\?v=member-status-counts-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {

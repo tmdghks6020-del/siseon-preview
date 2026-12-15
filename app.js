@@ -406,6 +406,8 @@ let scheduledTopicQueue = [];
 let hiddenTopicsForAdmin = [];
 let adminDiscussionPosts = [];
 let memberTotalCount = 0;
+let memberStatusCounts = { active: null, sanctioned: null };
+let memberCountRefreshVersion = 0;
 const seedAdminOperations = {
   members: [
     { id: 'm-1042', nickname: '생각나눔', joined: '2026.11.20', status: '정상', reports: 0 },
@@ -1159,6 +1161,12 @@ async function refreshAnnouncementsFromSupabase(admin=false) {
   return true;
 }
 
+async function refreshMemberStatusCounts(expiryReady) {
+  const version=++memberCountRefreshVersion;
+  const counts=await window.SISEON_ADMIN_OPERATIONS.loadMemberStatusCounts(memberAuth,expiryReady);
+  if(version===memberCountRefreshVersion)memberStatusCounts=counts;
+}
+
 async function refreshAdminOperations() {
   if(!memberAuth)throw new Error('Supabase 설정이 없습니다.');
   if(!memberSession?.user){const {data}=await memberAuth.auth.getSession();memberSession=data?.session||null;}
@@ -1192,6 +1200,7 @@ async function refreshAdminOperations() {
   ]);
   const failed=queries.slice(0,8).find(x=>x.error);if(failed)throw failed.error;
   adminOperations.suspensionExpirySchemaReady=suspensionExpirySchemaReady;
+  await refreshMemberStatusCounts(suspensionExpirySchemaReady);
   const [members,reports,inquiries,partners,notices,talk,suggestions,posts]=queries.map(x=>x.data||[]);
   const [audit,contentAudit]=auditQueries.map(x=>x.data||[]);
   Object.assign(adminListViews.inquiries, { loadedRows: inquiries.length, totalRows: queries[2].count, hasMoreOlder: Boolean(queries[2].truncated), loadingOlder: false, loadOlderError: '' });
@@ -2820,7 +2829,7 @@ function renderAdminPage(page = currentAdminPage) {
     if (adminList && !adminList.children.length) adminList.innerHTML = '<div class="community-empty">보관된 투표가 없습니다.</div>';
   } else if (page === 'members') {
     const memberStatuses = ['전체', '정상', '주의', '7일 정지', '정지 기간 만료', '정지(기한 미설정)', '탈퇴'];
-    content.innerHTML = `${header('COMMUNITY MEMBERS', '회원 관리', '회원별 신고 이력과 제재 상태를 살펴보고 필요한 조치를 기록합니다.')}<div class="member-summary"><span>회원 <b>${memberTotalCount.toLocaleString('ko-KR')}명</b></span><span>정상 <b>${adminOperations.members.filter((m) => m.status === '정상').length}명</b></span><span>주의·정지 적용 중 <b>${adminOperations.members.filter((m) => ['주의','7일 정지','정지(기한 미설정)'].includes(m.status)).length}명</b></span></div><div class="table-toolbar"><input id="memberSearch" data-admin-list-search="members" placeholder="닉네임 또는 회원 번호 검색" aria-label="회원 검색" value="${escapeAdminHtml(adminListViews.members.query)}" /><select id="memberStatusFilter" aria-label="회원 상태 필터">${memberStatuses.map((status) => `<option value="${escapeAdminHtml(status)}" ${adminListViews.members.status === status ? 'selected' : ''}>${escapeAdminHtml(status)}</option>`).join('')}</select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>회원</th><th>가입일</th><th>상태</th><th>신고</th><th>권한</th><th>조치</th></tr></thead><tbody id="memberTableBody"></tbody></table></div><nav id="memberPagination" class="admin-list-pagination" aria-label="회원 목록 페이지 이동"></nav><p class="admin-footnote">${adminOperations.suspensionExpirySchemaReady===false?'7일 정지 기간 설정 기능은 데이터베이스 적용 후 사용할 수 있습니다. 현재 기존 정지 상태의 만료 시각을 확인할 수 없습니다.':'7일 정지는 정지 시각부터 정확히 7일 동안 적용됩니다. 만료 시 자동 해제되며, 과거에 설정된 정지는 만료 시각이 없을 수 있습니다.'} 제재 사유를 남기고 회원 문의를 통해 재검토를 요청할 수 있게 안내하세요.</p>`;
+    content.innerHTML = `${header('COMMUNITY MEMBERS', '회원 관리', '회원별 신고 이력과 제재 상태를 살펴보고 필요한 조치를 기록합니다.')}<div class="member-summary"><span>회원 <b>${memberTotalCount.toLocaleString('ko-KR')}명</b></span><span>정상 <b>${window.SISEON_ADMIN_OPERATIONS.formatAdminCount(memberStatusCounts.active)}</b></span><span>주의·정지 적용 중 <b>${window.SISEON_ADMIN_OPERATIONS.formatAdminCount(memberStatusCounts.sanctioned)}</b></span></div><div class="table-toolbar"><input id="memberSearch" data-admin-list-search="members" placeholder="닉네임 또는 회원 번호 검색" aria-label="회원 검색" value="${escapeAdminHtml(adminListViews.members.query)}" /><select id="memberStatusFilter" aria-label="회원 상태 필터">${memberStatuses.map((status) => `<option value="${escapeAdminHtml(status)}" ${adminListViews.members.status === status ? 'selected' : ''}>${escapeAdminHtml(status)}</option>`).join('')}</select></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>회원</th><th>가입일</th><th>상태</th><th>신고</th><th>권한</th><th>조치</th></tr></thead><tbody id="memberTableBody"></tbody></table></div><nav id="memberPagination" class="admin-list-pagination" aria-label="회원 목록 페이지 이동"></nav><p class="admin-footnote">${adminOperations.suspensionExpirySchemaReady===false?'7일 정지 기간 설정 기능은 데이터베이스 적용 후 사용할 수 있습니다. 현재 기존 정지 상태의 만료 시각을 확인할 수 없습니다.':'7일 정지는 정지 시각부터 정확히 7일 동안 적용됩니다. 만료 시 자동 해제되며, 과거에 설정된 정지는 만료 시각이 없을 수 있습니다.'} 제재 사유를 남기고 회원 문의를 통해 재검토를 요청할 수 있게 안내하세요.</p>`;
     renderMembersTable();
   } else if (page === 'reports') {
     const reportView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(adminOperations.reports, { query: adminListViews.reports.query, fields: ['summary', 'reason', 'area', 'nickname', 'postTitle', 'status'], page: adminListViews.reports.page, pageSize: adminListPageSize });
@@ -3009,7 +3018,7 @@ async function persistAdminMemberModeration({memberId,action,reason,trustLevel=n
   return result;
 }
 
-function commitAdminMemberModeration(result) {
+async function commitAdminMemberModeration(result) {
   const member=adminOperations.members.find(item=>item.id===result.member_id);
   if(member){
     member.status=({active:'정상',warned:'주의',suspended:result.suspended_until&&Date.parse(result.suspended_until)>Date.now()?'7일 정지':'정지 기간 만료'})[result.status]||member.status;
@@ -3017,6 +3026,7 @@ function commitAdminMemberModeration(result) {
     member.role=result.trust_level==='trusted'?'신뢰 회원':'일반 회원';
   }
   commitAdminModerationAudit(result);
+  await refreshMemberStatusCounts(adminOperations.suspensionExpirySchemaReady);
 }
 
 async function handleAdminAction(action, id) {
@@ -3036,7 +3046,7 @@ async function handleAdminAction(action, id) {
     try {
       result=await persistAdminMemberModeration({memberId:member.id,action,reason:reason.trim()});
     } catch(error) { showUserActionToast(error.message);return; }
-    commitAdminMemberModeration(result);
+    await commitAdminMemberModeration(result);
   } else if (action === 'restore-member') {
     const member = adminOperations.members.find((item) => item.id === id);
     if (!member) return;
@@ -3046,7 +3056,7 @@ async function handleAdminAction(action, id) {
     try {
       result=await persistAdminMemberModeration({memberId:member.id,action:'restore-member',reason:reason.trim()});
     } catch(error) { showUserActionToast(error.message);return; }
-    commitAdminMemberModeration(result);
+    await commitAdminMemberModeration(result);
   } else if (['hide-post', 'delete-post', 'restore-post', 'dismiss-report'].includes(action)) {
     const report = adminOperations.reports.find((item) => item.id === id);
     if (!report) return;
@@ -3428,7 +3438,7 @@ document.querySelector('#adminPageContent').addEventListener('change', async (ev
     try {
       result=await persistAdminMemberModeration({memberId:member.id,action:'change-role',reason:reason.trim(),trustLevel:nextRole==='신뢰 회원'?'trusted':'member'});
     } catch(error) { showUserActionToast(error.message);renderAdminPage('members');return; }
-    commitAdminMemberModeration(result);
+    await commitAdminMemberModeration(result);
     renderAdminPage('members');
   }
   if (event.target.id === 'inboxStatusFilter') {

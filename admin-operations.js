@@ -49,6 +49,24 @@
     return (Array.isArray(rows) ? rows : []).filter((item) => !['답변 완료', '완료'].includes(item?.status)).length;
   }
 
+  async function loadMemberStatusCounts(client, expiryReady, now = new Date()) {
+    const countStatus = (status, currentOnly = false) => {
+      let query = client.from('member_profiles').select('user_id', { count: 'exact', head: true }).eq('status', status);
+      if (currentOnly && expiryReady) query = query.or(`suspended_until.is.null,suspended_until.gt.${now.toISOString()}`);
+      return query;
+    };
+    const results = await Promise.all([countStatus('active'), countStatus('warned'), countStatus('suspended', true)].map(query => Promise.resolve(query).catch(() => null)));
+    const count = (result) => !result?.error && Number.isFinite(result?.count) ? result.count : null;
+    const active = count(results[0]);
+    const warned = count(results[1]);
+    const suspended = count(results[2]);
+    return { active, sanctioned: warned === null || suspended === null ? null : warned + suspended };
+  }
+
+  function formatAdminCount(count) {
+    return Number.isFinite(count) ? count.toLocaleString('ko-KR') + '명' : '확인 불가';
+  }
+
   function integrationRuntimeState(row) {
     return row?.enabled === true ? 'enabled' : row?.enabled === false ? 'disabled' : 'unknown';
   }
@@ -125,7 +143,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
