@@ -60,3 +60,13 @@ test('verified session can open the admin view', async () => {
   assert.equal(h.admin(), true);
   assert.equal(h.events.at(-1), 'siseon-admin-authenticated');
 });
+
+test('initial member authentication does not trigger an admin sign-out navigation', async () => {
+  const h = harness();
+  h.change('SIGNED_IN', 'member');
+  const pending = h.timers.shift()();
+  h.requests[0].reject(new Error('denied'));
+  await pending;
+  assert.equal(h.events.includes('siseon-admin-signed-out'), false);
+  assert.equal(h.admin(), false);
+});

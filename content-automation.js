@@ -467,8 +467,9 @@ async function init() {
         return;
       }
       const revision = ++adminAuthRevision;
+      const revokeAdminView = isAdmin || !user;
       currentUser = user; isAdmin = false;
-      window.dispatchEvent(new CustomEvent('siseon-admin-signed-out'));
+      if (revokeAdminView) window.dispatchEvent(new CustomEvent('siseon-admin-signed-out'));
       const updateAuthView = async () => {
         if (revision !== adminAuthRevision) return;
         if (user) {
