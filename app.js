@@ -4536,7 +4536,7 @@ document.querySelector('#topicGenerationMode').addEventListener('change',event=>
   document.querySelector('#topicManualInputs').classList.toggle('hidden',!manual);
   document.querySelector('#topicAiGenerationInputs').classList.toggle('hidden',manual);
   document.querySelector('#topicGenerationKeywordLabel').classList.toggle('hidden',manual);
-  document.querySelector('#topicGenerationStatus').textContent = manual ? '주제 카드 내용을 직접 입력하고 검토 대기 목록에 등록하세요.' : material ? '참고 자료를 입력하세요.' : event.target.value === 'community' ? '디시인사이드 실시간 베스트에서 토론 소재를 수집하고 선택하세요.' : '공개 RSS에서 최근 보도를 찾고 주제를 선택하세요. 정치·재판·증시 주제는 관리자 검토 대상입니다.';
+  document.querySelector('#topicGenerationStatus').textContent = manual ? '주제 카드 내용을 직접 입력하고 검토 대기 목록에 등록하세요.' : event.target.value === 'fun' ? '가상의 상황 조건을 입력하면 검토 대기 후보 1건을 생성합니다.' : material ? '참고 자료를 입력하세요.' : event.target.value === 'community' ? '디시인사이드 실시간 베스트에서 토론 소재를 수집하고 선택하세요.' : '공개 RSS에서 최근 보도를 찾고 주제를 선택하세요. 정치·재판·증시 주제는 관리자 검토 대상입니다.';
 });
 
 
