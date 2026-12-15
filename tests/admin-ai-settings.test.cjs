@@ -323,6 +323,18 @@ test('AI router distinguishes truncated output from schema validation failures',
   assert.deepEqual(events, ['invalid_response', 'validation_error']);
 });
 
+test('Hydrogen candidate test is fixed-input and allowlisted without changing production routing', async () => {
+  const { createAiUsageEvent } = await import('../supabase/functions/_shared/ai-telemetry.ts');
+  const event = createAiUsageEvent({provider:'gemini',model:'gemini-4-hydrogen',task:'role_topic_selection',outcome:'success',latencyMs:1,inputTokens:1000,outputTokens:1000});
+  assert.equal(event.estimated_cost_usd, 0.009);
+  const route = contentAdmin.slice(contentAdmin.indexOf("if (action === 'api-role-test')"), contentAdmin.indexOf("if(action==='ai-fallback-test')"));
+  assert.match(route, /body\.model === 'gemini-4-hydrogen' && provider === 'gemini' && role === 'topic_selection'/);
+  assert.match(route, /if \(body\.model && !hydrogenTest\) return fail/);
+  assert.match(route, /const testInput = hydrogenTest/);
+  assert.match(route, /thinkingConfig:\{thinkingLevel:'LOW'\}/);
+  assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['groq', 'cloudflare', 'openrouter'\]/);
+});
+
 test('Groq-first route tries Cloudflare before OpenRouter after a provider or schema failure', async () => {
   const { routeAi } = await routerRuntime;
   const order = ['groq', 'cloudflare', 'openrouter'];
@@ -443,7 +455,7 @@ test('AI telemetry stores only allowlisted metadata and estimates only priced te
   assert.equal(event.provider, 'groq');
   assert.equal(event.task, 'topic_generation');
   assert.equal(event.estimated_cost_usd, 0.000685);
-  assert.equal(event.pricing_version, '2026-12-11');
+  assert.equal(event.pricing_version, '2026-12-15');
   assert.equal(event.is_fallback, true);
   assert.ok(!['prompt','output','error','rawError'].some((key) => key in event));
   assert.doesNotMatch(JSON.stringify(event), /never persist|raw error/i);
@@ -459,7 +471,7 @@ test('AI telemetry stores only allowlisted metadata and estimates only priced te
   assert.equal(imageEvent.pricing_version, null);
   const freeWithoutUsage = createAiUsageEvent({ provider: 'openrouter', model: 'nvidia/nemotron-3-ultra-550b-a55b:free', task: 'topic_generation', outcome: 'failure', latencyMs: 1, inputTokens: null, outputTokens: null });
   assert.equal(freeWithoutUsage.estimated_cost_usd, 0);
-  assert.equal(freeWithoutUsage.pricing_version, '2026-12-11');
+  assert.equal(freeWithoutUsage.pricing_version, '2026-12-15');
 
   const inserted = [];
   assert.equal(await recordAiUsage({ from: () => ({ insert: async (row) => { inserted.push(row); return { error: null }; } }) }, usageInput), true);

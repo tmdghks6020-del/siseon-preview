@@ -1201,6 +1201,9 @@ async function handle(request: Request) {
       const config = roleConfig[role];
       if (!config || !providers.includes(provider) || !config.models[provider] || config.models[provider] === 'unsupported') return fail('허용되지 않은 역할 또는 공급자입니다.');
       let model = config.models[provider];
+      const hydrogenTest = body.model === 'gemini-4-hydrogen' && provider === 'gemini' && role === 'topic_selection';
+      if (body.model && !hydrogenTest) return fail('허용되지 않은 시험 모델입니다.');
+      if (hydrogenTest) model = 'gemini-4-hydrogen';
       const roleTask: Record<string,AiUsageTask> = {
         topic_selection:'role_topic_selection',social_draft:'role_social_draft',naver_edit:'role_naver_edit',
         image_generate:'role_image_generate',image_review:'role_image_review'
@@ -1208,7 +1211,9 @@ async function handle(request: Request) {
       const taskName = roleTask[role];
       const startedAt = Date.now();
       const input = clean(body.input, role === 'image_review' ? 2000 : 5000);
-      const testInput = input || '퇴근 후 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?';
+      const testInput = hydrogenTest
+        ? '가상 사례입니다. 지역 도서관이 주말 운영 시간을 늘리려 합니다. 접근성은 좋아지지만 운영 비용이 늘어날 수 있습니다. 이용자는 어떤 기준으로 결정해야 할까요?'
+        : input || '퇴근 후 상사가 보낸 업무 카카오톡, 다음 날 답해도 될까?';
       let tokenUsage = {inputTokens:null as number|null,outputTokens:null as number|null};
       const shortOutput = (data:any) => {
         const chunks=(data?.output||[]).flatMap((x:any)=>x.content||[]);
@@ -1305,7 +1310,7 @@ async function handle(request: Request) {
               : '아래 네이버 블로그 초안을 더 자연스럽고 읽기 쉽게 최종 편집하세요. 제목, 도입, 구체적 소제목과 문단으로 구성하고, 입력되지 않은 사실·수치를 만들지 않습니다. JSON 객체만 반환: {"title":"...","body":"...","editorNotes":"..."}\n초안: '+testInput;
           if(provider==='gemini'){
             const secret=await integrationSecret('gemini'); if(!secret.apiKey) throw new Error('Gemini API 키가 저장되어 있지 않습니다.');
-            const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':secret.apiKey},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:role==='topic_selection'?1000:1500,temperature:0.4}}),signal:AbortSignal.timeout(60000)});
+            const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':secret.apiKey},body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:role==='topic_selection'?1000:1500,temperature:0.4,...(hydrogenTest?{thinkingConfig:{thinkingLevel:'LOW'}}:{})}}),signal:AbortSignal.timeout(60000)});
             const result=await readJson(response,'Gemini 요청 실패'); tokenUsage=extractUsageCounts(result); const text=(result?.candidates?.[0]?.content?.parts||[]).filter((x:any)=>typeof x.text==='string').map((x:any)=>x.text).join('\n').trim();
             if(!text) throw new Error('Gemini 응답이 비어 있습니다.'); try{output=JSON.parse(text)}catch{output=text}
           } else {

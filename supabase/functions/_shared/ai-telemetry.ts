@@ -13,12 +13,13 @@ const rates: Record<string, { input: number; output: number }> = {
   'openai:gpt-6.2-astra': { input: 8, output: 40 },
   'gemini:gemini-3.5-flash': { input: 1.5, output: 9 },
   'gemini:gemini-3.5-flash-lite': { input: 0.3, output: 2.5 },
+  'gemini:gemini-4-hydrogen': { input: 1.5, output: 7.5 },
   'groq:openai/gpt-oss-120b': { input: 0.33, output: 0.71 },
   'cloudflare:@cf/meta/llama-3.3-70b-instruct-fp8-fast': { input: 0.293, output: 2.253 }
 };
 const freeModels = new Set(['openrouter:nvidia/nemotron-3-ultra-550b-a55b:free','openrouter:nvidia/nemotron-3.5-lightning:free']);
 const unpricedModels = new Set(['openai:gpt-image-1','openai:gpt-image-1-mini','openai:gpt-image-2.5-flare']);
-const PRICING_VERSION = '2026-12-11';
+const PRICING_VERSION = '2026-12-15';
 
 function safeCount(...values: unknown[]): number | null {
   const found = values.find(value => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
