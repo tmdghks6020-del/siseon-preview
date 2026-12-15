@@ -1,6 +1,7 @@
 import type { AiAttemptTelemetry, AiUsageTask, Provider } from './ai-router.ts';
 
-const providers: readonly Provider[] = ['openai','gemini','openrouter','exaone','groq','cloudflare'];
+type TelemetryProvider = Provider | 'gemini';
+const providers: readonly TelemetryProvider[] = ['openai','gemini','openrouter','exaone','groq','cloudflare'];
 const tasks: readonly AiUsageTask[] = [
   'topic_news_screen','community_comment_review','topic_generation','topic_rewrite','social_draft','blog_edit',
   'image_generation','image_review','beta_bot_content','connection_test',
@@ -38,7 +39,7 @@ export function createAiUsageEvent(input: any) {
   const task = String(input?.task || '');
   const outcome = input?.outcome;
   const latencyMs = input?.latencyMs;
-  if (!providers.includes(provider as Provider) || !/^[A-Za-z0-9@._:/-]{1,150}$/.test(model) ||
+  if (!providers.includes(provider as TelemetryProvider) || !/^[A-Za-z0-9@._:/-]{1,150}$/.test(model) ||
       !tasks.includes(task as AiUsageTask) || !['success','failure'].includes(outcome) ||
       !Number.isSafeInteger(latencyMs) || latencyMs < 0 || latencyMs > 600000) return null;
 
@@ -92,7 +93,7 @@ export async function recordAiUsage(client: any, input: any) {
   }
 }
 
-export async function trackAiCall(client: any, metadata: { provider: Provider; model: string; task: AiUsageTask; isFallback?: boolean }, call: () => Promise<any>) {
+export async function trackAiCall(client: any, metadata: { provider: TelemetryProvider; model: string; task: AiUsageTask; isFallback?: boolean }, call: () => Promise<any>) {
   const startedAt = Date.now();
   try {
     const response = await call();
@@ -112,7 +113,7 @@ export async function trackAiCall(client: any, metadata: { provider: Provider; m
   }
 }
 
-export function normalizeAiCallFailure(provider: Provider, error: unknown) {
+export function normalizeAiCallFailure(provider: TelemetryProvider, error: unknown) {
   const message = String((error as { message?: string })?.message || error || '');
   const statusMatch = message.match(/HTTP\s*(\d{3})/i);
   const normalizedError = statusMatch && !(error as { status?: number })?.status

@@ -1340,7 +1340,7 @@ async function handle(request: Request) {
         const credentials = action === 'integration-save' ? validateIntegrationCredentials(provider, body.credentials)
           : isAi(provider) ? (await loadAi(provider)).credentials : await integrationSecret(provider);
         if(!credentials) throw new Error('연결 정보가 없거나 해제되었습니다. 키를 저장해 주세요.');
-        const checked = isAi(provider)
+        const checked = isAi(provider) || provider === 'gemini'
           ? await trackAiCall(service,{provider,model:provider === 'openai' ? openAiImagePayload('A single plain blue circle on a white background.').model : provider === 'gemini' ? IMAGE_REVIEW_GEMINI_MODEL : credentials.model || PRODUCTION_TEXT_MODELS[provider] || DEFAULT_MODELS[provider],task:'connection_test'},()=>checkIntegration(provider, credentials))
           : await checkIntegration(provider, credentials);
         if (checked.accountId && checked.accountId !== credentials.accountId) {

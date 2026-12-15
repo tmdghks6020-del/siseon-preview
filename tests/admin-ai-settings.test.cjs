@@ -308,6 +308,21 @@ test('AI router records privacy-minimized usage metadata for each provider attem
   assert.ok(events.every((event) => !('prompt' in event) && !('output' in event) && !('error' in event)));
 });
 
+test('AI router distinguishes truncated output from schema validation failures', async () => {
+  const { routeAi } = await routerRuntime;
+  const events = [];
+  await assert.rejects(routeAi({ taskName: 'topic_generation', prompt: 'synthetic fixture' }, {
+    order: ['groq', 'openrouter'],
+    load: async () => ({ credentials: { apiKey: 'fixture' } }),
+    fetcher: async (url) => new Response(JSON.stringify({
+      choices: [{ finish_reason: String(url).includes('groq.com') ? 'length' : 'stop', message: { content: '{"ok":true}' } }]
+    }), { status: 200 }),
+    validate: () => { throw new Error('필드 길이 오류'); },
+    record: async (_provider, _error, _model, telemetry) => { events.push(telemetry.errorKind); }
+  }));
+  assert.deepEqual(events, ['invalid_response', 'validation_error']);
+});
+
 test('Groq-first route tries Cloudflare before OpenRouter after a provider or schema failure', async () => {
   const { routeAi } = await routerRuntime;
   const order = ['groq', 'cloudflare', 'openrouter'];
