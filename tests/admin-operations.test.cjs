@@ -508,7 +508,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 });
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=promo-ids-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=promo-caption-20261215/);
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
   assert.match(indexHtml, /app\.js\?v=promo-progress-20261215/);
 });
@@ -1047,4 +1047,15 @@ test('promotion issue IDs match both UI and database formats', () => {
   const id = '57e14ac9-7391-4af5-9ffb-870defb6ef5f';
   assert.equal(normalize('topic-' + id), normalize(id));
   assert.notEqual(normalize('topic-' + id), normalize('another-id'));
+});
+
+
+test('promotion background captions use the brief without requiring a source URL', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'content-automation.js'), 'utf8');
+  const helper = source.slice(source.indexOf('function backgroundCaption('), source.indexOf('function renderContent('));
+  const caption = require('node:vm').runInNewContext('(' + helper + ')');
+  assert.equal(caption({summary:'상황을 설명합니다.\n\n확인된 사실\n• 추가 조건'}), '상황을 설명합니다.');
+  assert.equal(caption({summary:'확인된 사실\n• 확인된 조건'}), '확인된 조건');
+  assert.ok(caption({summary:'가'.repeat(180)}).length <= 140);
+  assert.equal(caption({summary:'최근 문제가 되고 있습니다. 실제 상황이 확인됐습니다.',title:'어떤 기준을 적용할까요?'}), '실제 상황이 확인됐습니다. 어떤 기준을 적용할까요?');
 });
