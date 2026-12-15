@@ -263,8 +263,8 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=audit-history-20261215/);
-  assert.match(indexHtml, /admin-operations\.js\?v=audit-history-20261215/);
+  assert.match(indexHtml, /app\.js\?v=community-history-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=community-history-20261215/);
 });
 
 test('archive pages use a stable bounded server cursor and retain unique rows', () => {
@@ -400,17 +400,18 @@ test('announcement writes use the atomic audited RPC and reject stale versions',
   assert.match(permissionMigration, /revoke insert, update, delete on public\.announcements from public, anon, authenticated/i);
   assert.match(permissionMigration, /after the website has deployed/i);
   assert.match(app, /created_at,updated_at/);
-  assert.match(app, /updatedAt:x\.updated_at/);
+  assert.match(app, /updatedAt: row\.updated_at/);
 });
 
 test('admin comment query errors remain distinguishable from a legitimately empty comment list', () => {
   assert.equal(normalizeAdminComments({ data: null, error: new Error('RLS rejected') }), null);
   assert.deepEqual(normalizeAdminComments({ data: [], error: null }), []);
   assert.deepEqual(normalizeAdminComments({ data: [{ id: 'comment-1' }], error: null }), [{ id: 'comment-1' }]);
-  assert.match(app, /if\(loadedTalkComments===null\) adminOperations\.openTalkPosts\.forEach\(post=>\{post\.comments=null;\}\)/);
+  assert.match(app, /if\(loadedTalkComments===null \|\| talkCommentsResult\.truncated\) adminOperations\.openTalkPosts\.forEach\(post=>\{post\.comments=null;\}\)/);
   assert.match(app, /const commentsAvailable = Array\.isArray\(item\.comments\)/);
-  assert.match(app, /댓글 확인 불가/);
-  assert.match(app, /댓글을 불러오지 못했습니다\. 새로고침 후 다시 확인해 주세요\./);
+  assert.match(app, /댓글 수 확인 전/);
+  assert.match(app, /async function loadAdminTalkComments\(id\)/);
+  assert.match(app, /data-admin-talk-comments/);
 });
 
 test('admin list queries continue across Supabase response page limits and retain exact totals', async () => {
@@ -490,8 +491,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=audit-history-20261215/);
-  assert.match(indexHtml, /app\.js\?v=audit-history-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=community-history-20261215/);
+  assert.match(indexHtml, /app\.js\?v=community-history-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -646,7 +647,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=audit-history-20261215/);
+  assert.match(indexHtml, /app\.js\?v=community-history-20261215/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -898,7 +899,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=audit-history-20261215/);
+  assert.match(indexHtml, /app\.js\?v=community-history-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
@@ -1006,4 +1007,16 @@ test('audit history uses independent stable cursors and respects the server row 
   assert.deepEqual(calls.filter(c => c[0] === 'order').map(c => c[1]), ['created_at','id']);
   await assert.rejects(loadOlderAuditSource(client, 'content', { id: 1, created_at: 'invalid' }));
   await assert.rejects(loadOlderAuditSource(client, 'other', { id: 1, created_at: '2026-12-15T00:00:00Z' }));
+});
+
+test('community history preserves status and never invents comment or interest counts', () => {
+  const mapper = app.match(/function mapAdminCommunityRow\([\s\S]*?\n\}/)?.[0];
+  assert.ok(mapper);
+  const map = runInNewContext(mapper + '\nmapAdminCommunityRow');
+  assert.equal(map('discussion-management', { status: 'hidden', topic_id: 'topic' }).status, '숨김');
+  assert.equal(map('topic-suggestions', { status: 'pending' }).interestCount, null);
+  assert.equal(map('open-talk', { status: 'unknown' }).status, '상태 확인 불가');
+  assert.match(app, /mapped\.comments = null/);
+  assert.match(app, /async function loadOlderAdminCommunity\(key\)/);
+  assert.match(app, /async function loadAdminTalkComments\(id\)/);
 });

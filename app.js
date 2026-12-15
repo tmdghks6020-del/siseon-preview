@@ -1211,10 +1211,10 @@ async function refreshAdminOperations() {
     paged(()=>memberAuth.from('user_reports').select('id,target_type,target_id,reason,details,status,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
     paged(()=>memberAuth.from('user_inquiries').select('id,category,title,sender,user_id,message,status,admin_note,created_at,answered_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
     paged(()=>memberAuth.from('partnership_inquiries').select('id,category,title,organization,user_id,message,status,admin_note,admin_reply,replied_at,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
-    paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at,updated_at').order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note').order('created_at',{ascending:false})),
-    paged(()=>memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}))
+    paged(()=>memberAuth.from('announcements').select('id,category,title,summary,body,published,pinned,created_at,updated_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
+    paged(()=>memberAuth.from('open_talk_posts').select('id,author_id,author_nickname,category,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
+    paged(()=>memberAuth.from('topic_suggestions').select('id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false})),
+    paged(()=>memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false}))
   ]);
   const auditQueries=await Promise.all([
     paged(()=>memberAuth.from('admin_audit_log').select('id,action,target,reason,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false}),1000),
@@ -1228,6 +1228,9 @@ async function refreshAdminOperations() {
   Object.assign(adminListViews.reports, { loadedRows: reports.length, totalRows: queries[1].count, hasMoreOlder: Boolean(queries[1].truncated), loadingOlder: false, loadOlderError: '' });
   Object.assign(adminListViews.inquiries, { loadedRows: inquiries.length, totalRows: queries[2].count, hasMoreOlder: Boolean(queries[2].truncated), loadingOlder: false, loadOlderError: '' });
   Object.assign(adminListViews.partnerships, { loadedRows: partners.length, totalRows: queries[3].count, hasMoreOlder: Boolean(queries[3].truncated), loadingOlder: false, loadOlderError: '' });
+  for (const [key,index,rows] of [['announcements',4,notices],['open-talk',5,talk],['topic-suggestions',6,suggestions],['discussion-management',7,posts]]) {
+    Object.assign(adminListViews[key], { loadedRows: rows.length, totalRows: queries[index].count, hasMoreOlder: Boolean(queries[index].truncated), loadingOlder: false, loadOlderError: '' });
+  }
   adminOperations.truncatedSources=queries.map((result,index)=>result.truncated?['회원','신고','문의','제휴','공지','자유게시판','주제 제안','이슈 토론 글'][index]:null).filter(Boolean);
   if(auditQueries.some(result=>result.truncated))adminOperations.truncatedSources.push('운영 기록');
   const suggestionMemberCounts=new Map();
@@ -1254,16 +1257,16 @@ async function refreshAdminOperations() {
   adminOperations.reports=reports.map(x=>mapAdminReport(x,targetMap));
   adminOperations.inquiries=inquiries.map(x=>mapSupportRecord('inquiries',x));
   adminOperations.partnerships=partners.map(x=>mapSupportRecord('partnerships',x));
-  adminOperations.announcements=notices.map(x=>({id:x.id,category:x.category,title:x.title,summary:x.summary,body:x.body,published:x.published,pinned:x.pinned,createdAt:x.created_at,updatedAt:x.updated_at}));
-  adminOperations.openTalkPosts=talk.map(x=>({id:x.id,category:x.category,title:x.title,body:x.body,author:x.author_nickname,memberRef:x.author_id,status:({published:'공개',hidden:'숨김',removed:'삭제됨'})[x.status],createdAt:x.created_at,comments:[]}));
-  adminOperations.topicSuggestions=suggestions.map(x=>({id:x.id,category:x.category,title:x.title,rationale:x.rationale,forText:x.for_text,againstText:x.against_text,sender:x.author_nickname || '참여자',memberRef:x.author_id,interestCount:suggestionMemberCountsAvailable?(suggestionMemberCounts.get(x.id)||0):null,status:x.status==='pending'?(x.qualified_at?'후보 등록됨':'반응 모집 중'):x.status==='approved'?'투표 등록됨':x.status==='rejected'?(x.review_note==='기간 만료 · 목표 미달'?x.review_note:'반려'):x.status==='withdrawn'?'철회':x.status,createdAt:x.created_at,reviewNote:x.review_note,qualifiedAt:x.qualified_at,candidateId:x.candidate_id}));
-  adminDiscussionPosts=posts.map(x=>({id:x.id,issueId:`topic-${x.topic_id}`,stance:x.stance,kind:x.kind,title:x.title,content:x.body,author:x.author_nickname,createdAt:x.created_at,status:({published:'공개',hidden:'숨김',removed:'삭제됨'})[x.status]||'상태 확인 불가'}));
+  adminOperations.announcements=notices.map(x=>mapAdminCommunityRow('announcements',x));
+  adminOperations.openTalkPosts=talk.map(x=>mapAdminCommunityRow('open-talk',x));
+  adminOperations.topicSuggestions=suggestions.map(x=>mapAdminCommunityRow('topic-suggestions',x,suggestionMemberCountsAvailable?(suggestionMemberCounts.get(x.id)||0):null));
+  adminDiscussionPosts=posts.map(x=>mapAdminCommunityRow('discussion-management',x));
   const talkCommentsResult=await paged(()=>memberAuth.from('open_talk_comments').select('id,post_id,author_nickname,body,created_at').order('created_at'),10000);
   const {data:talkComments,error:talkCommentsError}=talkCommentsResult;
   const loadedTalkComments=window.SISEON_ADMIN_OPERATIONS.normalizeAdminComments({data:talkComments,error:talkCommentsError});
   if(talkCommentsError) console.warn('자유토론 댓글을 불러오지 못했습니다:',talkCommentsError.message);
   if(talkCommentsResult.truncated)adminOperations.truncatedSources.push('자유게시판 댓글');
-  if(loadedTalkComments===null) adminOperations.openTalkPosts.forEach(post=>{post.comments=null;});
+  if(loadedTalkComments===null || talkCommentsResult.truncated) adminOperations.openTalkPosts.forEach(post=>{post.comments=null;});
   else for(const row of loadedTalkComments){const post=adminOperations.openTalkPosts.find(x=>x.id===row.post_id);if(post)post.comments.push({id:row.id,author:row.author_nickname,text:row.body,createdAt:row.created_at});}
   const auditError=auditQueries[0].error || auditQueries[1].error;
   adminOperations.auditError=auditError ? '일부 운영 기록을 불러오지 못했습니다. 권한 또는 데이터베이스 구성을 확인해 주세요.' : null;
@@ -2717,14 +2720,123 @@ const adminListViews = {
   reports: { query: '', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
   inquiries: { query: '', status: '전체', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
   partnerships: { query: '', status: '전체', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
-  announcements: { query: '', page: 1 },
-  'topic-suggestions': { query: '', page: 1 },
-  'discussion-management': { query: '', page: 1 },
-  'open-talk': { query: '', page: 1 },
+  announcements: { query: '', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
+  'topic-suggestions': { query: '', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
+  'discussion-management': { query: '', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
+  'open-talk': { query: '', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' },
   audit: { query: '', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' }
 };
 
 let adminAuditSources = {};
+
+function mapAdminCommunityRow(key, row, interestCount = null) {
+  const status = ({ published: '공개', hidden: '숨김', removed: '삭제됨' })[row.status] || '상태 확인 불가';
+  if (key === 'announcements') return {
+    id: row.id, category: row.category, title: row.title, summary: row.summary, body: row.body,
+    published: row.published, pinned: row.pinned, createdAt: row.created_at, updatedAt: row.updated_at
+  };
+  if (key === 'open-talk') return {
+    id: row.id, category: row.category, title: row.title, body: row.body, author: row.author_nickname,
+    memberRef: row.author_id, status, createdAt: row.created_at, comments: []
+  };
+  if (key === 'discussion-management') return {
+    id: row.id, issueId: `topic-${row.topic_id}`, stance: row.stance, kind: row.kind, title: row.title,
+    content: row.body, author: row.author_nickname, createdAt: row.created_at, status
+  };
+  return {
+    id: row.id, category: row.category, title: row.title, rationale: row.rationale,
+    forText: row.for_text, againstText: row.against_text, sender: row.author_nickname || '참여자',
+    memberRef: row.author_id, interestCount,
+    status: row.status === 'pending' ? (row.qualified_at ? '후보 등록됨' : '반응 모집 중')
+      : row.status === 'approved' ? '투표 등록됨'
+      : row.status === 'rejected' ? (row.review_note === '기간 만료 · 목표 미달' ? row.review_note : '반려')
+      : row.status === 'withdrawn' ? '철회' : row.status,
+    createdAt: row.created_at, reviewNote: row.review_note, qualifiedAt: row.qualified_at, candidateId: row.candidate_id
+  };
+}
+
+async function loadOlderAdminCommunity(key) {
+  const configs = {
+    announcements: ['announcements','id,category,title,summary,body,published,pinned,created_at,updated_at'],
+    'open-talk': ['open_talk_posts','id,author_id,author_nickname,category,title,body,status,created_at'],
+    'topic-suggestions': ['topic_suggestions','id,author_id,author_nickname,category,title,rationale,for_text,against_text,status,created_at,qualified_at,candidate_id,review_note'],
+    'discussion-management': ['issue_posts','id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at']
+  };
+  const state = adminListViews[key];
+  if (!configs[key] || !state?.hasMoreOlder || state.loadingOlder) return;
+  const collection = key === 'announcements' ? 'announcements' : key === 'open-talk' ? 'openTalkPosts' : 'topicSuggestions';
+  const current = key === 'discussion-management' ? adminDiscussionPosts : adminOperations[collection];
+  const cursor = current.at(-1);
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(cursor?.id || '') ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(cursor?.createdAt || '')) {
+    state.loadOlderError = '기록 기준값을 확인할 수 없습니다. 새로고침해 주세요.';
+    rerenderAdminList(key);
+    return;
+  }
+  state.loadingOlder = true;
+  state.loadOlderError = '';
+  rerenderAdminList(key);
+  try {
+    const [table,columns] = configs[key];
+    const date = cursor.createdAt;
+    const { data, error, count } = await memberAuth.from(table).select(columns,{count:'exact'})
+      .or(`created_at.lt.${date},and(created_at.eq.${date},id.lt.${cursor.id})`)
+      .order('created_at',{ascending:false}).order('id',{ascending:false}).limit(1000);
+    if (error) throw error;
+    if (!Array.isArray(data) || !Number.isFinite(count) || (!data.length && count > 0)) throw new Error('조회 결과 확인 실패');
+    if (!isVerifiedAdmin || (key === 'discussion-management' ? adminDiscussionPosts : adminOperations[collection]) !== current) return;
+    const batch = data.map(row => {
+      const mapped = mapAdminCommunityRow(key,row);
+      if (key === 'open-talk') mapped.comments = null;
+      return mapped;
+    });
+    const merged = window.SISEON_ADMIN_OPERATIONS.appendUniqueById(current,batch);
+    if (key === 'discussion-management') adminDiscussionPosts = merged;
+    else adminOperations[collection] = merged;
+    state.loadedRows = merged.length;
+    state.hasMoreOlder = count > data.length;
+    if (!state.hasMoreOlder) {
+      const label = {announcements:'공지','open-talk':'자유게시판','topic-suggestions':'주제 제안','discussion-management':'이슈 토론 글'}[key];
+      adminOperations.truncatedSources = (adminOperations.truncatedSources || []).filter(x=>x!==label);
+    }
+  } catch {
+    state.loadOlderError = '이전 기록을 불러오지 못했습니다. 연결과 권한을 확인해 주세요.';
+  } finally {
+    state.loadingOlder = false;
+    if (isVerifiedAdmin && currentAdminPage === key) rerenderAdminList(key);
+  }
+}
+
+async function loadAdminTalkComments(id) {
+  const post = adminOperations.openTalkPosts.find(item=>item.id===id);
+  if (!post || post.commentsLoading || !isVerifiedAdmin) return;
+  post.commentsExpanded = true;
+  post.commentsLoading = true;
+  post.commentsError = '';
+  renderAdminPage('open-talk');
+  try {
+    let request = memberAuth.from('open_talk_comments').select('id,author_nickname,body,created_at',{count:'exact'})
+      .eq('post_id',id).order('created_at',{ascending:false}).order('id',{ascending:false});
+    if (post.commentCursor) {
+      const { id: cursorId, created_at: date } = post.commentCursor;
+      if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(cursorId) ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(date)) throw new Error('댓글 기준값 확인 실패');
+      request = request.or(`created_at.lt.${date},and(created_at.eq.${date},id.lt.${cursorId})`);
+    }
+    const {data,error,count} = await request.limit(100);
+    if (error || !Array.isArray(data) || !Number.isFinite(count) || (!data.length && count>0)) throw new Error('댓글 조회 실패');
+    if (!isVerifiedAdmin) return;
+    const batch = data.map(row=>({id:row.id,author:row.author_nickname,text:row.body,createdAt:row.created_at}));
+    post.comments = window.SISEON_ADMIN_OPERATIONS.appendUniqueById(post.comments || [],batch);
+    post.commentCursor = data.at(-1) || post.commentCursor;
+    post.commentsHasMore = count > data.length;
+  } catch {
+    post.commentsError = '댓글을 불러오지 못했습니다. 다시 시도해 주세요.';
+  } finally {
+    post.commentsLoading = false;
+    if (isVerifiedAdmin && currentAdminPage === 'open-talk') renderAdminPage('open-talk');
+  }
+}
 
 function mapAdminAuditRow(source, row) {
   return source === 'admin'
@@ -2767,7 +2879,8 @@ function adminListPaginationMarkup(key, view, label) {
 }
 
 function adminListSearchMarkup(key, view, label, placeholder) {
-  return `<div class="admin-list-toolbar"><label><span>${escapeAdminHtml(label)} 검색</span><input type="search" data-admin-list-search="${key}" aria-label="${escapeAdminHtml(label)} 검색" placeholder="${escapeAdminHtml(placeholder)}" value="${escapeAdminHtml(adminListViews[key].query || '')}"></label>${adminListPaginationMarkup(key, view, label)}</div>`;
+  const scope = adminListViews[key]?.hasMoreOlder ? '불러온 ' : '';
+  return `<div class="admin-list-toolbar"><label><span>${scope}${escapeAdminHtml(label)} 검색</span><input type="search" data-admin-list-search="${key}" aria-label="${scope}${escapeAdminHtml(label)} 검색" placeholder="${escapeAdminHtml(placeholder)}" value="${escapeAdminHtml(adminListViews[key].query || '')}"></label>${adminListPaginationMarkup(key, view, label)}</div>`;
 }
 
 function adminListOlderMarkup(key, label) {
@@ -3010,13 +3123,13 @@ function renderAdminPage(page = currentAdminPage) {
     const announcementsView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(sortedAnnouncements, { query: adminListViews.announcements.query, fields: ['title', 'category', 'summary', 'body'], page: adminListViews.announcements.page, pageSize: adminListPageSize });
     adminListViews.announcements.page = announcementsView.page;
     const categories = [...new Set(['운영 원칙','이용 안내','신고와 제재','투표 안내','안전과 개인정보','서비스 소식','서비스 공지',edit?.category].filter(Boolean))];
-    content.innerHTML = `${header('PUBLIC INFORMATION', '공지사항 관리', '게시할 공지를 작성하고 사용자 화면 노출과 상단 고정을 관리합니다.')}<div class="admin-announcement-layout"><form class="announcement-editor" id="announcementEditor"><h2>${edit ? '공지 수정' : '새 공지 작성'}</h2><label for="announcementTitle">제목</label><input id="announcementTitle" name="title" maxlength="100" required value="${escapeAdminHtml(edit?.title || '')}" placeholder="공지 제목"/><label for="announcementCategory">분류</label><select id="announcementCategory" name="category">${categories.map(category => `<option ${edit?.category === category ? 'selected' : ''}>${escapeAdminHtml(category)}</option>`).join('')}</select><label for="announcementSummary">목록 요약</label><input id="announcementSummary" name="summary" maxlength="180" required value="${escapeAdminHtml(edit?.summary || '')}" placeholder="목록과 상단 공지에 보일 한 줄 요약"/><label for="announcementBody">본문</label><textarea id="announcementBody" name="body" required placeholder="공지 내용을 입력하세요">${escapeAdminHtml(edit?.body || '')}</textarea><label class="announcement-check"><input type="checkbox" name="pinned" ${edit?.pinned ? 'checked' : ''}/> 상단 공지로 고정</label><div class="announcement-editor-actions"><button class="primary-button" type="submit">${edit ? '수정 저장' : '저장하고 게시'}</button>${edit ? '<button type="button" data-announcement-action="cancel-edit">취소</button>' : ''}</div><p class="admin-footnote">게시된 공지는 사용자 화면 상단 한 줄 공지와 공지 목록에 바로 반영됩니다.</p></form><section class="announcement-admin-list"><h2>등록 공지 ${adminOperations.announcements.length}건</h2>${adminListSearchMarkup('announcements', announcementsView, '공지', '제목·분류·본문 검색')}${announcementsView.rows.map((item) => `<article class="announcement-admin-item"><strong>${escapeAdminHtml(item.title)}</strong><small>${escapeAdminHtml(item.category)} · ${item.published ? '게시 중' : '내림'}${item.pinned ? ' · 상단 고정' : ''}</small><div class="announcement-row-actions"><button data-announcement-action="edit" data-id="${escapeAdminHtml(item.id)}">수정</button><button data-announcement-action="toggle-publish" data-id="${escapeAdminHtml(item.id)}">${item.published ? '게시 내리기' : '게시하기'}</button><button data-announcement-action="toggle-pin" data-id="${escapeAdminHtml(item.id)}">${item.pinned ? '고정 해제' : '상단 고정'}</button><button type="button" class="danger-action" data-announcement-action="delete" data-id="${escapeAdminHtml(item.id)}">삭제</button></div></article>`).join('') || '<p class="table-empty">검색 결과가 없습니다.</p>'}</section></div>`;
+    content.innerHTML = `${header('PUBLIC INFORMATION', '공지사항 관리', '게시할 공지를 작성하고 사용자 화면 노출과 상단 고정을 관리합니다.')}<div class="admin-announcement-layout"><form class="announcement-editor" id="announcementEditor"><h2>${edit ? '공지 수정' : '새 공지 작성'}</h2><label for="announcementTitle">제목</label><input id="announcementTitle" name="title" maxlength="100" required value="${escapeAdminHtml(edit?.title || '')}" placeholder="공지 제목"/><label for="announcementCategory">분류</label><select id="announcementCategory" name="category">${categories.map(category => `<option ${edit?.category === category ? 'selected' : ''}>${escapeAdminHtml(category)}</option>`).join('')}</select><label for="announcementSummary">목록 요약</label><input id="announcementSummary" name="summary" maxlength="180" required value="${escapeAdminHtml(edit?.summary || '')}" placeholder="목록과 상단 공지에 보일 한 줄 요약"/><label for="announcementBody">본문</label><textarea id="announcementBody" name="body" required placeholder="공지 내용을 입력하세요">${escapeAdminHtml(edit?.body || '')}</textarea><label class="announcement-check"><input type="checkbox" name="pinned" ${edit?.pinned ? 'checked' : ''}/> 상단 공지로 고정</label><div class="announcement-editor-actions"><button class="primary-button" type="submit">${edit ? '수정 저장' : '저장하고 게시'}</button>${edit ? '<button type="button" data-announcement-action="cancel-edit">취소</button>' : ''}</div><p class="admin-footnote">게시된 공지는 사용자 화면 상단 한 줄 공지와 공지 목록에 바로 반영됩니다.</p></form><section class="announcement-admin-list"><h2>등록 공지 ${adminOperations.announcements.length}건</h2>${adminListSearchMarkup('announcements', announcementsView, '공지', '제목·분류·본문 검색')}${announcementsView.rows.map((item) => `<article class="announcement-admin-item"><strong>${escapeAdminHtml(item.title)}</strong><small>${escapeAdminHtml(item.category)} · ${item.published ? '게시 중' : '내림'}${item.pinned ? ' · 상단 고정' : ''}</small><div class="announcement-row-actions"><button data-announcement-action="edit" data-id="${escapeAdminHtml(item.id)}">수정</button><button data-announcement-action="toggle-publish" data-id="${escapeAdminHtml(item.id)}">${item.published ? '게시 내리기' : '게시하기'}</button><button data-announcement-action="toggle-pin" data-id="${escapeAdminHtml(item.id)}">${item.pinned ? '고정 해제' : '상단 고정'}</button><button type="button" class="danger-action" data-announcement-action="delete" data-id="${escapeAdminHtml(item.id)}">삭제</button></div></article>`).join('') || '<p class="table-empty">검색 결과가 없습니다.</p>'}${adminListOlderMarkup('announcements', '공지')}</section></div>`;
   } else if (page === 'topic-suggestions') {
     const pending = adminOperations.topicSuggestions.filter((item) => item.status === '반응 모집 중');
     const qualified = adminOperations.topicSuggestions.filter((item) => item.status === '후보 등록됨');
     const suggestionsView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(adminOperations.topicSuggestions, { query: adminListViews['topic-suggestions'].query, fields: ['title', 'category', 'rationale', 'forText', 'againstText', 'sender', 'status'], page: adminListViews['topic-suggestions'].page, pageSize: adminListPageSize });
     adminListViews['topic-suggestions'].page = suggestionsView.page;
-    content.innerHTML = `${header('COMMUNITY EDITORIAL', '이용자 주제 제안', `반응 모집 ${pending.length}건 · 후보 등록 ${qualified.length}건 · 15일 마감 · 실제 회원 10명 목표`)}<div class="moderation-guidance"><strong>검토 기준</strong><span>제안 후 15일 동안 실제 회원 10명의 반응을 모으면 안건 후보로 등록됩니다. 등록된 후보는 AI 안건 검토에서 편집한 뒤 운영자가 투표 공개일을 정합니다.</span></div>${adminListSearchMarkup('topic-suggestions', suggestionsView, '주제 제안', '제목·설명·제안자 검색')}<div class="topic-admin-list">${suggestionsView.rows.map((item) => `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '반응 모집 중' ? 'status-warn' : item.status === '후보 등록됨' || item.status === '투표 등록됨' ? 'status-good' : ''}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.rationale)}</p><div class="suggestion-balance"><p><b>찬성 관점</b>${escapeAdminHtml(item.forText)}</p><p><b>반대 관점</b>${escapeAdminHtml(item.againstText)}</p></div><small>제안 ${escapeAdminHtml(item.sender || '익명')} · 실제 회원 반응 ${item.interestCount == null ? '집계 확인 필요' : item.interestCount + '명 / 목표 10명'}${item.qualifiedAt ? ' · 안내 기한 ' + new Date(Date.parse(item.qualifiedAt) + 5 * 86400000).toLocaleDateString('ko-KR') : ''} · ${new Date(item.createdAt).toLocaleString('ko-KR')}</small>${item.reviewNote ? `<p>검토 메모: ${escapeAdminHtml(item.reviewNote)}</p>` : ''}${item.candidateId && item.status === '후보 등록됨' ? `<div class="row-actions"><button data-admin-page="reviews">AI 안건 검토 열기</button></div>` : ''}</article>`).join('') || '<div class="community-empty">조건에 맞는 제안이 없습니다.</div>'}</div>`;
+    content.innerHTML = `${header('COMMUNITY EDITORIAL', '이용자 주제 제안', `반응 모집 ${pending.length}건 · 후보 등록 ${qualified.length}건 · 15일 마감 · 실제 회원 10명 목표`)}<div class="moderation-guidance"><strong>검토 기준</strong><span>제안 후 15일 동안 실제 회원 10명의 반응을 모으면 안건 후보로 등록됩니다. 등록된 후보는 AI 안건 검토에서 편집한 뒤 운영자가 투표 공개일을 정합니다.</span></div>${adminListSearchMarkup('topic-suggestions', suggestionsView, '주제 제안', '제목·설명·제안자 검색')}<div class="topic-admin-list">${suggestionsView.rows.map((item) => `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '반응 모집 중' ? 'status-warn' : item.status === '후보 등록됨' || item.status === '투표 등록됨' ? 'status-good' : ''}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.rationale)}</p><div class="suggestion-balance"><p><b>찬성 관점</b>${escapeAdminHtml(item.forText)}</p><p><b>반대 관점</b>${escapeAdminHtml(item.againstText)}</p></div><small>제안 ${escapeAdminHtml(item.sender || '익명')} · 실제 회원 반응 ${item.interestCount == null ? '집계 확인 필요' : item.interestCount + '명 / 목표 10명'}${item.qualifiedAt ? ' · 안내 기한 ' + new Date(Date.parse(item.qualifiedAt) + 5 * 86400000).toLocaleDateString('ko-KR') : ''} · ${new Date(item.createdAt).toLocaleString('ko-KR')}</small>${item.reviewNote ? `<p>검토 메모: ${escapeAdminHtml(item.reviewNote)}</p>` : ''}${item.candidateId && item.status === '후보 등록됨' ? `<div class="row-actions"><button data-admin-page="reviews">AI 안건 검토 열기</button></div>` : ''}</article>`).join('') || '<div class="community-empty">조건에 맞는 제안이 없습니다.</div>'}</div>${adminListOlderMarkup('topic-suggestions', '주제 제안')}`;
   } else if (page === 'discussion-management') {
     const submittedPosts = adminDiscussionPosts.map(item=>({...item,issueTitle:issues[item.issueId]?.title||'이슈 토론'}));
     const discussionView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(submittedPosts, { query: adminListViews['discussion-management'].query, fields: ['issueTitle', 'title', 'content', 'author', 'stance', 'kind', 'status'], page: adminListViews['discussion-management'].page, pageSize: adminListPageSize });
@@ -3030,7 +3143,7 @@ function renderAdminPage(page = currentAdminPage) {
         ? '<button data-admin-page="reports">신고 검토로 이동</button>'
         : visibilityAction ? `<button data-discussion-action="${visibilityAction}" data-issue-id="${escapeAdminHtml(item.issueId)}" data-id="${escapeAdminHtml(item.id)}">${hidden ? '게시글 복구' : '게시글 숨김'}</button>` : '<span>게시글 상태 확인 필요</span>';
       return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(kind)}</span><span class="admin-status ${hidden ? 'status-warn' : 'status-good'}">${hidden ? '숨김' : '공개'}</span></div><small>${escapeAdminHtml(item.issueTitle)} · ${escapeAdminHtml(item.stance)} · ${escapeAdminHtml(item.author || '참여자')} · ${new Date(item.createdAt || Date.now()).toLocaleString('ko-KR')}</small><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.content)}</p><div class="row-actions">${action}</div></article>`;
-    }).join('') || '<div class="community-empty">조건에 맞는 이슈 토론 글이 없습니다.</div>'}</div>`;
+    }).join('') || '<div class="community-empty">조건에 맞는 이슈 토론 글이 없습니다.</div>'}</div>${adminListOlderMarkup('discussion-management', '이슈 토론 글')}`;
   } else if (page === 'open-talk') {
     const posts = [...adminOperations.openTalkPosts].sort((a,b) => new Date(b.createdAt)-new Date(a.createdAt));
     const openTalkView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(posts, { query: adminListViews['open-talk'].query, fields: ['category', 'title', 'body', 'author', 'status'], page: adminListViews['open-talk'].page, pageSize: adminListPageSize });
@@ -3039,15 +3152,17 @@ function renderAdminPage(page = currentAdminPage) {
       const commentsAvailable = Array.isArray(item.comments);
       const comments = commentsAvailable
         ? item.comments.map((comment) => `<p><b>${escapeAdminHtml(comment.author)}</b> ${escapeAdminHtml(comment.text)}</p>`).join('') || '<p>등록된 댓글이 없습니다.</p>'
-        : '<p role="status">댓글을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.</p>';
-      const commentCount = commentsAvailable ? `댓글 ${item.comments.length}개` : '댓글 확인 불가';
+        : '<p role="status">댓글을 불러와 확인해 주세요.</p>';
+      const commentCount = commentsAvailable ? `불러온 댓글 ${item.comments.length}개` : '댓글 수 확인 전';
+      const commentMore = !commentsAvailable || item.commentsHasMore || item.commentsError
+        ? `<button type="button" data-admin-talk-comments="${escapeAdminHtml(item.id)}" ${item.commentsLoading?'disabled':''}>${item.commentsLoading?'불러오는 중…':'댓글 더 불러오기'}</button>` : '';
       const reportCount = adminOperations.reports.filter((report) => report.issueId === 'open-talk' && report.postId === item.id).length;
       const pendingReport = adminOperations.reports.some((report) => report.issueId === 'open-talk' && report.postId === item.id && ['미검토', '검토 중'].includes(report.status));
       const action = pendingReport
         ? '<button data-admin-page="reports">신고 검토로 이동</button>'
         : `<button data-open-talk-action="${item.status === '공개' ? 'hide' : 'restore'}" data-id="${escapeAdminHtml(item.id)}">${item.status === '공개' ? '게시글 숨김' : '게시글 복구'}</button>`;
-      return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '공개' ? 'status-good' : 'status-warn'}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.body)}</p><small>${escapeAdminHtml(item.author)} · ${new Date(item.createdAt).toLocaleString('ko-KR')} · ${commentCount} · 신고 ${reportCount}건</small><details class="report-detail"><summary>${commentsAvailable ? '댓글 확인' : '댓글 불러오기 실패'}</summary>${comments}</details><div class="row-actions">${action}<button data-admin-page="reports">신고함 보기</button></div></article>`;
-    }).join('') || '<div class="community-empty">조건에 맞는 자유토론 글이 없습니다.</div>'}</div>`;
+      return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(item.category)}</span><span class="admin-status ${item.status === '공개' ? 'status-good' : 'status-warn'}">${escapeAdminHtml(item.status)}</span></div><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.body)}</p><small>${escapeAdminHtml(item.author)} · ${new Date(item.createdAt).toLocaleString('ko-KR')} · ${commentCount} · 신고 ${reportCount}건</small><details class="report-detail" ${item.commentsExpanded ? 'open' : ''}><summary>댓글 확인</summary>${comments}${item.commentsError ? `<p role="alert">${escapeAdminHtml(item.commentsError)}</p>` : ''}${commentMore}</details><div class="row-actions">${action}<button data-admin-page="reports">신고함 보기</button></div></article>`;
+    }).join('') || '<div class="community-empty">조건에 맞는 자유토론 글이 없습니다.</div>'}</div>${adminListOlderMarkup('open-talk', '자유게시판')}`;
   } else {
     const auditEntries = adminOperations.audit;
     const auditView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(auditEntries, { query: adminListViews.audit.query, fields: ['action', 'target', 'reason', 'operator'], page: adminListViews.audit.page, pageSize: adminListPageSize });
@@ -3289,6 +3404,11 @@ document.querySelector('.admin-sidebar').addEventListener('click', (event) => {
   if (button) { pushAppRoute('admin', { adminPage: button.dataset.adminPage }); renderAdminPage(button.dataset.adminPage); }
 });
 document.querySelector('#adminPageContent').addEventListener('click', async (event) => {
+  const commentButton = event.target.closest('[data-admin-talk-comments]');
+  if (commentButton) {
+    void loadAdminTalkComments(commentButton.dataset.adminTalkComments);
+    return;
+  }
   if (event.target.closest('[data-retry-member-page]')) {
     invalidateMemberPage();
     renderMembersTable();
@@ -3297,6 +3417,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
   const olderButton = event.target.closest('[data-admin-load-older]');
   if (olderButton) {
     if (olderButton.dataset.adminLoadOlder === 'audit') void loadOlderAdminAudit();
+    else if (['announcements','open-talk','topic-suggestions','discussion-management'].includes(olderButton.dataset.adminLoadOlder)) void loadOlderAdminCommunity(olderButton.dataset.adminLoadOlder);
     else void loadOlderSupportRecords(olderButton.dataset.adminLoadOlder);
     return;
   }
