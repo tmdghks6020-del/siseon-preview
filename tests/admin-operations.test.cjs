@@ -6,6 +6,14 @@ const { runInNewContext } = require('node:vm');
 const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, countOutstandingSupport, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows } = require('../admin-operations.js');
 const { loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage } = require('../admin-operations.js');
 
+test('mobile admin navigation exposes expanded state and returns focus after selection', () => {
+  const html = readFileSync(path.resolve(__dirname, '../index.html'), 'utf8');
+  assert.match(html, /id="adminMobileMenu" aria-controls="adminSidebar" aria-expanded="false"/);
+  assert.match(html, /\.admin-sidebar:not\(\.is-open\)\{display:none\}/);
+  assert.match(app, /adminMobileMenu\.setAttribute\('aria-expanded', String\(open\)\)/);
+  assert.match(app, /setAdminMobileMenu\(false\);\s*adminMobileMenu\.focus\(\)/);
+});
+
 test('member search and status filters use server pagination beyond the loaded list', async () => {
   const calls = [];
   const request = {};
@@ -572,7 +580,7 @@ test('member moderation and role changes verify a returned row', () => {
 });
 
 test('member moderation and role changes use the atomic moderation RPC before local commit', () => {
-  const memberActions=app.slice(app.indexOf('async function handleAdminAction(action, id)'),app.indexOf("document.querySelector('.admin-sidebar')"));
+  const memberActions=app.slice(app.indexOf('async function handleAdminAction(action, id)'),app.indexOf("const adminMobileMenu ="));
   const memberSanctions=memberActions.slice(0,memberActions.indexOf("} else if (['hide-post'"));
   const roleAction=app.match(/if \(event\.target\.matches\('\[data-member-role\]'\)\) \{[\s\S]*?(?=\n  if \(event\.target\.id === 'inboxStatusFilter')/)?.[0]||'';
   assert.equal((memberSanctions.match(/persistAdminMemberModeration\(/g)||[]).length,2);
@@ -585,7 +593,7 @@ test('member moderation and role changes use the atomic moderation RPC before lo
 
 test('member moderation and trust changes persist atomically with a required reason', () => {
   const helper=app.match(/async function persistAdminMemberModeration\([\s\S]*?\n\}/)?.[0]||'';
-  const memberActions=app.slice(app.indexOf('async function handleAdminAction(action, id)'),app.indexOf("document.querySelector('.admin-sidebar')"));
+  const memberActions=app.slice(app.indexOf('async function handleAdminAction(action, id)'),app.indexOf("const adminMobileMenu ="));
   const roleAction=app.match(/if \(event\.target\.matches\('\[data-member-role\]'\)\) \{[\s\S]*?(?=\n  if \(event\.target\.id === 'inboxStatusFilter')/)?.[0]||'';
   assert.match(helper,/memberAuth\.rpc\('admin_moderate_member'/);
   assert.match(helper,/audit_entry/);

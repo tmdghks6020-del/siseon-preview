@@ -3404,9 +3404,24 @@ async function handleAdminAction(action, id) {
   renderAdminPage(currentAdminPage);
 }
 
-document.querySelector('.admin-sidebar').addEventListener('click', (event) => {
+const adminMobileMenu = document.querySelector('#adminMobileMenu');
+const adminSidebar = document.querySelector('#adminSidebar');
+function setAdminMobileMenu(open) {
+  adminSidebar.classList.toggle('is-open', open);
+  adminMobileMenu.setAttribute('aria-expanded', String(open));
+  adminMobileMenu.textContent = open ? '관리 메뉴 접기' : '관리 메뉴 펼치기';
+}
+adminMobileMenu.addEventListener('click', () => setAdminMobileMenu(!adminSidebar.classList.contains('is-open')));
+adminSidebar.addEventListener('click', (event) => {
   const button = event.target.closest('[data-admin-page]');
-  if (button) { pushAppRoute('admin', { adminPage: button.dataset.adminPage }); renderAdminPage(button.dataset.adminPage); }
+  if (button) {
+    pushAppRoute('admin', { adminPage: button.dataset.adminPage });
+    renderAdminPage(button.dataset.adminPage);
+    if (window.matchMedia('(max-width: 760px)').matches) {
+      setAdminMobileMenu(false);
+      adminMobileMenu.focus();
+    }
+  }
 });
 document.querySelector('#adminPageContent').addEventListener('click', async (event) => {
   const commentButton = event.target.closest('[data-admin-talk-comments]');
