@@ -1772,6 +1772,24 @@ const storyTopicCovers = new Map([
   ['45a96ce9-fe40-4117-940c-1533d40e0811', ['story-covers/environment-water-sample.jpg', '산업단지 주변 저수지를 살피는 환경 조사원']],
 ]);
 
+function topicSlideHeadlines(issue, options, count) {
+  const shorten = (value, limit) => {
+    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    const chars = Array.from(text);
+    return chars.length > limit ? chars.slice(0, limit - 1).join('').trimEnd() + '…' : text;
+  };
+  const choices = (Array.isArray(options) ? options : []).map(value => shorten(value, 25)).filter(Boolean);
+  const summary = shorten(issue.cardSummary || issue.intro, 65);
+  const captions = [
+    shorten(issue.title, 80),
+    summary || shorten(issue.title, 65),
+    choices.length ? '선택지\n' + choices.join(' · ') : shorten(issue.title, 65),
+    choices[0] ? choices[0] + '\n' + shorten(issue.cardFor || issue.intro, 60) : summary,
+    choices[1] ? choices[1] + '\n' + shorten(issue.cardAgainst || issue.intro, 60) : summary
+  ];
+  return Array.from({length: count}, (_, index) => captions[index] || summary || shorten(issue.title, 65));
+}
+
 function mountStoryPilot(detail, issue, options, topicUuid) {
   const story = document.createElement('section');
   story.className = 'story-pilot';
@@ -1822,7 +1840,8 @@ function mountStoryPilot(detail, issue, options, topicUuid) {
     story.append(reading);
   }
   const cover = storyTopicCovers.get(topicUuid);
-  const slides = issue.cardImages?.length ? issue.cardImages.map((image,index)=>({image,remote:true,alt:issue.title,headline:index === 0 ? issue.title : ''})) : topicUuid === storyPilotTopicId ? [
+  const captions = topicSlideHeadlines(issue, options, issue.cardImages?.length || 0);
+  const slides = issue.cardImages?.length ? issue.cardImages.map((image,index)=>({image,remote:true,alt:issue.title,headline:captions[index]})) : topicUuid === storyPilotTopicId ? [
     { image: 'story-public-role.png', alt: '빈 회의실', headline: '공직 참여를\n제한해야 할까?' },
     { image: 'story-public-role-choices.png', alt: '책상 양쪽에 놓인 문서철', headline: '제한한다 vs\n제한 없이 유지한다' },
     { image: 'story-public-role-decision.png', alt: '비어 있는 공청회 발언대', headline: '공정성과 직업 자유,\n어떤 기준을 적용할까?' }
@@ -1841,6 +1860,7 @@ function mountStoryPilot(detail, issue, options, topicUuid) {
     if (photo.src !== src) photo.src = src;
     photo.alt = alt;
     story.querySelector('.story-pilot-overlay').textContent = headline;
+    story.querySelector('.story-pilot-overlay').classList.toggle('is-detail', Boolean(slides[index].remote && index > 0));
     story.querySelector('.story-pilot-controls span').textContent = `사진 ${index + 1} / ${slides.length}`;
     story.querySelector('.story-pilot-dots').replaceChildren(...slides.map((_, i) => {
       const dot = document.createElement('i');
