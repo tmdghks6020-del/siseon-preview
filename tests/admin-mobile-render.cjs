@@ -9,6 +9,11 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const styles = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(m => m[1]).join('\n');
 const menu = html.match(/<button[^>]*id="adminMobileMenu"[\s\S]*?<\/nav>/)?.[0];
 assert.ok(menu, 'admin navigation markup');
+const app = fs.readFileSync(path.join(root,'app.js'),'utf8');
+const start=app.indexOf('const adminMobileMenu =');
+const end=app.indexOf("document.querySelector('#adminPageContent').addEventListener",start);
+assert.ok(start>=0 && end>start,'admin navigation event handlers');
+const handlers=app.slice(start,end);
 const browser = process.env.SISEON_BROWSER;
 assert.ok(browser, 'Set SISEON_BROWSER to an Edge or Chromium executable');
 const dir = fs.mkdtempSync(path.join(path.dirname(root), 'siseon-render-'));
@@ -19,13 +24,22 @@ try {
   fs.writeFileSync(fixture, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>${styles}</style><main class="admin-view"><div class="admin-layout">${menu}</div></main>
     <pre id="result"></pre><script>
+      let selected='';
+      function pushAppRoute() {}
+      function renderAdminPage(page) { selected=page; }
+      ${handlers}
       const nav=document.querySelector('#adminSidebar'), button=document.querySelector('#adminMobileMenu');
       const visible=el=>getComputedStyle(el).display!=='none';
       const closed=!visible(nav), toggle=visible(button);
-      nav.classList.add('is-open');
+      button.click();
       const open=visible(nav), buttons=[...nav.querySelectorAll('.admin-nav')];
       const targets=buttons.every(b=>b.getBoundingClientRect().height>=44);
-      document.querySelector('#result').textContent=JSON.stringify({closed,toggle,open,targets,width:innerWidth});
+      const expanded=button.getAttribute('aria-expanded')==='true';
+      buttons[0].click();
+      const selectedCorrectly=selected===buttons[0].dataset.adminPage;
+      const collapsedAfterSelection=!visible(nav) && button.getAttribute('aria-expanded')==='false';
+      const focusReturned=document.activeElement===button;
+      document.querySelector('#result').textContent=JSON.stringify({closed,toggle,open,targets,expanded,selectedCorrectly,collapsedAfterSelection,focusReturned,width:innerWidth});
     </script>`);
   const url = require('node:url').pathToFileURL(fixture).href;
   const profile = path.join(dir,'profile');
@@ -61,7 +75,8 @@ try {
   assert.ok(value,'fixture result unavailable');
   const state = JSON.parse(value);
   console.log(state);
-  assert.ok(state.width===375 && state.closed && state.toggle && state.open && state.targets);
+  assert.ok(state.width===375 && state.closed && state.toggle && state.open && state.targets &&
+    state.expanded && state.selectedCorrectly && state.collapsedAfterSelection && state.focusReturned);
 } finally {
   if(child) child.kill();
   await new Promise(r=>setTimeout(r,1000));
