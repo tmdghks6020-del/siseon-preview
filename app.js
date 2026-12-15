@@ -2519,6 +2519,7 @@ function renderReviewQueue() {
 }
 
 let topicAssetBusy = false;
+let topicAssetDraftId = null;
 function topicAssetUrls(value) {
   const base = window.SISEON_SUPABASE_CONFIG?.url;
   if (!base || !Array.isArray(value)) return [];
@@ -2529,6 +2530,11 @@ function renderTopicCardAssets(draft) {
   const summary = document.querySelector('#topicCardSummary');
   const images = document.querySelector('#topicCardImages');
   if (!summary || !images) return;
+  if (topicAssetDraftId !== draft?.id) {
+    topicAssetDraftId = draft?.id || null;
+    document.querySelector('#topicPublicBrief').value = '';
+    document.querySelector('#topicAssetsStatus').textContent = '';
+  }
   summary.value = draft?.dataSignals?.cardSummary || '';
   images.replaceChildren(...topicAssetUrls(draft?.dataSignals?.cardImages).map((url,index) => {
     const image = document.createElement('img');
@@ -2543,6 +2549,7 @@ async function runTopicCardAssets(kind) {
   const status = document.querySelector('#topicAssetsStatus');
   if (!id || !api?.cardAssets) return;
   const count = Number(document.querySelector('#topicImageCount').value);
+  const publicBrief = document.querySelector('#topicPublicBrief').value.trim();
   const message = kind === 'images'
     ? count + '장의 OpenAI 이미지를 생성합니다. 이미지마다 API 비용이 발생합니다. 요약이 없으면 Gemini 요약도 생성합니다. 기존 사진을 교체할까요?'
     : 'Gemini로 저장된 안건의 요약을 생성할까요? 계정 요금제에 따라 비용이 발생할 수 있습니다.';
@@ -2554,7 +2561,7 @@ async function runTopicCardAssets(kind) {
     const batch = crypto.randomUUID();
     const initial = editorialState.pending.find(item=>item.id===id);
     if (kind === 'images' && !initial?.dataSignals?.cardSummary) {
-      status.textContent = 'Gemini 요약 생성 중입니다.';
+      status.textContent = '요약 생성 중입니다.';
       const result = await api.cardAssets('topics-card-summary',{id});
       if (initial) initial.dataSignals = result.dataSignals;
       if (!isVerifiedAdmin || activeDraftId !== id) return;
@@ -2562,7 +2569,7 @@ async function runTopicCardAssets(kind) {
     }
     for (let index=0; index < (kind === 'images' ? count : 1); index++) {
       status.textContent = kind === 'images' ? '사진 생성 중 ' + (index+1) + ' / ' + count : '요약 생성 중입니다.';
-      const result = await api.cardAssets(kind === 'images' ? 'topics-card-image' : 'topics-card-summary', {id,count,index,batch});
+      const result = await api.cardAssets(kind === 'images' ? 'topics-card-image' : 'topics-card-summary', {id,count,index,batch,publicBrief});
       const draft = editorialState.pending.find(item=>item.id===id);
       if (draft) draft.dataSignals = result.dataSignals;
       if (!isVerifiedAdmin || activeDraftId !== id) break;

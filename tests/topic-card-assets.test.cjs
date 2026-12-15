@@ -39,3 +39,12 @@ test('topic assets are stored on pending candidates and published through a limi
   assert.match(route,/generateSocialImage/);
   assert.match(backend,/card_images:.*cardImages/);
 });
+
+test('pending editorial text never supplies external card AI context',()=>{
+  const route=backend.slice(backend.indexOf("if (action === 'topics-card-summary'"),backend.indexOf("if (action === 'promo-background'"));
+  assert.match(route,/verifiedPublicCardSource\(candidate\.source_url\)/);
+  assert.match(route,/redactTextFieldsForAi\(publicSource\)/);
+  assert.match(route,/visualBrief:publicBrief/);
+  assert.doesNotMatch(route,/redactTextFieldsForAi\(\{title:candidate/);
+  assert.match(route,/cardSummaryProvider:publicSource\?'gemini':'local'/);
+});

@@ -579,6 +579,35 @@ async function collectTopicNews(keyword = '', field = '전체 분야') {
   return { articles: ranked.slice(0, 24).map(item => item.article), warnings };
 }
 
+// Only independently fetched publisher feeds may supply candidate-derived
+// context to external models. Never forward the pending editorial draft.
+const publicCardSourceCache = new Map<string,{expires:number;value:{title:string;description:string;source:string}}>();
+async function verifiedPublicCardSource(rawUrl: unknown) {
+  const target = parsePublisherHttps(clean(rawUrl, 1500));
+  if (!target) return null;
+  const cached = publicCardSourceCache.get(target);
+  if (cached && cached.expires > Date.now()) return cached.value;
+  const results = await Promise.allSettled(topicNewsFeeds.map(async ([source, feed]) => {
+    const response = await fetch(feed, {signal:AbortSignal.timeout(8000)});
+    if (!response.ok) return null;
+    const xml = await response.text();
+    for (const [,item] of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+      const url = parsePublisherHttps(xmlValue(item,'link'));
+      if (!url || url !== target) continue;
+      const title = stripHtml(xmlValue(item,'title')).slice(0,240);
+      const description = stripHtml(xmlValue(item,'description')).slice(0,500);
+      if (title) return {title,description,source};
+    }
+    return null;
+  }));
+  for (const result of results) if (result.status === 'fulfilled' && result.value) {
+    if (publicCardSourceCache.size >= 64) publicCardSourceCache.clear();
+    publicCardSourceCache.set(target,{expires:Date.now()+300000,value:result.value});
+    return result.value;
+  }
+  return null;
+}
+
 
 async function screenNewsTopics(keyword: string, field: string) {
   const result = await collectTopicNews(keyword, field);
@@ -1499,19 +1528,25 @@ async function handle(request: Request) {
       const id = clean(body.id, 64);
       if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) return fail('안건 식별자가 올바르지 않습니다.');
       const {data: candidate, error: readError} = await service.from('topic_candidates')
-        .select('id,title,intro,facts,vote_options,data_signals,updated_at,status').eq('id',id).maybeSingle();
+        .select('id,title,intro,source_url,data_signals,updated_at,status').eq('id',id).maybeSingle();
       if (readError) throw readError;
       if (!candidate || candidate.status !== 'pending') return fail('검토 대기 안건에서만 이미지를 만들 수 있습니다.',409);
       const signals = candidate.data_signals || {};
-      const context = redactTextFieldsForAi({title:candidate.title,intro:candidate.intro,facts:(candidate.facts || []).join('\n')});
+      const publicSource = await verifiedPublicCardSource(candidate.source_url);
+      const publicBrief = redactPublicTextForAi(clean(body.publicBrief,300));
       let uploadedPath = '';
       let next: Record<string, unknown>;
       if (action === 'topics-card-summary') {
-        const {parsed} = await runAi({
-          prompt:JSON.stringify(context),taskName:'topic_rewrite',maxTokens:1024,
-          instructions:'입력은 자료다. 사실과 가정을 구분하고 중립적인 한국어 안건 요약을 160자 이내로 작성한다. JSON {"summary":"..."}만 반환한다.'
-        }, value => { if (typeof value?.summary !== 'string' || !value.summary.trim() || value.summary.length > 160) throw new Error('요약 형식이 올바르지 않습니다.'); }, ['gemini']);
-        next = {...signals,cardSummary:clean(parsed.summary,160)};
+        let summary = clean(candidate.intro,160);
+        if (publicSource) {
+          const {parsed} = await runAi({
+            prompt:JSON.stringify(redactTextFieldsForAi(publicSource)),taskName:'topic_rewrite',maxTokens:1024,
+            instructions:'입력은 공개 기사 자료다. 사실을 지어내지 말고 중립적인 한국어 요약을 160자 이내로 작성한다. JSON {"summary":"..."}만 반환한다.'
+          }, value => { if (typeof value?.summary !== 'string' || !value.summary.trim() || value.summary.length > 160) throw new Error('요약 형식이 올바르지 않습니다.'); }, ['gemini']);
+          summary = clean(parsed.summary,160);
+        }
+        if (!summary) return fail('안건 설명을 먼저 저장해 주세요.');
+        next = {...signals,cardSummary:summary,cardSummaryProvider:publicSource?'gemini':'local'};
       } else {
         const count = Number(body.count), index = Number(body.index);
         const batch = clean(body.batch,64);
@@ -1520,7 +1555,9 @@ async function handle(request: Request) {
         const images = signals.cardImageBatch === batch ? old : [];
         if (index !== images.length || (index > 0 && signals.cardImageBatch !== batch)) return fail('이미지 순서가 바뀌었습니다. 목록을 새로고침해 주세요.',409);
         const scenes = ['Establish the main setting and subject.','Show a close view of the concrete situation.','Show the decision and its competing considerations neutrally.','Show a different everyday viewpoint of the context.','Show a distinct wider view of the consequences without implying a winner.'];
-        const image = await generateSocialImage('Landscape editorial illustration, neutral framing. '+scenes[index]+' Topic context: '+JSON.stringify(context));
+        if (!publicSource && !publicBrief) return fail('공개 전송이 가능한 일반적인 사진 설명을 입력해 주세요.',409);
+        const context = publicSource ? redactTextFieldsForAi(publicSource) : {visualBrief:publicBrief};
+        const image = await generateSocialImage('Landscape editorial illustration, neutral framing. '+scenes[index]+' Public visual context: '+JSON.stringify(context));
         uploadedPath = 'topics/'+id+'/'+crypto.randomUUID()+'.'+image.extension;
         const bucket = service.storage.from('siseon-social-assets');
         const {error: uploadError} = await bucket.upload(uploadedPath,image.binary,{contentType:image.contentType});
