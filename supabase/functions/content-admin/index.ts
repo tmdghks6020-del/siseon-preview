@@ -157,10 +157,17 @@ async function getOpenAiKey() {
   return Deno.env.get('OPENAI_API_KEY') || '';
 }
 
+const normalizeTopicUuid = (value: unknown) => {
+  const id = clean(value,100).replace(/^topic-/i,'');
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id.toLowerCase() : '';
+};
+
 async function publicSocialInput(issueId: string) {
+  const topicId = normalizeTopicUuid(issueId);
+  if (!topicId) return null;
   const { data, error } = await service.from('topic_candidates')
     .select('title,intro,facts,for_text,against_text,source_url')
-    .eq('id', issueId).in('status',['approved','archived'])
+    .eq('id', topicId).in('status',['approved','archived'])
     .not('published_at','is',null).is('hidden_at',null).maybeSingle();
   if (error) throw error;
   if (!data) return null;
@@ -1440,8 +1447,8 @@ async function handle(request: Request) {
       return respond({ ok: true, provider, status: 'disconnected' });
     }
     if (action === 'generate') {
-      const issueId = clean(body.issueId, 100); const title = clean(body.title, 240);
-      if (!issueId || !title) return fail('이슈 ID와 제목이 필요합니다.');
+      const issueId = normalizeTopicUuid(body.issueId); const title = clean(body.title, 240);
+      if (!issueId || !title) return fail('올바른 안건 ID와 제목이 필요합니다.',400);
       const selectedPlatforms = Array.isArray(body.platforms) && body.platforms.length
         ? [...new Set(body.platforms.map((x: unknown) => clean(x, 32)))].filter((x: string) => platforms.includes(x as any))
         : [...platforms];
@@ -1692,7 +1699,9 @@ async function handle(request: Request) {
     if (action === 'list') {
       const page = Number(body.page || 1);
       const pageSize = 50;
-      const issueId = clean(body.issueId, 64);
+      const rawIssueId = clean(body.issueId, 100);
+      const issueId = normalizeTopicUuid(rawIssueId);
+      if (rawIssueId && !issueId) return fail('안건 ID가 올바르지 않습니다.',400);
       if (!Number.isSafeInteger(page) || page < 1 || page > 10000) return fail('홍보 콘텐츠 페이지 번호가 올바르지 않습니다.', 400);
       if (issueId && !/^[0-9a-f-]{36}$/i.test(issueId)) return fail('안건 ID가 올바르지 않습니다.', 400);
       const start = (page - 1) * pageSize;
