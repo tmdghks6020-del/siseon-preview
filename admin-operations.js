@@ -88,6 +88,29 @@
     return targets;
   }
 
+  async function loadAdminMemberPage(client, { query = '', status = '전체', page = 1, pageSize = 25, expiryReady = true, now = new Date() } = {}) {
+    if (!Number.isInteger(page) || page < 1 || !Number.isInteger(pageSize) || pageSize < 1) throw new TypeError('페이지 값이 올바르지 않습니다.');
+    const columns = 'user_id,nickname,status,trust_level,created_at' + (expiryReady ? ',suspended_until' : '');
+    let request = client.from('member_profiles').select(columns, { count: 'exact' })
+      .order('created_at', { ascending: false }).order('user_id', { ascending: false });
+    const value = String(query).trim();
+    if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)) request = request.eq('user_id', value);
+    else if (value) request = request.ilike('nickname', '%' + value.replace(/[\\%_*]/g, '\\$&') + '%');
+    const statuses = { '정상': 'active', '주의': 'warned', '탈퇴': 'deleted', '7일 정지': 'suspended', '정지 기간 만료': 'suspended', '정지(기한 미설정)': 'suspended' };
+    if (status !== '전체') {
+      if (!statuses[status]) throw new TypeError('회원 상태를 확인해 주세요.');
+      if (!expiryReady && ['7일 정지', '정지 기간 만료'].includes(status)) return { data: [], count: 0 };
+      request = request.eq('status', statuses[status]);
+      if (expiryReady && status === '7일 정지') request = request.gt('suspended_until', now.toISOString());
+      if (expiryReady && status === '정지 기간 만료') request = request.lte('suspended_until', now.toISOString());
+      if (expiryReady && status === '정지(기한 미설정)') request = request.is('suspended_until', null);
+    }
+    const result = await request.range((page - 1) * pageSize, page * pageSize - 1);
+    if (result.error) throw result.error;
+    if (!Number.isFinite(result.count)) throw new Error('회원 검색 전체 개수를 확인할 수 없습니다.');
+    return { data: Array.isArray(result.data) ? result.data : [], count: result.count };
+  }
+
   function integrationRuntimeState(row) {
     return row?.enabled === true ? 'enabled' : row?.enabled === false ? 'disabled' : 'unknown';
   }
@@ -164,7 +187,7 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -4,7 +4,56 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, normalizeAdminComments, summarizePollIntro, fetchPagedRows, setAdminBadgeCount, countOutstandingSupport, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows } = require('../admin-operations.js');
-const { loadMemberStatusCounts, formatAdminCount, loadReportedTargets } = require('../admin-operations.js');
+const { loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage } = require('../admin-operations.js');
+
+test('member search and status filters use server pagination beyond the loaded list', async () => {
+  const calls = [];
+  const request = {};
+  for (const method of ['select','order','eq','ilike','gt','lte','is']) request[method] = (...args) => { calls.push([method, ...args]); return request; };
+  request.range = async (...args) => { calls.push(['range', ...args]); return { data: [{ user_id: 'member' }], count: 1201 }; };
+  const client = { from(table) { assert.equal(table, 'member_profiles'); return request; } };
+  const result = await loadAdminMemberPage(client, { query: '시선', status: '7일 정지', page: 41, pageSize: 25, now: new Date('2026-12-15T00:00:00Z') });
+  assert.equal(result.count, 1201);
+  assert.ok(calls.some(call => call[0] === 'ilike' && call[1] === 'nickname' && call[2] === '%시선%'));
+  assert.ok(calls.some(call => call[0] === 'gt' && call[1] === 'suspended_until'));
+  assert.deepEqual(calls.at(-1), ['range', 1000, 1024]);
+  calls.length = 0;
+  await loadAdminMemberPage(client, { query: '12345678-1234-1234-1234-123456789abc' });
+  assert.ok(calls.some(call => call[0] === 'eq' && call[1] === 'user_id'));
+  assert.deepEqual(await loadAdminMemberPage(client, { status: '정지 기간 만료', expiryReady: false }), { data: [], count: 0 });
+});
+
+test('late member search responses cannot replace newer results or survive sign out', async () => {
+  const ensure = app.match(/function ensureMemberPage\(query, status, page\) \{[\s\S]*?\n\}/)?.[0];
+  const invalidate = app.match(/function invalidateMemberPage\(\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(ensure && invalidate);
+  const scheduled = [];
+  const pending = [];
+  let renders = 0;
+  const context = {
+    memberPageState: { key: null, rows: [], total: 0, loading: false, error: '', version: 0 },
+    adminOperations: { suspensionExpirySchemaReady: true, reports: [] },
+    adminListViews: { members: { page: 1 } },
+    adminListPageSize: 25, memberAuth: {}, isVerifiedAdmin: true, currentAdminPage: 'members',
+    setTimeout(fn) { scheduled.push(fn); return scheduled.length; }, clearTimeout() {},
+    mapAdminMember(row) { return { id: row.user_id }; },
+    renderMembersTable() { renders++; },
+    window: { SISEON_ADMIN_OPERATIONS: { loadAdminMemberPage() { return new Promise(resolve => pending.push(resolve)); } } }
+  };
+  const api = runInNewContext(ensure + '\n' + invalidate + '\n({ ensureMemberPage, invalidateMemberPage })', context);
+  api.ensureMemberPage('old', '전체', 1);
+  const oldRequest = scheduled[0]();
+  api.ensureMemberPage('new', '전체', 1);
+  const newRequest = scheduled[1]();
+  pending[1]({ data: [{ user_id: 'new' }], count: 1 });
+  await newRequest;
+  pending[0]({ data: [{ user_id: 'old' }], count: 1 });
+  await oldRequest;
+  assert.equal(context.memberPageState.rows[0].id, 'new');
+  assert.equal(renders, 1);
+  api.invalidateMemberPage();
+  assert.equal(context.memberPageState.rows.length, 0);
+});
 
 test('reported targets outside the loaded list are fetched by type and failures remain unknown', async () => {
   const calls = [];
@@ -209,8 +258,8 @@ test('answered support requests are excluded from pending badges and dashboard c
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
-  assert.match(indexHtml, /admin-operations\.js\?v=reported-targets-20261215/);
+  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=member-server-pages-20261215/);
 });
 
 test('archive pages use a stable bounded server cursor and retain unique rows', () => {
@@ -434,8 +483,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=reported-targets-20261215/);
-  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=member-server-pages-20261215/);
+  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -590,7 +639,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
+  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -819,7 +868,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
   assert.match(memberModerationMigration, /'suspended_until', next_suspended_until/i);
   assert.match(app, /action==='suspend-member'&&!result\?\.suspended_until/);
   assert.match(app, /정지 기간 만료/);
-  assert.match(app, /suspendedUntil:x\.suspended_until/);
+  assert.match(app, /suspendedUntil: row\.suspended_until/);
   assert.match(suspensionExpiryMigration, /add column if not exists suspended_until timestamptz/i);
   assert.match(suspensionExpiryMigration, /old\.suspended_until\)/i);
   assert.match(suspensionExpiryMigration, /profile_status = 'suspended'[\s\S]*profile_suspended_until is null or profile_suspended_until > now\(\)/i);
@@ -842,7 +891,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=reported-targets-20261215/);
+  assert.match(indexHtml, /app\.js\?v=member-server-pages-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
