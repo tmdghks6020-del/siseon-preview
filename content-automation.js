@@ -193,7 +193,8 @@ function renderContent(item) {
   const removed = item.platform === 'facebook' && item.status === 'published' && item.content?.facebookDeletedAt;
   const statusLabel = removed ? '게시물 삭제 완료' : ({ review_required: '검토 대기', approved: '승인 완료', rejected: '반려', queued: '게시 대기', publishing: '게시 중', published: '게시 완료', failed: '게시 실패' })[item.status] || item.status;
   const editable = !['published', 'publishing'].includes(item.status);
-  const sourceLinks = (item.sources || []).map((url) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`).join(' · ') || '등록된 출처 없음';
+  const sourceUrls = [...new Set([...(Array.isArray(item.sources) ? item.sources : []), item.publicTopicSource].filter(url => typeof url === 'string' && /^https:\/\//i.test(url)))];
+  const sourceLinks = sourceUrls.map(url => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`).join(' · ') || (item.publicSourceLookupFailed ? '공개 안건 출처 조회 실패 · 새로고침해 주세요' : '등록된 출처 없음');
   const jsonValue = JSON.stringify(platformContentShape(item), null, 2);
   const jobState = item.errorMessage ? `<p class="content-error">${esc(item.errorMessage)}</p>` : '';
   const imageUrl = /^https:\/\//i.test(item.content?.imageUrl || '') ? item.content.imageUrl : '';

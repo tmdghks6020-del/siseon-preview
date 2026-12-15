@@ -1750,10 +1750,23 @@ async function handle(request: Request) {
         if (jobsError) throw jobsError;
         jobs = data || [];
       }
+      const topicIds = [...new Set(rows.map((row: any) => normalizeTopicUuid(row.issue_id)).filter(Boolean))] as string[];
+      const publicSources = new Map<string,string>();
+      let publicSourceLookupFailed = false;
+      if (topicIds.length) {
+        const {data: topics, error: topicError} = await service.from('topic_candidates')
+          .select('id,source_url').in('id',topicIds).in('status',['approved','archived'])
+          .not('published_at','is',null).is('hidden_at',null);
+        publicSourceLookupFailed = Boolean(topicError);
+        for (const topic of topicError ? [] : topics || []) {
+          const url = parsePublisherHttps(clean(topic.source_url,1500));
+          if (url) publicSources.set(topic.id,url);
+        }
+      }
       const jobMap = new Map<string, any>();
       for (const job of jobs) if (!jobMap.has(job.content_id)) jobMap.set(job.content_id, job);
       return respond({
-        contents: rows.map((row: any) => ({ ...row, id: row.id, issueId: row.issue_id, issueTitle: row.issue_title, approvedAt: row.approved_at, errorMessage: row.error_message, externalPostUrl: row.external_post_url, scheduledAt: jobMap.get(row.id)?.scheduled_at || null, jobStatus: jobMap.get(row.id)?.status || null, retryCount: jobMap.get(row.id)?.retry_count || 0 })),
+        contents: rows.map((row: any) => ({ ...row, id: row.id, issueId: row.issue_id, issueTitle: row.issue_title, publicTopicSource: publicSources.get(normalizeTopicUuid(row.issue_id)) || null, publicSourceLookupFailed, approvedAt: row.approved_at, errorMessage: row.error_message, externalPostUrl: row.external_post_url, scheduledAt: jobMap.get(row.id)?.scheduled_at || null, jobStatus: jobMap.get(row.id)?.status || null, retryCount: jobMap.get(row.id)?.retry_count || 0 })),
         pageInfo: { page, pageSize, total: count ?? null, hasMore, start: rows.length ? start + 1 : 0, end: start + rows.length }
       });
     }
