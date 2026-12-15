@@ -229,7 +229,13 @@
     return null;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, loadAdminQueueCounts, loadOlderAuditSource, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
+  function formatAuditCsvCell(value) {
+    const text=String(value ?? '');
+    const safe=/^[\s\u0000-\u001f]*[=+\-@]/u.test(text) || /^[\t\r\n]/u.test(text) ? "'"+text : text;
+    return '"'+safe.replace(/"/g,'""')+'"';
+  }
+
+  const api = { formatAuditCsvCell, persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, loadAdminQueueCounts, loadOlderAuditSource, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

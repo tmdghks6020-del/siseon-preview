@@ -3649,7 +3649,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
   if (issueButton) { openIssue(issueButton.dataset.openIssue); return; }
   if (event.target.closest('#exportAuditButton')) {
     const rows = [...editorialState.history.map((entry) => ({ action: `안건 ${entry.status}`, target: entry.title, operator: '운영 관리자', reason: entry.replacedTitle || '', at: entry.at })), ...adminOperations.audit];
-    const csv = ['처리,대상,운영자,사유,시각', ...rows.map((row) => [row.action, row.target, row.operator, row.reason, row.at].map((cell) => `"${String(cell || '').replace(/"/g, '""')}"`).join(','))].join('\n');
+    const csv = ['처리,대상,운영자,사유,시각', ...rows.map((row) => [row.action, row.target, row.operator, row.reason, row.at].map(window.SISEON_ADMIN_OPERATIONS.formatAuditCsvCell).join(','))].join('\n');
     const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' })); link.download = 'siseon-admin-audit.csv'; link.click(); URL.revokeObjectURL(link.href);
   }
 });
