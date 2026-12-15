@@ -75,12 +75,13 @@ async function generateWithProgress(data, onProgress) {
 }
 function platformContentShape(item) { return item.content || {}; }
 const promoStatus = {review_required:'검토 대기', approved:'승인 완료', rejected:'반려', queued:'발행 예약', publishing:'발행 중', published:'발행 완료', failed:'발행 실패'};
+function normalizePromoIssueId(value) { return String(value || '').replace(/^topic-/, '').toLowerCase(); }
 function renderPollPromotionStatuses(error = false) {
   for (const target of document.querySelectorAll('[data-promo-status]')) {
     if (error) { target.textContent='홍보 상태를 불러오지 못했습니다.'; continue; }
     const latest = new Map();
     for (const item of contents) {
-      if (item.issueId !== target.dataset.promoStatus || item.status === 'rejected') continue;
+      if (normalizePromoIssueId(item.issueId) !== normalizePromoIssueId(target.dataset.promoStatus) || item.status === 'rejected') continue;
       const key = item.platform + ':' + (item.content?.facebookDeletedAt ? 'removed' : item.status);
       const record = latest.get(key) || {item,count:0};
       record.count++;
@@ -92,7 +93,7 @@ function renderPollPromotionStatuses(error = false) {
 function render() {
   renderPollPromotionStatuses();
   const target = root(); if (!target) return;
-  const scoped = contents.filter(item => item.issueId === target.dataset.issueId && item.status !== 'rejected');
+  const scoped = contents.filter(item => normalizePromoIssueId(item.issueId) === normalizePromoIssueId(target.dataset.issueId) && item.status !== 'rejected');
   const counts = scoped.reduce((acc, item) => (acc[item.status] = (acc[item.status] || 0) + 1, acc), {});
   const pageInfo = contentPageInfo;
   const pageCount = pageInfo?.total == null ? null : Math.max(1, Math.ceil(pageInfo.total / pageInfo.pageSize));

@@ -508,7 +508,7 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 });
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
-  assert.match(indexHtml, /content-automation\.js\?v=promo-progress-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=promo-ids-20261215/);
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
   assert.match(indexHtml, /app\.js\?v=promo-progress-20261215/);
 });
@@ -1037,4 +1037,14 @@ test('community history preserves status and never invents comment or interest c
   assert.match(app, /mapped\.comments = null/);
   assert.match(app, /async function loadOlderAdminCommunity\(key\)/);
   assert.match(app, /async function loadAdminTalkComments\(id\)/);
+});
+
+
+test('promotion issue IDs match both UI and database formats', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'content-automation.js'), 'utf8');
+  const declaration = source.match(/function normalizePromoIssueId\(value\) \{[^\n]+/)[0];
+  const normalize = require('node:vm').runInNewContext('(' + declaration + ')');
+  const id = '57e14ac9-7391-4af5-9ffb-870defb6ef5f';
+  assert.equal(normalize('topic-' + id), normalize(id));
+  assert.notEqual(normalize('topic-' + id), normalize('another-id'));
 });
