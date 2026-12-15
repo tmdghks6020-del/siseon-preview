@@ -1235,7 +1235,7 @@ async function refreshAdminOperations() {
   adminOperations.announcements=notices.map(x=>({id:x.id,category:x.category,title:x.title,summary:x.summary,body:x.body,published:x.published,pinned:x.pinned,createdAt:x.created_at,updatedAt:x.updated_at}));
   adminOperations.openTalkPosts=talk.map(x=>({id:x.id,category:x.category,title:x.title,body:x.body,author:x.author_nickname,memberRef:x.author_id,status:({published:'공개',hidden:'숨김',removed:'삭제됨'})[x.status],createdAt:x.created_at,comments:[]}));
   adminOperations.topicSuggestions=suggestions.map(x=>({id:x.id,category:x.category,title:x.title,rationale:x.rationale,forText:x.for_text,againstText:x.against_text,sender:x.author_nickname || '참여자',memberRef:x.author_id,interestCount:suggestionMemberCountsAvailable?(suggestionMemberCounts.get(x.id)||0):null,status:x.status==='pending'?(x.qualified_at?'후보 등록됨':'반응 모집 중'):x.status==='approved'?'투표 등록됨':x.status==='rejected'?(x.review_note==='기간 만료 · 목표 미달'?x.review_note:'반려'):x.status==='withdrawn'?'철회':x.status,createdAt:x.created_at,reviewNote:x.review_note,qualifiedAt:x.qualified_at,candidateId:x.candidate_id}));
-  adminDiscussionPosts=posts.map(x=>({id:x.id,issueId:`topic-${x.topic_id}`,stance:x.stance,kind:x.kind,title:x.title,content:x.body,author:x.author_nickname,createdAt:x.created_at,status:x.status==='published'?'공개':x.status==='hidden'?'숨김':'삭제됨'}));
+  adminDiscussionPosts=posts.map(x=>({id:x.id,issueId:`topic-${x.topic_id}`,stance:x.stance,kind:x.kind,title:x.title,content:x.body,author:x.author_nickname,createdAt:x.created_at,status:({published:'공개',hidden:'숨김',removed:'삭제됨'})[x.status]||'상태 확인 불가'}));
   const talkCommentsResult=await paged(()=>memberAuth.from('open_talk_comments').select('id,post_id,author_nickname,body,created_at').order('created_at'),10000);
   const {data:talkComments,error:talkCommentsError}=talkCommentsResult;
   const loadedTalkComments=window.SISEON_ADMIN_OPERATIONS.normalizeAdminComments({data:talkComments,error:talkCommentsError});
@@ -2960,12 +2960,13 @@ function renderAdminPage(page = currentAdminPage) {
     const discussionView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(submittedPosts, { query: adminListViews['discussion-management'].query, fields: ['issueTitle', 'title', 'content', 'author', 'stance', 'kind', 'status'], page: adminListViews['discussion-management'].page, pageSize: adminListPageSize });
     adminListViews['discussion-management'].page = discussionView.page;
     content.innerHTML = `${header('DISCUSSION REVIEW', '이슈 토론 글', '이용자가 작성한 찬반 글·질문·자료·정정 요청을 확인하고 게시 상태를 관리합니다.')}<div class="moderation-guidance"><strong>검토 기준</strong><span>주장 비판은 허용하고 인격 공격·혐오·개인정보 노출은 제한합니다. 신고 여부와 별개로 조치 사유를 기록하고, 숨긴 글은 검토 후 복구할 수 있습니다.</span></div>${adminListSearchMarkup('discussion-management', discussionView, '이슈 토론 글', '안건·제목·본문·작성자 검색')}<div class="topic-admin-list">${discussionView.rows.map((item) => {
-      const hidden = adminOperations.hiddenDiscussionPosts.includes(item.id) || adminOperations.reports.some((report) => report.issueId === item.issueId && report.postId === item.id && report.postStatus !== '공개');
+      const visibilityAction = window.SISEON_ADMIN_OPERATIONS.adminPostVisibilityAction(item.status);
+      const hidden = visibilityAction === 'restore';
       const pendingReport = adminOperations.reports.some((report) => report.issueId === item.issueId && report.postId === item.id && ['미검토', '검토 중'].includes(report.status));
       const kind = ({ opinion: '입장 글', question: '질문', source: '자료', correction: '정정 요청' })[item.kind || 'opinion'];
       const action = pendingReport
         ? '<button data-admin-page="reports">신고 검토로 이동</button>'
-        : `<button data-discussion-action="${hidden ? 'restore' : 'hide'}" data-issue-id="${escapeAdminHtml(item.issueId)}" data-id="${escapeAdminHtml(item.id)}">${hidden ? '게시글 복구' : '게시글 숨김'}</button>`;
+        : visibilityAction ? `<button data-discussion-action="${visibilityAction}" data-issue-id="${escapeAdminHtml(item.issueId)}" data-id="${escapeAdminHtml(item.id)}">${hidden ? '게시글 복구' : '게시글 숨김'}</button>` : '<span>게시글 상태 확인 필요</span>';
       return `<article class="topic-admin-card"><div class="topic-admin-top"><span class="announcement-category">${escapeAdminHtml(kind)}</span><span class="admin-status ${hidden ? 'status-warn' : 'status-good'}">${hidden ? '숨김' : '공개'}</span></div><small>${escapeAdminHtml(item.issueTitle)} · ${escapeAdminHtml(item.stance)} · ${escapeAdminHtml(item.author || '참여자')} · ${new Date(item.createdAt || Date.now()).toLocaleString('ko-KR')}</small><h2>${escapeAdminHtml(item.title)}</h2><p>${escapeAdminHtml(item.content)}</p><div class="row-actions">${action}</div></article>`;
     }).join('') || '<div class="community-empty">조건에 맞는 이슈 토론 글이 없습니다.</div>'}</div>`;
   } else if (page === 'open-talk') {
@@ -3176,6 +3177,8 @@ async function handleAdminAction(action, id) {
         if (openTalkPost && action === 'delete-post') openTalkPost.status = '삭제됨';
         if (openTalkPost && action === 'restore-post') openTalkPost.status = '공개';
       } else if (report.postId) {
+        const discussionPost = adminDiscussionPosts.find(item => item.id === report.postId);
+        if (discussionPost) discussionPost.status = postStatusLabel;
         adminOperations.hiddenDiscussionPosts = adminOperations.hiddenDiscussionPosts.filter((postId) => postId !== report.postId);
         if (action === 'hide-post' || action === 'delete-post') adminOperations.hiddenDiscussionPosts.push(report.postId);
       }

@@ -187,7 +187,13 @@
     return `${safe}…`;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows };
+  function adminPostVisibilityAction(status) {
+    if (status === '공개') return 'hide';
+    if (status === '숨김' || status === '삭제됨') return 'restore';
+    return null;
+  }
+
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
