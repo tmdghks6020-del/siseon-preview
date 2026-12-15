@@ -23,11 +23,11 @@ test('social cards reuse topic images without generating new backgrounds',async(
   };
   const run=vm.runInNewContext('({'+automation.slice(start,end)+'})',context).generateForPoll;
   const urls=['a','b','c','d','e'];
-  await run({cardImages:urls},['facebook','instagram']);
+  await run({cardImages:urls,cardCount:5},['facebook','instagram']);
   assert.equal(calls.filter(c=>c.action==='promo-background').length,0);
   const saved=calls.filter(c=>c.action==='save-poll-share-card');
-  assert.deepEqual(Array.from(saved[0].body.images),['a','b','c']);
-  assert.deepEqual(Array.from(saved[1].body.images),['c','d','e']);
+  assert.deepEqual(Array.from(saved[0].body.images),['a','b','c','d','e']);
+  assert.deepEqual(Array.from(saved[1].body.images),['a','b','c','d','e']);
 });
 
 test('topic assets are stored on pending candidates and published through a limited mapping',()=>{
