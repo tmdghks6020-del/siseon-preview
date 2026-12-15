@@ -1,0 +1,33 @@
+name: Check Admin SQL
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/migrations/**'
+      - 'tests/sql-fixture/**'
+      - '.github/workflows/check-admin-sql.yml'
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'tests/sql-fixture/**'
+      - '.github/workflows/check-admin-sql.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tests/sql-fixture/package-lock.json
+      - name: Install isolated PostgreSQL fixture
+        run: npm ci --prefix tests/sql-fixture
+      - name: Test admin SQL against isolated database
+        run: node --test tests/sql-fixture/*.test.cjs
