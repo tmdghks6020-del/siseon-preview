@@ -3614,6 +3614,12 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
       }).join('');
       const dialog = document.createElement('dialog'); dialog.className = 'promo-compose-dialog';
       dialog.innerHTML = `<form method="dialog" class="promo-dialog-close"><button aria-label="닫기">×</button></form><h2>${naverOnly ? '네이버 블로그 초안 만들기' : '투표 홍보 콘텐츠 만들기'}</h2><p>${escapeAdminHtml(issue.title)}</p><form id="pollPromoForm">${naverOnly ? '<p class="admin-footnote">글과 사진 세 장을 생성합니다. 네이버 블로그 편집기에 본문을 붙여넣고 사진을 표시된 위치에 추가해 직접 발행하세요.</p>' : `<span class="section-kicker">게시할 채널</span><div class="promo-platform-list">${options}</div><p class="admin-footnote">선택한 채널별 초안을 생성해 검토 대기 상태로 저장합니다.</p>`}<div class="promo-dialog-actions"><button type="button" class="table-action" data-promo-cancel>취소</button><button class="primary-button" type="submit">초안 생성 및 검토</button></div></form>`;
+      const progressPanel = document.createElement('div');
+      progressPanel.className = 'promo-generation-progress';
+      progressPanel.hidden = true;
+      progressPanel.setAttribute('role', 'status');
+      progressPanel.setAttribute('aria-live', 'polite');
+      dialog.querySelector('.promo-dialog-actions').before(progressPanel);
       document.body.append(dialog); dialog.showModal();
       dialog.addEventListener('close', () => dialog.remove());
       dialog.querySelector('[data-promo-cancel]')?.addEventListener('click', () => dialog.close());
@@ -3622,16 +3628,39 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
         const selected = naverOnly ? ['naver_blog'] : new FormData(submitEvent.currentTarget).getAll('platform');
         if (!selected.length) { window.alert('게시할 채널을 하나 이상 선택해 주세요.'); return; }
         const submit = submitEvent.submitter; submit.disabled = true; submit.textContent = '초안을 만들고 있습니다…';
+        progressPanel.hidden = false;
+        progressPanel.replaceChildren();
+        const progressRows = new Map();
+        const providerLabels = {gemini:'Gemini',groq:'Groq',cloudflare:'Cloudflare',openrouter:'OpenRouter',openai:'OpenAI',exaone:'EXAONE'};
+        const showProgress = (event) => {
+          let row = progressRows.get(event.provider);
+          if (!row) {
+            row = document.createElement('p');
+            progressRows.set(event.provider, row);
+            progressPanel.append(row);
+          }
+          const label = providerLabels[event.provider] || event.provider;
+          const states = {started:'생성 중…',failed:'실패',skipped:'건너뜀',succeeded:'생성 완료'};
+          row.textContent = label + ' · ' + (states[event.status] || '상태 확인 중') +
+            (event.reason ? ' (' + event.reason + ')' : '');
+          row.dataset.state = event.status;
+        };
+        progressPanel.textContent = '서버 요청을 준비하고 있습니다…';
+        let receivedProgress = false;
+        const onProgress = event => {
+          if (!receivedProgress) { progressPanel.replaceChildren(); receivedProgress = true; }
+          showProgress(event);
+        };
         const facts = (issue.facts || []).map((fact) => `• ${fact}`).join('\n');
         const forView = (issue.forArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         const againstView = (issue.againstArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         try {
-          const result = await automation.generateForPoll({ issueId, title: issue.title, cardImages:issue.cardImages || [], summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; });
+          const result = await automation.generateForPoll({ issueId, title: issue.title, cardImages:issue.cardImages || [], summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; }, onProgress);
           if (result.imageErrors?.length) window.alert('글 초안은 저장했습니다. 이미지는 홍보 관리에서 다시 생성할 수 있습니다.\n' + result.imageErrors.join('\n'));
           dialog.close();
           if (history.state?.promoIssueId !== issueId) pushAppRoute('admin', {adminPage:'content-automation', promoIssueId:issueId});
           renderAdminPage('content-automation');
-        } catch (error) { window.alert(error.message || '콘텐츠 초안을 만들지 못했습니다.'); submit.disabled = false; submit.textContent = '초안 생성 및 검토'; }
+        } catch (error) { const message = document.createElement('p'); message.dataset.state = 'failed'; message.textContent = error.message || '콘텐츠 초안을 만들지 못했습니다.'; progressPanel.append(message); submit.disabled = false; submit.textContent = '초안 생성 및 검토'; }
       });
     }).catch((error) => window.alert(`연결 상태를 확인하지 못했습니다: ${error.message}`)).finally(() => { pollPromoButton.disabled = false; });
     return;

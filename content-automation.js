@@ -33,6 +33,46 @@ async function call(action, data = {}) {
   if (result?.error) throw new Error(result.error);
   return result;
 }
+async function generateWithProgress(data, onProgress) {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError || !sessionData.session?.access_token) throw new Error('운영자 로그인이 필요합니다.');
+  const config = window.SISEON_SUPABASE_CONFIG;
+  const response = await fetch(config.url + '/functions/v1/content-admin', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', apikey: config.publishableKey,
+      authorization: 'Bearer ' + sessionData.session.access_token },
+    body: JSON.stringify({ ...data, action: 'generate', progress: true })
+  });
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    throw new Error(details.error || '초안 요청에 실패했습니다. (HTTP ' + response.status + ')');
+  }
+  if (!response.body || !response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    throw new Error('진행 상태를 받지 못했습니다. 중복 생성을 피하려면 목록을 먼저 확인해 주세요.');
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '', result;
+  function receive(line) {
+    if (!line.trim()) return;
+    const event = JSON.parse(line);
+    if (event.type === 'attempt') onProgress?.(event);
+    else if (event.type === 'result') result = event.result;
+    else if (event.type === 'error') throw new Error(event.message || '초안 생성에 실패했습니다.');
+  }
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      buffer += decoder.decode(chunk.value, { stream: !chunk.done });
+      const lines = buffer.split('\n'); buffer = lines.pop();
+      lines.forEach(receive);
+      if (chunk.done) break;
+    }
+    receive(buffer);
+  } finally { reader.releaseLock(); }
+  if (!result) throw new Error('응답 연결이 종료되었습니다. 중복 생성을 피하려면 초안 목록을 먼저 확인해 주세요.');
+  return result;
+}
 function platformContentShape(item) { return item.content || {}; }
 const promoStatus = {review_required:'검토 대기', approved:'승인 완료', rejected:'반려', queued:'발행 예약', publishing:'발행 중', published:'발행 완료', failed:'발행 실패'};
 function renderPollPromotionStatuses(error = false) {
@@ -345,9 +385,11 @@ async function init() {
       renderApiSettings,
       getIntegrations,
       async loadContents() { return loadContents(); },
-      async generateForPoll(issue, selectedPlatforms, onImages) {
+      async generateForPoll(issue, selectedPlatforms, onImages, onProgress) {
         if (!isAdmin) throw new Error('운영자 로그인이 필요합니다.');
-        const result = await call('generate', { ...issue, platforms: selectedPlatforms });
+        const result = onProgress
+          ? await generateWithProgress({ ...issue, platforms: selectedPlatforms }, onProgress)
+          : await call('generate', { ...issue, platforms: selectedPlatforms });
         const drafts = (result.drafts || []).filter(draft => ['facebook','instagram'].includes(draft.platform));
         const imageErrors = [];
         const backgrounds = [];
