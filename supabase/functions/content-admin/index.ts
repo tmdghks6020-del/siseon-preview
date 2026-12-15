@@ -4,6 +4,7 @@ function readImageKeywords(value: unknown): string[] {
 }
 
 import { discoveryQueries, needsHumanReview, topicModes, validateVoteOptions } from '../_shared/topic-discovery.ts';
+import { normalizeTopicCandidates } from '../_shared/topic-candidate-validation.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { TOPIC_GUIDELINES, TOPIC_GUIDELINES_VERSION } from '../_shared/topic-guidelines.ts';
 import { AI_ORDER, DEFAULT_MODELS, integrationFailureMessage, requestAi, routeAi, type AiUsageTask, type Provider } from '../_shared/ai-router.ts';
@@ -788,16 +789,13 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
 
 다음 형식의 JSON 객체만 반환한다. candidates는 1개 이상 5개 이하다:
 {"candidates":[{"category":"분야","title":"짧고 구체적인 토론 질문형 제목","intro":"쟁점 배경을 1~2문장으로 소개하고, 다음 문장에서 토론할 질문을 분명히 적는다.","trendingReason":"생성 시점 주요 기사와 연결된 주목 근거","isHypothetical":false,"editorialReview":"흥미·생활 관련성·의견이 갈리는 이유·불확실성·제목 편향 검토","facts":["확인된 사실 1","확인된 사실 2"],"forText":"- 찬성 논거 하나를 설명한다.\n- 다른 찬성 논거를 설명한다.","againstText":"- 반대 논거 하나를 설명한다.\n- 다른 반대 논거를 설명한다.","imageKeywords":["피사체 1","피사체 2"],"voteOptions":["구체적인 행동 A","구체적인 행동 B","상황에 따라 다르다"],"headlineRefs":[1,2],"primarySources":[{"title":"자료 제목","publisher":"기관·저널","url":"입력 자료나 실제 검색 인용에서 확인한 HTTPS URL","supports":"확인할 사실 또는 논거"}]}]}`;
-  const generation = await runAi({prompt, taskName:'topic_generation', instructions: `${TOPIC_GUIDELINES}\n추가 반환 항목: 각 candidates 항목에 isHypothetical(boolean), editorialReview(string)를 반드시 포함한다.`,search:mode === 'news' || mode === 'material',maxTokens:10000,logEmptyResponse:true}, (value:any)=>{
-    if(!Array.isArray(value.candidates) || (mode !== 'news' && value.candidates.length<1) || value.candidates.length>5) throw new Error('후보 개수 오류');
-    for(const item of value.candidates) {
-      if (!Array.isArray(item.voteOptions)) throw new Error('AI 후보의 선택지를 배열로 생성하지 못했습니다.');
-      const options = validateVoteOptions(item.voteOptions);
-      if (options.length > 5) throw new Error('AI 후보의 선택지는 2~5개여야 합니다.');
-      item.voteOptions = options;
-      if(!item.title || !item.forText || !item.againstText || !item.editorialReview || !Array.isArray(item.facts) || item.facts.length<2) throw new Error('필수 항목 누락');
-    }
+  let rejectedCandidates:string[] = [];
+  const generation = await runAi({prompt, taskName:'topic_generation', instructions: `${TOPIC_GUIDELINES}\n추가 반환 항목: 각 candidates 항목에 isHypothetical(boolean), editorialReview(string)를 포함한다. 각 후보마다 title, intro, facts 2~3개, forText, againstText, voteOptions, headlineRefs를 빠짐없이 작성한다. 출력이 길면 후보 수를 줄이고 필드를 생략하지 않는다.`,search:mode === 'news' || mode === 'material',maxTokens:10000,timeoutMs:45000,logEmptyResponse:true}, (value:any)=>{
+    const normalized = normalizeTopicCandidates(value,{mode,selectedField,sourceCount:headlineBrief.length});
+    value.candidates = normalized.candidates;
+    rejectedCandidates = normalized.rejected;
   }, HYDROGEN_PRODUCTION_ENABLED && publicNewsOnly ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER);
+  if (rejectedCandidates.length) discoveryWarnings.push(...rejectedCandidates.map(reason=>reason+' · 검토 후보에서 제외'));
   const {parsed,citations}=generation;
   if (publicNewsOnly) {
     const normalizeTitle = (title: unknown) => clean(title,240).replace(/\s+/g,'').toLowerCase();
