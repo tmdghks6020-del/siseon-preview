@@ -249,17 +249,22 @@ test('admin count badges update their accessible label with the rendered count',
   assert.equal(badge.textContent, '12');
   assert.equal(attributes.get('aria-label'), '12건');
   assert.doesNotThrow(() => setAdminBadgeCount(null, 0));
-  assert.equal((app.match(/setAdminBadgeCount\(/g) || []).length, 7);
+  setAdminBadgeCount(badge, null);
+  assert.equal(badge.textContent, '—');
+  assert.equal(attributes.get('aria-label'), '개수 확인 불가');
+  assert.match(app, /function updateAdminQueueBadges\(\)/);
 });
 
 test('answered support requests are excluded from pending badges and dashboard counts', () => {
   const render = app.slice(app.indexOf('function renderAdminPage('));
-  assert.equal(render.match(/countOutstandingSupport\(adminOperations\.(?:inquiries|partnerships)\)/g)?.length, 4);
+  assert.match(render, /updateAdminQueueBadges\(\)/);
+  assert.match(render, /const unanswered = adminQueueCounts\.inquiries/);
+  assert.match(render, /const openPartners = adminQueueCounts\.partnerships/);
   assert.equal(countOutstandingSupport([{ status: '답변 완료' }, { status: '완료' }, { status: '미답변' }, { status: '답변 상태 확인' }]), 2);
   assert.equal(countOutstandingSupport([]), 0);
   assert.match(adminOperationsSource, /function countOutstandingSupport\(rows\)/);
-  assert.match(indexHtml, /app\.js\?v=post-visibility-20261215/);
-  assert.match(indexHtml, /admin-operations\.js\?v=post-visibility-20261215/);
+  assert.match(indexHtml, /app\.js\?v=queue-counts-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=queue-counts-20261215/);
 });
 
 test('archive pages use a stable bounded server cursor and retain unique rows', () => {
@@ -485,8 +490,8 @@ test('poll summary keeps decimal percentages intact and ends with a visible elli
 
 test('home poll cards call the shared poll-summary helper instead of the operations data object', () => {  assert.match(app, /window\.SISEON_ADMIN_OPERATIONS\.summarizePollIntro\(issue\.intro\)/);  assert.doesNotMatch(app, /adminOperations\.summarizePollIntro\(issue\.intro\)/);});test('admin script changes use fresh browser cache keys', () => {
   assert.match(indexHtml, /content-automation\.js\?v=content-pagination-manual-photo-search-20261214/);
-  assert.match(indexHtml, /admin-operations\.js\?v=post-visibility-20261215/);
-  assert.match(indexHtml, /app\.js\?v=post-visibility-20261215/);
+  assert.match(indexHtml, /admin-operations\.js\?v=queue-counts-20261215/);
+  assert.match(indexHtml, /app\.js\?v=queue-counts-20261215/);
 });
 
 test('admin inbox and proposal writes request a saved row before local commit', () => {
@@ -641,7 +646,7 @@ test('AI review candidates support paged search without replacing unsaved editor
   assert.match(review, /검증 가능한 출처 링크가 없습니다/);
   assert.ok(app.includes("document.querySelector('#reviewQueueSearch').addEventListener('input'"));
   assert.match(app, /data-review-queue-page/);
-  assert.match(indexHtml, /app\.js\?v=post-visibility-20261215/);
+  assert.match(indexHtml, /app\.js\?v=queue-counts-20261215/);
   assert.match(indexHtml, /styles\.css\?v=admin-review-sources-20261214/);
 });
 
@@ -893,7 +898,7 @@ test('seven-day member suspensions have an exact expiry across database gates an
 
 test('warning clears the suspension expiry through the atomic moderation RPC and cache key advances', () => {
   assert.match(memberModerationMigration, /when 'warn-member' then[\s\S]*?next_status := 'warned';[\s\S]*?next_suspended_until := null;/);
-  assert.match(indexHtml, /app\.js\?v=post-visibility-20261215/);
+  assert.match(indexHtml, /app\.js\?v=queue-counts-20261215/);
 });
 
 test('late public community refresh cannot overwrite admin lists after admin verification', async () => {
@@ -969,4 +974,21 @@ test('post moderation uses the stored visibility even when there is no report', 
   assert.equal(adminPostVisibilityAction('상태 확인 불가'), null);
   assert.match(app, /adminPostVisibilityAction\(item\.status\)/);
   assert.match(app, /if \(discussionPost\) discussionPost\.status = postStatusLabel/);
+});
+
+test('admin queue counts use exact server counts and preserve failed counts as unknown', async () => {
+  const { loadAdminQueueCounts } = require('../admin-operations.js');
+  const calls = [];
+  const client = { from(table) {
+    const query = {};
+    for (const method of ['select','eq','or','not']) query[method] = (...args) => { calls.push([table,method,...args]); return query; };
+    query.then = (resolve, reject) => Promise.resolve(table === 'user_reports' ? { error: true } : { count: 1201, error: null }).then(resolve, reject);
+    return query;
+  } };
+  const counts = await loadAdminQueueCounts(client);
+  assert.equal(counts.reports, null);
+  assert.equal(counts.inquiries, 1201);
+  assert.equal(counts.talk, 1201);
+  assert.equal(calls.filter(x => x[1] === 'select' && x[3]?.head && x[3]?.count === 'exact').length, 5);
+  assert.ok(calls.some(x => x[0] === 'topic_suggestions' && x[1] === 'not' && x[2] === 'qualified_at'));
 });

@@ -1128,6 +1128,28 @@ document.querySelector('#announcementDetailView').addEventListener('click', (eve
 
 function saveAdminOperations() {
   // Operational records are now persisted by their typed Supabase table at the point of each action.
+  void refreshAdminQueueCounts();
+}
+
+let adminQueueCounts = { reports: null, inquiries: null, partnerships: null, suggestions: null, talk: null };
+let adminQueueCountVersion = 0;
+async function refreshAdminQueueCounts() {
+  if (!isVerifiedAdmin || !memberAuth) return;
+  const version = ++adminQueueCountVersion;
+  const counts = await window.SISEON_ADMIN_OPERATIONS.loadAdminQueueCounts(memberAuth);
+  if (!isVerifiedAdmin || version !== adminQueueCountVersion) return;
+  adminQueueCounts = counts;
+  updateAdminQueueBadges();
+  if (currentAdminPage === 'overview') renderAdminPage('overview');
+}
+
+function updateAdminQueueBadges() {
+  const set = window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount;
+  set(document.querySelector('[data-admin-page="reports"] .nav-alert'), adminQueueCounts.reports);
+  set(document.querySelector('[data-admin-page="inquiries"] b'), adminQueueCounts.inquiries);
+  set(document.querySelector('[data-admin-page="partnerships"] b'), adminQueueCounts.partnerships);
+  set(document.querySelector('#navTopicSuggestionCount'), adminQueueCounts.suggestions);
+  set(document.querySelector('#navOpenTalkCount'), adminQueueCounts.talk);
 }
 
 async function logAdminAction(action, target, reason = '') {
@@ -1250,6 +1272,7 @@ async function refreshAdminOperations() {
     ...contentAudit.map(x=>({action:x.action,target:x.details?.title || x.content_id || '콘텐츠',reason:x.details?.note || '',at:x.created_at,operator:x.actor?'운영 관리자':'자동 작업'}))
   ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,2000);
   adminOperations.loadError=null;
+  await refreshAdminQueueCounts();
   invalidateMemberPage();
 }
 
@@ -2850,16 +2873,7 @@ function renderAdminPage(page = currentAdminPage) {
   const pollNavCount = document.querySelector('#navPollCount');
   window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(pollNavCount, activeIssueIds.length);
   window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(document.querySelector('#navPendingCount'), editorialState.pending.length);
-  const reportNav = document.querySelector('[data-admin-page="reports"] .nav-alert');
-  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(reportNav, adminOperations.reports.filter((item) => item.status === '미검토').length);
-  const inquiryNav = document.querySelector('[data-admin-page="inquiries"] b');
-  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(inquiryNav, window.SISEON_ADMIN_OPERATIONS.countOutstandingSupport(adminOperations.inquiries));
-  const partnerNav = document.querySelector('[data-admin-page="partnerships"] b');
-  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(partnerNav, window.SISEON_ADMIN_OPERATIONS.countOutstandingSupport(adminOperations.partnerships));
-  const topicNav = document.querySelector('#navTopicSuggestionCount');
-  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(topicNav, adminOperations.topicSuggestions.filter((item) => item.status === '후보 등록됨').length);
-  const talkNav = document.querySelector('#navOpenTalkCount');
-  window.SISEON_ADMIN_OPERATIONS.setAdminBadgeCount(talkNav, adminOperations.openTalkPosts.filter((item) => item.status === '공개').length);
+  updateAdminQueueBadges();
   const content = document.querySelector('#adminPageContent');
   if (adminOperations.loadError) {
     document.querySelectorAll('.admin-nav .nav-alert,.admin-nav b').forEach((badge)=>{badge.textContent='!';badge.setAttribute('aria-label','목록을 불러오지 못했습니다');});
@@ -2889,10 +2903,10 @@ function renderAdminPage(page = currentAdminPage) {
     window.SISEON_CONTENT_AUTOMATION?.renderApiSettings();
     return;
   } else if (page === 'overview') {
-    const openReports = adminOperations.reports.filter((item) => item.status === '미검토').length;
-    const unanswered = window.SISEON_ADMIN_OPERATIONS.countOutstandingSupport(adminOperations.inquiries);
-    const openPartners = window.SISEON_ADMIN_OPERATIONS.countOutstandingSupport(adminOperations.partnerships);
-    content.innerHTML = `${header('OPERATIONS OVERVIEW', '운영 대시보드', '오늘의 커뮤니티 현황과 우선 처리할 업무를 확인하세요.', '<span class="today-date">Supabase 운영 데이터</span>')}<div class="overview-metrics"><button class="overview-metric" data-admin-page="members"><span>총 회원수</span><strong>${memberTotalCount.toLocaleString('ko-KR')}<small>명</small></strong><em>인증 회원 프로필 집계</em><i>회원 관리 →</i></button><button class="overview-metric" data-admin-page="polls"><span>진행 중인 투표</span><strong>${activeIssueIds.length}<small>건</small></strong><em>30일 운영 · 승인 시 30개 유지</em><i>투표 관리 →</i></button><button class="overview-metric attention" data-admin-page="reviews"><span>검토할 AI 안건</span><strong>${editorialState.pending.length}<small>건</small></strong><em>관리자 승인 전에는 공개되지 않음</em><i>안건 검토 →</i></button><button class="overview-metric" data-admin-page="inquiries"><span>회원 문의 접수</span><strong>${adminOperations.inquiries.length}<small>건</small></strong><em>미답변 ${unanswered}건</em><i>문의 확인 →</i></button><button class="overview-metric" data-admin-page="partnerships"><span>제휴 문의 접수</span><strong>${adminOperations.partnerships.length}<small>건</small></strong><em>미완료 ${openPartners}건</em><i>제휴 검토 →</i></button><button class="overview-metric attention" data-admin-page="reports"><span>미검토 신고</span><strong>${openReports}<small>건</small></strong><em>모욕·혐오 표현 신고 포함</em><i>신고 처리 →</i></button></div><section class="admin-card" data-today-traffic style="margin-top:14px"><div class="admin-card-heading"><h2>오늘 방문자</h2><strong data-visit-total>—</strong></div><p class="admin-footnote">한국 시간 기준 · 익명 브라우저 식별자 기반 추정치입니다. 저장값 초기화나 자동화 호출로 실제 사람 수와 다를 수 있습니다.</p><h3>유입 경로</h3><div class="activity-list" data-visit-paths aria-live="polite">방문 통계를 불러오는 중입니다.</div></section><div class="overview-columns"><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">NEEDS ATTENTION</span><h2>먼저 확인할 업무</h2></div></div><button class="priority-link" data-admin-page="reviews"><span class="priority-mark">✦</span><span><strong>AI 추천 안건 검토</strong><small>${editorialState.pending.length}건 · 출처와 양측 관점을 확인하고 승인</small></span><b>→</b></button><button class="priority-link" data-admin-page="reports"><span class="priority-mark danger">⚑</span><span><strong>회원 신고 검토</strong><small>${openReports}건 · 모욕·혐오·도배 신고 대기</small></span><b>→</b></button><button class="priority-link" data-admin-page="inquiries"><span class="priority-mark">✉</span><span><strong>미답변 문의</strong><small>${unanswered}건 · 접수 순으로 확인</small></span><b>→</b></button><button class="priority-link" data-admin-page="partnerships"><span class="priority-mark">◇</span><span><strong>제휴 문의 확인</strong><small>${openPartners}건 · 협력 제안 검토</small></span><b>→</b></button></section><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">RECENT ACTIVITY</span><h2>최근 운영 기록</h2></div><button data-admin-page="audit">전체 보기 →</button></div><div class="activity-list">${auditRows(latestAudit)}</div></section></div>`;
+    const openReports = adminQueueCounts.reports ?? '—';
+    const unanswered = adminQueueCounts.inquiries ?? '—';
+    const openPartners = adminQueueCounts.partnerships ?? '—';
+    content.innerHTML = `${header('OPERATIONS OVERVIEW', '운영 대시보드', '오늘의 커뮤니티 현황과 우선 처리할 업무를 확인하세요.', '<span class="today-date">Supabase 운영 데이터</span>')}<div class="overview-metrics"><button class="overview-metric" data-admin-page="members"><span>총 회원수</span><strong>${memberTotalCount.toLocaleString('ko-KR')}<small>명</small></strong><em>인증 회원 프로필 집계</em><i>회원 관리 →</i></button><button class="overview-metric" data-admin-page="polls"><span>진행 중인 투표</span><strong>${activeIssueIds.length}<small>건</small></strong><em>30일 운영 · 승인 시 30개 유지</em><i>투표 관리 →</i></button><button class="overview-metric attention" data-admin-page="reviews"><span>검토할 AI 안건</span><strong>${editorialState.pending.length}<small>건</small></strong><em>관리자 승인 전에는 공개되지 않음</em><i>안건 검토 →</i></button><button class="overview-metric" data-admin-page="inquiries"><span>회원 문의 접수</span><strong>${adminListViews.inquiries.totalRows ?? '—'}<small>건</small></strong><em>미답변 ${unanswered}건</em><i>문의 확인 →</i></button><button class="overview-metric" data-admin-page="partnerships"><span>제휴 문의 접수</span><strong>${adminListViews.partnerships.totalRows ?? '—'}<small>건</small></strong><em>미완료 ${openPartners}건</em><i>제휴 검토 →</i></button><button class="overview-metric attention" data-admin-page="reports"><span>미검토 신고</span><strong>${openReports}<small>건</small></strong><em>모욕·혐오 표현 신고 포함</em><i>신고 처리 →</i></button></div><section class="admin-card" data-today-traffic style="margin-top:14px"><div class="admin-card-heading"><h2>오늘 방문자</h2><strong data-visit-total>—</strong></div><p class="admin-footnote">한국 시간 기준 · 익명 브라우저 식별자 기반 추정치입니다. 저장값 초기화나 자동화 호출로 실제 사람 수와 다를 수 있습니다.</p><h3>유입 경로</h3><div class="activity-list" data-visit-paths aria-live="polite">방문 통계를 불러오는 중입니다.</div></section><div class="overview-columns"><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">NEEDS ATTENTION</span><h2>먼저 확인할 업무</h2></div></div><button class="priority-link" data-admin-page="reviews"><span class="priority-mark">✦</span><span><strong>AI 추천 안건 검토</strong><small>${editorialState.pending.length}건 · 출처와 양측 관점을 확인하고 승인</small></span><b>→</b></button><button class="priority-link" data-admin-page="reports"><span class="priority-mark danger">⚑</span><span><strong>회원 신고 검토</strong><small>${openReports}건 · 모욕·혐오·도배 신고 대기</small></span><b>→</b></button><button class="priority-link" data-admin-page="inquiries"><span class="priority-mark">✉</span><span><strong>미답변 문의</strong><small>${unanswered}건 · 접수 순으로 확인</small></span><b>→</b></button><button class="priority-link" data-admin-page="partnerships"><span class="priority-mark">◇</span><span><strong>제휴 문의 확인</strong><small>${openPartners}건 · 협력 제안 검토</small></span><b>→</b></button></section><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">RECENT ACTIVITY</span><h2>최근 운영 기록</h2></div><button data-admin-page="audit">전체 보기 →</button></div><div class="activity-list">${auditRows(latestAudit)}</div></section></div>`;
     void renderTodayTraffic(content.querySelector('[data-today-traffic]'));
   } else if (page === 'reviews') {
     document.querySelector('#adminPageContent').classList.add('hidden');

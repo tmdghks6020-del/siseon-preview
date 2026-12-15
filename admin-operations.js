@@ -40,9 +40,25 @@
 
   function setAdminBadgeCount(element, count) {
     if (!element) return;
-    const value = String(count);
+    const value = Number.isFinite(count) ? String(count) : '—';
     element.textContent = value;
-    element.setAttribute('aria-label', `${value}건`);
+    element.setAttribute('aria-label', Number.isFinite(count) ? `${value}건` : '개수 확인 불가');
+  }
+
+  async function loadAdminQueueCounts(client) {
+    const queries = {
+      reports: () => client.from('user_reports').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+      inquiries: () => client.from('user_inquiries').select('id', { count: 'exact', head: true }).eq('status', 'pending'),
+      partnerships: () => client.from('partnership_inquiries').select('id', { count: 'exact', head: true }).or('status.in.(pending,reviewing),and(status.eq.answered,replied_at.is.null)'),
+      suggestions: () => client.from('topic_suggestions').select('id', { count: 'exact', head: true }).eq('status', 'pending').not('qualified_at', 'is', null),
+      talk: () => client.from('open_talk_posts').select('id', { count: 'exact', head: true }).eq('status', 'published')
+    };
+    return Object.fromEntries(await Promise.all(Object.entries(queries).map(async ([key, build]) => {
+      try {
+        const result = await build();
+        return [key, !result.error && Number.isFinite(result.count) ? result.count : null];
+      } catch { return [key, null]; }
+    })));
   }
 
   function countOutstandingSupport(rows) {
@@ -193,7 +209,7 @@
     return null;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, loadAdminQueueCounts, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
