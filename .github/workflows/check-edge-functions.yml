@@ -1,0 +1,31 @@
+name: Check Edge Functions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'supabase/functions/**'
+      - '.github/workflows/check-edge-functions.yml'
+  pull_request:
+    paths:
+      - 'supabase/functions/**'
+      - '.github/workflows/check-edge-functions.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check deployed Edge Function entrypoints
+        run: |
+          deno check --no-lock --node-modules-dir=none \
+            supabase/functions/content-admin/index.ts \
+            supabase/functions/beta-bot-runner/index.ts \
+            supabase/functions/publish-scheduled/index.ts
