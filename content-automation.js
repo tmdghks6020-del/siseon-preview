@@ -4,6 +4,7 @@ const root = () => document.querySelector('#contentAutomationRoot');
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const platformNames = { instagram: '인스타그램', facebook: '페이스북', naver_blog: '네이버 블로그' };
 let supabase; let currentUser = null; let isAdmin = false; let contents = [];
+let adminAuthRevision = 0;
 let contentPage = 1; let contentPageInfo = null;
 function topicDraftFromRow(row) {
   return {
@@ -465,18 +466,23 @@ async function init() {
         currentUser = user;
         return;
       }
+      const revision = ++adminAuthRevision;
       currentUser = user; isAdmin = false;
+      window.dispatchEvent(new CustomEvent('siseon-admin-signed-out'));
       const updateAuthView = async () => {
+        if (revision !== adminAuthRevision) return;
         if (user) {
-          try { await call('list'); isAdmin = true; }
-          catch { isAdmin = false; }
+          let verified = false;
+          try { await call('list'); verified = true; } catch { /* 권한 확인 실패 */ }
+          if (revision !== adminAuthRevision) return;
+          isAdmin = verified;
           if (isAdmin) {
             try { await window.SISEON_TOPIC_ADMIN.list(); }
-            catch (error) { window.dispatchEvent(new CustomEvent('siseon-topic-candidates-error', { detail: { message: `AI 안건 저장소를 읽지 못했습니다. 새 데이터베이스 구조를 적용했는지 확인해 주세요. (${error.message})` } })); }
+            catch (error) { if (revision === adminAuthRevision) window.dispatchEvent(new CustomEvent('siseon-topic-candidates-error', { detail: { message: `AI 안건 저장소를 읽지 못했습니다. 새 데이터베이스 구조를 적용했는지 확인해 주세요. (${error.message})` } })); }
           }
         }
+        if (revision !== adminAuthRevision) return;
         if (isAdmin) window.dispatchEvent(new CustomEvent('siseon-admin-authenticated'));
-        else if (!user) window.dispatchEvent(new CustomEvent('siseon-admin-signed-out'));
         const operatorNote = document.querySelector('.admin-operator small');
         if (operatorNote) operatorNote.textContent = isAdmin ? 'Supabase 관리자 권한 확인 완료 · 각 메뉴의 저장 결과 확인' : user ? '운영자 권한 없음' : '로그인 필요';
         renderAuthState();
@@ -502,7 +508,7 @@ document.querySelector('#adminAccessLogin')?.addEventListener('submit', async (e
   try {
     await call('list');
     message.textContent = '';
-    window.dispatchEvent(new CustomEvent('siseon-admin-authenticated'));
+    // 관리자 화면은 인증 상태 변경 검증이 완료된 뒤 열립니다.
   } catch (authError) {
     await supabase.auth.signOut();
     message.textContent = authError.message || '이 계정에는 운영자 권한이 없습니다.';
