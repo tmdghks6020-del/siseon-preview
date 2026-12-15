@@ -1217,8 +1217,8 @@ async function refreshAdminOperations() {
     paged(()=>memberAuth.from('issue_posts').select('id,topic_id,author_id,author_nickname,stance,kind,title,body,status,created_at').order('created_at',{ascending:false}))
   ]);
   const auditQueries=await Promise.all([
-    paged(()=>memberAuth.from('admin_audit_log').select('action,target,reason,created_at').order('created_at',{ascending:false}),1000),
-    paged(()=>memberAuth.from('content_audit').select('action,content_id,actor,details,created_at').order('created_at',{ascending:false}),1000)
+    paged(()=>memberAuth.from('admin_audit_log').select('id,action,target,reason,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false}),1000),
+    paged(()=>memberAuth.from('content_audit').select('id,action,content_id,actor,details,created_at',{count:'exact'}).order('created_at',{ascending:false}).order('id',{ascending:false}),1000)
   ]);
   const failed=queries.slice(0,8).find(x=>x.error);if(failed)throw failed.error;
   adminOperations.suspensionExpirySchemaReady=suspensionExpirySchemaReady;
@@ -1268,9 +1268,19 @@ async function refreshAdminOperations() {
   const auditError=auditQueries[0].error || auditQueries[1].error;
   adminOperations.auditError=auditError ? '일부 운영 기록을 불러오지 못했습니다. 권한 또는 데이터베이스 구성을 확인해 주세요.' : null;
   adminOperations.audit=[
-    ...audit.map(x=>({action:x.action,target:x.target,reason:x.reason,at:x.created_at,operator:'운영 관리자'})),
-    ...contentAudit.map(x=>({action:x.action,target:x.details?.title || x.content_id || '콘텐츠',reason:x.details?.note || '',at:x.created_at,operator:x.actor?'운영 관리자':'자동 작업'}))
-  ].sort((a,b)=>new Date(b.at)-new Date(a.at)).slice(0,2000);
+    ...audit.map(x=>mapAdminAuditRow('admin',x)),
+    ...contentAudit.map(x=>mapAdminAuditRow('content',x))
+  ].sort((a,b)=>new Date(b.at)-new Date(a.at));
+  adminAuditSources = {
+    admin: { cursor: audit.at(-1), hasMore: Boolean(auditQueries[0].truncated) },
+    content: { cursor: contentAudit.at(-1), hasMore: Boolean(auditQueries[1].truncated) }
+  };
+  Object.assign(adminListViews.audit, {
+    loadedRows: adminOperations.audit.length,
+    totalRows: auditQueries.every(x=>Number.isFinite(x.count)) ? auditQueries[0].count+auditQueries[1].count : null,
+    hasMoreOlder: Object.values(adminAuditSources).some(x=>x.hasMore),
+    loadingOlder: false, loadOlderError: ''
+  });
   adminOperations.loadError=null;
   await refreshAdminQueueCounts();
   invalidateMemberPage();
@@ -2711,8 +2721,46 @@ const adminListViews = {
   'topic-suggestions': { query: '', page: 1 },
   'discussion-management': { query: '', page: 1 },
   'open-talk': { query: '', page: 1 },
-  audit: { query: '', page: 1 }
+  audit: { query: '', page: 1, loadedRows: 0, totalRows: null, hasMoreOlder: false, loadingOlder: false, loadOlderError: '' }
 };
+
+let adminAuditSources = {};
+
+function mapAdminAuditRow(source, row) {
+  return source === 'admin'
+    ? { id: 'admin:' + row.id, action: row.action, target: row.target, reason: row.reason, at: row.created_at, operator: '운영 관리자' }
+    : { id: 'content:' + row.id, action: row.action, target: row.details?.title || row.content_id || '콘텐츠', reason: row.details?.note || '', at: row.created_at, operator: row.actor ? '운영 관리자' : '자동 작업' };
+}
+
+async function loadOlderAdminAudit() {
+  const state = adminListViews.audit;
+  if (state.loadingOlder || !state.hasMoreOlder) return;
+  state.loadingOlder = true;
+  state.loadOlderError = '';
+  renderAdminPage(currentAdminPage);
+  const sources = adminAuditSources;
+  try {
+    const pages = await Promise.all(Object.entries(sources).filter(([,value])=>value.hasMore).map(async ([source,value]) => {
+      const page = await window.SISEON_ADMIN_OPERATIONS.loadOlderAuditSource(memberAuth, source, value.cursor);
+      return { source, ...page };
+    }));
+    if (!isVerifiedAdmin || sources !== adminAuditSources) return;
+    for (const page of pages) {
+      adminOperations.audit = window.SISEON_ADMIN_OPERATIONS.appendUniqueById(adminOperations.audit, page.rows.map(row=>mapAdminAuditRow(page.source,row)));
+      sources[page.source].cursor = page.rows.at(-1) || sources[page.source].cursor;
+      sources[page.source].hasMore = page.hasMore;
+    }
+    adminOperations.audit.sort((a,b)=>new Date(b.at)-new Date(a.at));
+    state.loadedRows = adminOperations.audit.length;
+    state.hasMoreOlder = Object.values(sources).some(x=>x.hasMore);
+    if (!state.hasMoreOlder) adminOperations.truncatedSources = (adminOperations.truncatedSources || []).filter(x=>x!=='운영 기록');
+  } catch {
+    state.loadOlderError = '이전 운영 기록을 불러오지 못했습니다. 연결과 권한을 확인해 주세요.';
+  } finally {
+    state.loadingOlder = false;
+    if (isVerifiedAdmin) renderAdminPage(currentAdminPage);
+  }
+}
 
 function adminListPaginationMarkup(key, view, label) {
   return `<nav class="admin-list-pagination" aria-label="${escapeAdminHtml(label)} 페이지 이동"><span>${view.total.toLocaleString('ko-KR')}건 · ${view.page}/${view.pageCount}페이지</span><div><button type="button" data-admin-list-page="${key}" data-page-value="${view.page - 1}" aria-label="이전 페이지" ${view.page <= 1 ? 'disabled' : ''}>이전</button><button type="button" data-admin-list-page="${key}" data-page-value="${view.page + 1}" aria-label="다음 페이지" ${view.page >= view.pageCount ? 'disabled' : ''}>다음</button></div></nav>`;
@@ -3005,7 +3053,7 @@ function renderAdminPage(page = currentAdminPage) {
     const auditView = window.SISEON_ADMIN_OPERATIONS.filterAndPaginateRows(auditEntries, { query: adminListViews.audit.query, fields: ['action', 'target', 'reason', 'operator'], page: adminListViews.audit.page, pageSize: adminListPageSize });
     adminListViews.audit.page = auditView.page;
     const auditWarnings = [adminOperations.auditWriteError, adminOperations.auditError].filter(Boolean).join(' · ');
-    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '회원·커뮤니티 기록과 안건 운영 기록을 각각 최대 1,000건, 합산 최대 2,000건 표시합니다.')}<div class="audit-filters"><span>${auditWarnings || `최근 ${auditEntries.length}건 · 최대 2,000건 표시`}</span>${adminOperations.auditWriteError ? '<button id="acknowledgeAuditWriteError" type="button">운영 기록 확인 완료</button>' : ''}<button id="exportAuditButton" ${adminOperations.auditError || adminOperations.auditWriteError ? 'disabled' : ''}>기록 내려받기</button></div>${adminListSearchMarkup('audit', auditView, '운영 기록', '작업·대상·사유 검색')}<div class="audit-list">${auditView.rows.length ? auditRows(auditView.rows) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : auditEntries.length ? '검색 결과가 없습니다.' : '운영 기록이 없습니다.'}</p>`}</div>`;
+    content.innerHTML = `${header('AUDIT LOG', '운영 기록', '회원·커뮤니티 기록과 안건 운영 기록을 최신순으로 조회합니다. 이전 기록은 추가로 불러올 수 있습니다.')}<div class="audit-filters"><span>${auditWarnings || `불러온 기록 ${auditEntries.length}건`}</span>${adminOperations.auditWriteError ? '<button id="acknowledgeAuditWriteError" type="button">운영 기록 확인 완료</button>' : ''}<button id="exportAuditButton" ${adminOperations.auditError || adminOperations.auditWriteError ? 'disabled' : ''}>불러온 기록 내려받기</button></div>${adminListSearchMarkup('audit', auditView, '운영 기록', '작업·대상·사유 검색')}<div class="audit-list">${auditView.rows.length ? auditRows(auditView.rows) : `<p class="table-empty">${adminOperations.auditError ? '운영 기록을 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.' : auditEntries.length ? '검색 결과가 없습니다.' : '운영 기록이 없습니다.'}</p>`}</div>${adminListOlderMarkup('audit', '운영 기록')}`;
   }
   if(adminOperations.truncatedSources?.length){
     const warning=document.createElement('p');
@@ -3248,7 +3296,8 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
   }
   const olderButton = event.target.closest('[data-admin-load-older]');
   if (olderButton) {
-    void loadOlderSupportRecords(olderButton.dataset.adminLoadOlder);
+    if (olderButton.dataset.adminLoadOlder === 'audit') void loadOlderAdminAudit();
+    else void loadOlderSupportRecords(olderButton.dataset.adminLoadOlder);
     return;
   }
   const listPageButton = event.target.closest('[data-admin-list-page]');

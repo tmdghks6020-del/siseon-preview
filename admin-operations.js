@@ -61,6 +61,26 @@
     })));
   }
 
+  async function loadOlderAuditSource(client, source, cursor) {
+    const tables = {
+      admin: ['admin_audit_log', 'id,action,target,reason,created_at'],
+      content: ['content_audit', 'id,action,content_id,actor,details,created_at']
+    };
+    if (!tables[source] || !Number.isSafeInteger(cursor?.id) || cursor.id < 1 ||
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/i.test(cursor?.created_at || '') ||
+        !Number.isFinite(Date.parse(cursor.created_at))) throw new Error('운영 기록 기준값을 확인할 수 없습니다.');
+    const [table, columns] = tables[source];
+    const date = cursor.created_at;
+    const result = await client.from(table).select(columns, { count: 'exact' })
+      .or(`created_at.lt.${date},and(created_at.eq.${date},id.lt.${cursor.id})`)
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1000);
+    if (result.error) throw result.error;
+    if (!Number.isFinite(result.count) || !Array.isArray(result.data) || (!result.data.length && result.count > 0)) {
+      throw new Error('운영 기록 개수를 확인할 수 없습니다.');
+    }
+    return { rows: result.data, hasMore: result.count > result.data.length };
+  }
+
   function countOutstandingSupport(rows) {
     return (Array.isArray(rows) ? rows : []).filter((item) => !['답변 완료', '완료'].includes(item?.status)).length;
   }
@@ -209,7 +229,7 @@
     return null;
   }
 
-  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, loadAdminQueueCounts, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
+  const api = { persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, loadAdminQueueCounts, loadOlderAuditSource, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);
