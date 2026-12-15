@@ -10,7 +10,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="시선 — 다른 관점이 모이는 곳" />
   <meta property="og:description" content="사회 쟁점을 여러 관점에서 살펴보고 근거와 함께 대화하는 커뮤니티, 시선." />
-  <link rel="stylesheet" href="styles.css?v=admin-review-sources-20261214" />
+  <link rel="stylesheet" href="styles.css?v=topic-cards-20261215" />
   <meta property="og:image" content="assets/siseon-share.svg" />
   <meta property="og:image:alt" content="시선 — 다른 관점이 모이는 곳" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -325,6 +325,12 @@
               <div class="admin-editor-panel"><div class="admin-section-title"><div><span class="section-kicker">REVIEW & EDIT</span><h2>검토할 안건</h2></div><span class="pending-badge" id="draftStatus">승인 대기</span></div>
                 <div id="emptyDraftState" class="empty-draft hidden">현재 승인 대기 중인 안건이 없습니다.</div>
                 <form id="editorialForm" class="editorial-form">
+                  <fieldset class="topic-source-editor" id="topicCardAssets"><legend>안건 사진과 요약</legend>
+                    <p>저장된 안건을 기준으로 사진을 생성합니다. 수정한 내용은 먼저 저장해 주세요. 첫 사진은 메인에 표시하고 전체 사진은 안건과 홍보 카드에 사용합니다.</p>
+                    <label for="topicImageCount">사진 수</label><select id="topicImageCount"><option value="3">3장</option><option value="4">4장</option><option value="5">5장</option></select>
+                    <div class="admin-actions"><button type="button" class="admin-secondary" id="topicSummaryButton">Gemini 요약 생성</button><button type="button" class="admin-secondary" id="topicImagesButton">OpenAI 사진 생성</button></div>
+                    <p id="topicAssetsStatus" role="status" aria-live="polite"></p><label for="topicCardSummary">메인 요약 <small>수정 후 안건 저장</small></label><textarea id="topicCardSummary" name="cardSummary" maxlength="160" rows="3"></textarea><div id="topicCardImages" class="topic-card-images"></div>
+                  </fieldset>
                   <label for="draftCategory">카테고리</label><input id="draftCategory" name="category" required />
                   <label for="draftTitle">나라면 어떻게 할까? <small>상황과 선택이 드러나는 질문</small></label><input id="draftTitle" name="title" maxlength="240" placeholder="예: 퇴근 후 상사 카톡, 지금 답할까 내일 답할까?" required />
                   <label for="draftImageKeywords">홍보 이미지 키워드 <small>사진에 담을 대상 최대 5개를 쉼표로 구분</small></label><input id="draftImageKeywords" name="imageKeywords" maxlength="310" placeholder="예: 라면, 통조림, 비상식량" />
@@ -524,8 +530,8 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="admin-operations.js?v=audit-csv-20261215"></script>
-  <script src="app.js?v=admin-data-revision-20261215"></script>
-  <script type="module" src="content-automation.js?v=admin-auth-revision2-20261215"></script>
+  <script src="app.js?v=topic-cards-20261215"></script>
+  <script type="module" src="content-automation.js?v=topic-cards-20261215"></script>
 <style>
 .admin-demo-notice { display: block; }
 .admin-demo-notice summary { cursor: pointer; }

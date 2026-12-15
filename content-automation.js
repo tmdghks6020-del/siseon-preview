@@ -355,12 +355,21 @@ async function init() {
         try {
           const blogs = (result.drafts || []).filter(draft => draft.platform === 'naver_blog');
           if (drafts.length || blogs.length) onImages?.();
-          for (const cardRole of drafts.length ? cardRoles : []) {
+          const reusable = Array.isArray(issue.cardImages) ? issue.cardImages.slice(0,5) : [];
+          const roles = reusable.length ? reusable.map((_,index)=>'사진 '+(index+1)) : cardRoles;
+          for (const [index,cardRole] of (drafts.length ? roles : []).entries()) {
             try {
-              const generated = await call('promo-background', {
-                issueId: issue.issueId, title: issue.title, summary: issue.summary, cardRole
-              });
-              backgrounds.push(await createImageBitmap(await (await fetch(generated.image)).blob()));
+              let source;
+              if (reusable.length) source = reusable[index % reusable.length];
+              else {
+                const generated = await call('promo-background', {
+                  issueId: issue.issueId, title: issue.title, summary: issue.summary, cardRole
+                });
+                source = generated.image;
+              }
+              const response = await fetch(source);
+              if (!response.ok) throw new Error('안건 사진을 불러오지 못했습니다.');
+              backgrounds.push(await createImageBitmap(await response.blob()));
             } catch (error) {
               backgrounds.push(null);
               imageErrors.push(cardRole + ' 배경 · ' + error.message);
@@ -369,7 +378,8 @@ async function init() {
           for (const draft of drafts) {
             try {
               await loadCardBrandMark();
-              const images = makeSocialCardSet(issue, draft, backgrounds);
+              const photos = reusable.length && draft.platform === 'instagram' ? backgrounds.slice(-3) : backgrounds.slice(0,3);
+              const images = makeSocialCardSet(issue, draft, photos);
               await call('save-poll-share-card', { id: draft.id, images });
             } catch (error) {
               imageErrors.push((platformNames[draft.platform] || draft.platform) + ': ' + error.message);
@@ -420,6 +430,7 @@ async function init() {
         return mapped;
       },
       async discover(keyword, topicField, mode) { return call('topics-discover', { keyword, topicField, mode }); },
+      async cardAssets(action, payload) { return call(action, payload); },
       async rewrite(draft) {
         const { id, title, intro, facts, voteOptions, forText, againstText } = draft;
         return call('topics-rewrite', { id, title, intro, facts, voteOptions, forText, againstText });
@@ -436,7 +447,7 @@ async function init() {
       },
       async save(draft) {
         await call('topics-save', {
-          id: draft.id, imageKeywords: draft.imageKeywords, voteOptions: draft.voteOptions, category: draft.category, title: draft.title, intro: draft.intro,
+          id: draft.id, imageKeywords: draft.imageKeywords, cardSummary: draft.cardSummary, voteOptions: draft.voteOptions, category: draft.category, title: draft.title, intro: draft.intro,
           trendingReason: draft.trendingReason, facts: draft.facts, source: draft.source,
           sourceDate: draft.sourceDate, sourceUrl: draft.sourceUrl, forText: draft.forText, againstText: draft.againstText
         });

@@ -1358,7 +1358,7 @@ let archivePageError = false;
 let publishedTopicsLoadState = 'loading';
 function mapPublishedTopic(row) {
   const id = `topic-${row.id}`;
-  return { id, aiPerspectives:row.ai_perspectives === true, voteOptions:row.vote_options || ['찬성','반대','판단 보류'], isHypothetical:row.is_hypothetical, generationMode:row.generation_mode, category: row.category, title: row.title, intro: row.intro, facts: row.facts || [], source: row.source, sourceUrl: row.source_url,
+  return { id, cardImages:topicAssetUrls(row.card_images), cardSummary:row.card_summary || '', aiPerspectives:row.ai_perspectives === true, voteOptions:row.vote_options || ['찬성','반대','판단 보류'], isHypothetical:row.is_hypothetical, generationMode:row.generation_mode, category: row.category, title: row.title, intro: row.intro, facts: row.facts || [], source: row.source, sourceUrl: row.source_url,
     forArguments: [['주요 논거', row.for_text]], againstArguments: [['주요 논거', row.against_text]], cardFor: row.for_text, cardAgainst: row.against_text,
     demoResults: [0, 0, 0], samplePosts: [], publishedAt: row.published_at || row.decided_at, archiveCursorAt: row.archived_at, expiresAt: row.expires_at, topicUuid: row.id, status: row.status, archivedAt: row.archived_at };
 }
@@ -1822,7 +1822,7 @@ function mountStoryPilot(detail, issue, options, topicUuid) {
     story.append(reading);
   }
   const cover = storyTopicCovers.get(topicUuid);
-  const slides = topicUuid === storyPilotTopicId ? [
+  const slides = issue.cardImages?.length ? issue.cardImages.map((image,index)=>({image,remote:true,alt:issue.title,headline:index === 0 ? issue.title : ''})) : topicUuid === storyPilotTopicId ? [
     { image: 'story-public-role.png', alt: '빈 회의실', headline: '공직 참여를\n제한해야 할까?' },
     { image: 'story-public-role-choices.png', alt: '책상 양쪽에 놓인 문서철', headline: '제한한다 vs\n제한 없이 유지한다' },
     { image: 'story-public-role-decision.png', alt: '비어 있는 공청회 발언대', headline: '공정성과 직업 자유,\n어떤 기준을 적용할까?' }
@@ -1837,7 +1837,7 @@ function mountStoryPilot(detail, issue, options, topicUuid) {
   let index = 0;
   const show = () => {
     const { image, alt, headline } = slides[index];
-    const src = new URL(`assets/${image}`, memberAppRootUrl).href;
+    const src = slides[index].remote ? image : new URL(`assets/${image}`, memberAppRootUrl).href;
     if (photo.src !== src) photo.src = src;
     photo.alt = alt;
     story.querySelector('.story-pilot-overlay').textContent = headline;
@@ -1891,7 +1891,7 @@ function renderIssueContent() {
     <section class="vote-card"><div class="card-eyebrow">${activeIssueIsArchived ? 'ARCHIVE RESULTS' : 'YOUR VOICE'}</div><h2>${activeIssueIsArchived ? '지난 투표 결과' : '당신의 생각은 어떤가요?'}</h2><p>${activeIssueIsArchived ? '투표가 종료된 주제의 결과와 토론 기록입니다.' : '투표하면 결과와 토론이 열립니다. 마감 전까지 선택을 한 번 바꿀 수 있어요.'}</p><div class="vote-options ${activeIssueIsArchived ? 'hidden' : ''}">${options.map((option,index)=>`<button data-vote="${escapeHtml(option)}" class="${index === 0 ? 'for' : index === 1 ? 'against' : 'hold'}"><span>${index+1}</span> ${escapeHtml(option)}</button>`).join('')}</div><div id="voteMessage" class="vote-message">${activeIssueIsArchived ? '지난 투표 결과와 토론을 보고 있습니다.' : '투표 후 결과와 토론이 열립니다.'}</div><div id="postVoteResults" class="hidden"></div></section>
     <section class="discussion hidden" id="discussionSection"><div class="discussion-title"><div class="card-eyebrow">COMMUNITY VOICES</div><h2>이 이슈의 토론</h2><p class="discussion-demo-note">입장 글과 질문·자료·정정 요청을 나누어 살펴보세요.</p></div><div class="tabs"><button class="active" data-discussion-filter="all">전체</button>${standard ? '<button data-discussion-filter="for">찬성 입장</button><button data-discussion-filter="against">반대 입장</button>' : ''}<button data-discussion-filter="question">질문 · 자료</button><button data-discussion-filter="correction">정정 요청</button></div><div id="discussionPosts" class="discussion-post-list"></div><button class="primary-button write-button" id="writeButton">의견 남기기 <span>→</span></button></section>`;
   const topicUuid = getPersistedTopicUuid(activeIssueId);
-  const hasTopicStory = Boolean(topicUuid && (topicUuid === storyPilotTopicId || storyTopicCovers.has(topicUuid)));
+  const hasTopicStory = Boolean(issue.cardImages?.length || (topicUuid && (topicUuid === storyPilotTopicId || storyTopicCovers.has(topicUuid))));
   const storyLayout = hasTopicStory && !activeIssueIsArchived;
   detail.classList.toggle('issue-story-layout', storyLayout);
   if (storyLayout) {
@@ -2075,7 +2075,7 @@ function renderHomeIssueLinks(entries) {
   list.innerHTML = rows.map(([id, issue]) => {
     const topicId = getPersistedTopicUuid(id);
     const cover = topicId === storyPilotTopicId ? ['story-public-role.png', '공직 참여 규범을 논의하는 공공 회의실'] : storyTopicCovers.get(topicId);
-    const thumbnail = cover ? `<img src="assets/${escape(homeThumbnailPath(cover[0]))}" alt="${escape(cover[1])}" width="320" height="180" loading="lazy" decoding="async">` : '<span class="home-issue-thumb" aria-hidden="true"></span>';
+    const thumbnail = issue.cardImages?.[0] ? `<img src="${escape(issue.cardImages[0])}" alt="" width="320" height="180" loading="lazy" decoding="async">` : cover ? `<img src="assets/${escape(homeThumbnailPath(cover[0]))}" alt="${escape(cover[1])}" width="320" height="180" loading="lazy" decoding="async">` : '<span class="home-issue-thumb" aria-hidden="true"></span>';
     const href = `?issue=${encodeURIComponent(id)}`;
     return `<a class="home-issue-row" href="${href}" data-select-home-issue="${escape(id)}" aria-pressed="${String(id === selectedHomeIssueId)}">${thumbnail}<span><strong>${escape(issue.title)}</strong><small>${escape(issue.category || '진행 중인 투표')} · ${escape(formatPollDeadline(issue))}</small></span><span aria-hidden="true">›</span></a>`;
   }).join('');
@@ -2095,11 +2095,12 @@ function renderHomeFeature(entry) {
  const [id,issue]=entry,topicId=getPersistedTopicUuid(id);
  const cover=topicId===storyPilotTopicId?['story-public-role.png','공공 회의실']:storyTopicCovers.get(topicId);
  title.textContent=issue.title||'오늘의 질문';kicker.textContent=`${issue.category||'오늘의 토론'} · 투표 진행 중`;
- const introText=String(issue.intro||'배경과 서로 다른 관점을 살펴보고, 내 선택을 남겨보세요.').replace(/\s+/g,' ').trim();
+ const introText=String(issue.cardSummary||issue.intro||'배경과 서로 다른 관점을 살펴보고, 내 선택을 남겨보세요.').replace(/\s+/g,' ').trim();
  summary.textContent=introText.length>180?`${introText.slice(0,177).trimEnd()}…`:introText;
  cta.href=`?issue=${encodeURIComponent(id)}`;cta.dataset.openIssue=id;cta.innerHTML='양쪽 이유 읽고 투표하기 <span aria-hidden="true">→</span>';
  const img=image.querySelector('img');
- if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='topic';setCaption(topicId==='45a96ce9-fe40-4117-940c-1533d40e0811'?'주제 이해를 돕기 위한 생성 이미지':'');}
+ if(issue.cardImages?.[0]&&img){img.src=issue.cardImages[0];img.alt=issue.title;image.dataset.topicImage='topic';setCaption('주제 이해를 돕기 위한 생성 이미지');}
+ else if(cover&&img){img.src=`assets/${cover[0]}`;img.alt=cover[1];image.dataset.topicImage='topic';setCaption(topicId==='45a96ce9-fe40-4117-940c-1533d40e0811'?'주제 이해를 돕기 위한 생성 이미지':'');}
  else{if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');}
 }
 document.querySelector('#homeFeatureCta')?.addEventListener('click',event=>{const id=event.currentTarget.dataset.openIssue;if(!id)return;event.preventDefault();openIssue(id);});
@@ -2387,6 +2388,7 @@ function currentDraftFromForm() {
   const savedMetadata = editorialState.pending.find((draft) => draft.id === activeDraftId) || {};
   return {
     ...savedMetadata,
+    cardSummary: String(values.cardSummary || '').trim(),
     imageKeywords: values.imageKeywords.split(/[,\n]/).map(value => value.trim()).filter(Boolean).slice(0, 5),
     voteOptions: [...editorialForm.querySelectorAll('[name="voteOption"]')].map(input => input.value.normalize('NFC').trim()),
     id: activeDraftId || editorialState.pending[0]?.id || `editorial-${Date.now()}`,
@@ -2510,10 +2512,71 @@ function renderReviewQueue() {
       field.value = name === 'facts' ? draft.facts.join('\n') : name === 'imageKeywords' ? (draft.imageKeywords || []).join(', ') : draft[name] || '';
     });
     renderDraftVoteOptions(draft.voteOptions);
+    renderTopicCardAssets(draft);
     updateAdminPreview();
   }
   renderEditorialHistory();
 }
+
+let topicAssetBusy = false;
+function topicAssetUrls(value) {
+  const base = window.SISEON_SUPABASE_CONFIG?.url;
+  if (!base || !Array.isArray(value)) return [];
+  const prefix = base.replace(/\/$/, '') + '/storage/v1/object/public/siseon-social-assets/topics/';
+  return value.filter(url => typeof url === 'string' && url.startsWith(prefix)).slice(0,5);
+}
+function renderTopicCardAssets(draft) {
+  const summary = document.querySelector('#topicCardSummary');
+  const images = document.querySelector('#topicCardImages');
+  if (!summary || !images) return;
+  summary.value = draft?.dataSignals?.cardSummary || '';
+  images.replaceChildren(...topicAssetUrls(draft?.dataSignals?.cardImages).map((url,index) => {
+    const image = document.createElement('img');
+    image.src = url; image.alt = index ? '안건 사진 ' + (index+1) : '메인 대표 사진';
+    image.loading = 'lazy'; return image;
+  }));
+}
+async function runTopicCardAssets(kind) {
+  if (topicAssetBusy || !isVerifiedAdmin) return;
+  const id = activeDraftId;
+  const api = window.SISEON_TOPIC_ADMIN;
+  const status = document.querySelector('#topicAssetsStatus');
+  if (!id || !api?.cardAssets) return;
+  const count = Number(document.querySelector('#topicImageCount').value);
+  const message = kind === 'images'
+    ? count + '장의 OpenAI 이미지를 생성합니다. 이미지마다 API 비용이 발생합니다. 요약이 없으면 Gemini 요약도 생성합니다. 기존 사진을 교체할까요?'
+    : 'Gemini로 저장된 안건의 요약을 생성할까요? 계정 요금제에 따라 비용이 발생할 수 있습니다.';
+  if (!window.confirm(message)) return;
+  topicAssetBusy = true;
+  const buttons = ['#topicSummaryButton','#topicImagesButton'].map(s=>document.querySelector(s));
+  buttons.forEach(button=>button.disabled=true);
+  try {
+    const batch = crypto.randomUUID();
+    const initial = editorialState.pending.find(item=>item.id===id);
+    if (kind === 'images' && !initial?.dataSignals?.cardSummary) {
+      status.textContent = 'Gemini 요약 생성 중입니다.';
+      const result = await api.cardAssets('topics-card-summary',{id});
+      if (initial) initial.dataSignals = result.dataSignals;
+      if (!isVerifiedAdmin || activeDraftId !== id) return;
+      renderTopicCardAssets(initial);
+    }
+    for (let index=0; index < (kind === 'images' ? count : 1); index++) {
+      status.textContent = kind === 'images' ? '사진 생성 중 ' + (index+1) + ' / ' + count : '요약 생성 중입니다.';
+      const result = await api.cardAssets(kind === 'images' ? 'topics-card-image' : 'topics-card-summary', {id,count,index,batch});
+      const draft = editorialState.pending.find(item=>item.id===id);
+      if (draft) draft.dataSignals = result.dataSignals;
+      if (!isVerifiedAdmin || activeDraftId !== id) break;
+      renderTopicCardAssets(draft);
+    }
+    status.textContent = '생성 결과를 안건에 저장했습니다.';
+  } catch (error) {
+    status.textContent = '생성을 중단했습니다. 저장된 사진은 유지됩니다. ' + error.message;
+  } finally {
+    topicAssetBusy = false; buttons.forEach(button=>button.disabled=false);
+  }
+}
+document.querySelector('#topicSummaryButton')?.addEventListener('click',()=>runTopicCardAssets('summary'));
+document.querySelector('#topicImagesButton')?.addEventListener('click',()=>runTopicCardAssets('images'));
 
 function rerenderReviewQueuePreservingEditor() {
   const controls = [...editorialForm.elements].filter((element) => ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName));
@@ -3536,7 +3599,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
         const forView = (issue.forArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         const againstView = (issue.againstArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         try {
-          const result = await automation.generateForPoll({ issueId, title: issue.title, summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; });
+          const result = await automation.generateForPoll({ issueId, title: issue.title, cardImages:issue.cardImages || [], summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; });
           if (result.imageErrors?.length) window.alert('글 초안은 저장했습니다. 이미지는 홍보 관리에서 다시 생성할 수 있습니다.\n' + result.imageErrors.join('\n'));
           dialog.close();
           if (history.state?.promoIssueId !== issueId) pushAppRoute('admin', {adminPage:'content-automation', promoIssueId:issueId});
