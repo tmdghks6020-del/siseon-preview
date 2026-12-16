@@ -647,15 +647,27 @@ document.querySelector('.admin-sidebar')?.addEventListener('click', (event) => {
     else if (supabase) renderAuthState();
   }, 0);
 });
+document.querySelector('#adminPageContent')?.addEventListener('change', (event) => {
+  const form=event.target.closest('[data-ai-role-form]');
+  if(!form || event.target.name!=='provider') return;
+  const message=form.querySelector('[data-ai-role-message]');
+  if(message) message.textContent='변경 사항을 저장해 주세요.';
+});
 document.querySelector('#adminPageContent')?.addEventListener('submit', async (event) => {
   const roleForm=event.target.closest('[data-ai-role-form]');
   if(roleForm) {
     event.preventDefault();
-    const provider=new FormData(roleForm).get('provider') || null;
-    if(!window.confirm('이 기능의 우선 모델을 변경할까요? 다음 AI 요청부터 적용됩니다.')) return;
-    const button=event.submitter;
+    if(roleForm.dataset.saving==='true') return;
     const select=roleForm.querySelector('select');
     const message=roleForm.querySelector('[data-ai-role-message]');
+    if(!select || select.selectedOptions[0]?.disabled) {
+      if(message) message.textContent='사용 가능한 모델을 선택해 주세요.';
+      return;
+    }
+    const provider=select.value || null;
+    if(!window.confirm('이 기능의 우선 모델을 변경할까요? 다음 AI 요청부터 적용됩니다.')) return;
+    roleForm.dataset.saving='true';
+    const button=event.submitter;
     if(button) button.disabled=true;
     if(select) select.disabled=true;
     if(message) message.textContent='저장 중입니다.';
@@ -664,7 +676,7 @@ document.querySelector('#adminPageContent')?.addEventListener('submit', async (e
       if(message) message.textContent='저장했습니다.';
     } catch(error) {
       if(message) message.textContent=error.message || '저장하지 못했습니다.';
-    } finally { if(button) button.disabled=false; if(select) select.disabled=false; }
+    } finally { delete roleForm.dataset.saving; if(button) button.disabled=false; if(select) select.disabled=false; }
     return;
   }
   const integrationForm = event.target.closest('[data-integration-form]');
