@@ -148,9 +148,20 @@ test('AI provider cards show data handling notes and official links', () => {
   assert.match(automation, /target="_blank" rel="noopener noreferrer"/);
   assert.match(automation, /실제 계정 설정·요금제·OpenRouter 경유 모델 제공자의 정책에 따라 달라질 수 있으니 공식 안내와 계정 설정을 확인하세요/);
 });
+test('fixed production models are not exposed as editable connection fields', () => {
+  const gemini = automation.match(/gemini: \{[^\n]+/)?.[0] || '';
+  const cloudflare = automation.match(/cloudflare: \{[^\n]+/)?.[0] || '';
+  assert.ok(gemini);
+  assert.ok(cloudflare);
+  assert.doesNotMatch(gemini, /name:'model'/);
+  assert.doesNotMatch(cloudflare, /name:'model'/);
+  assert.match(gemini, /모델은 운영 경로별로 고정되어 있습니다/);
+  assert.ok(cloudflare.includes('운영 모델은 @cf/meta/llama-3.3-70b-instruct-fp8-fast로 고정되어 있습니다'));
+  assert.match(gemini, /아래 기능별 우선순위에서 공급자를 선택할 수 있습니다/);
+});
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
-  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-privacy-20261216/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-fixed-model-fields-20261216/);
   assert.match(automation, /id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden/);
   assert.match(automation, /function renderAiUsageFailureWarning\(rows, days=30\)/);
   assert.match(automation, /summary\.attempts >= 3 && summary\.successes \/ summary\.attempts < 0\.8/);
@@ -683,7 +694,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /마지막 연결 시험 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-privacy-20261216/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-fixed-model-fields-20261216/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {
