@@ -296,16 +296,20 @@ function renderAiUsageFailureWarning(rows, days=30) {
   if (!warnings.length) return '';
   return `<strong>AI 공급자 오류를 확인해 주세요</strong><ul>${warnings.map(([provider, summary]) => `<li>${esc(provider)} · 선택한 ${Number(days)}일 동안 운영 요청 ${summary.attempts}회 중 ${summary.attempts-summary.successes}회 실패 · ${esc([...summary.tasks].join(', '))}</li>`).join('')}</ul><p>실패 원인은 한도 초과·공급자 장애·응답 형식 오류 등일 수 있습니다. 이 집계만으로 원인을 단정하지 말고 공급자 상태와 연결 시험 결과를 함께 확인하세요.</p>`;
 }
+let aiUsageRequestVersion = 0;
 async function loadAiUsageSummary(days=30) {
   const target = document.querySelector('#aiUsageSummaryRows');
   const status = document.querySelector('#aiUsageSummaryStatus');
   const alert = document.querySelector('#aiUsageSummaryAlert');
   if (!target || !status || !isAdmin) return;
+  const requestVersion = ++aiUsageRequestVersion;
+  const isCurrent = () => requestVersion === aiUsageRequestVersion && isAdmin && target.isConnected;
   status.textContent = 'AI 사용 현황을 불러오는 중입니다.';
   target.innerHTML = '<tr><td colspan="9">조회 중…</td></tr>';
   if (alert) { alert.hidden = true; alert.textContent = ''; }
   try {
     const { rows = [] } = await call('ai-usage-summary',{days:Number(days)});
+    if (!isCurrent()) return;
     target.innerHTML = rows.length ? rows.map(renderAiUsageSummaryRow).join('') : '<tr><td colspan="9">선택한 기간의 AI 호출 기록이 없습니다.</td></tr>';
     const warningMarkup = renderAiUsageFailureWarning(rows, days);
     if (alert && warningMarkup) {
@@ -314,6 +318,7 @@ async function loadAiUsageSummary(days=30) {
     }
     status.textContent = '공급자가 제공한 사용량만 합산합니다. 추정 비용은 공개 단가 기준이며 실제 청구액은 계정 요금제·무료 할당량에 따라 다를 수 있습니다. 토큰·요금 정보가 없는 모델은 산정 불가로 표시됩니다.';
   } catch (error) {
+    if (!isCurrent()) return;
     target.innerHTML = '<tr><td colspan="9">사용 현황을 불러오지 못했습니다.</td></tr>';
     if (alert) { alert.hidden = true; alert.textContent = ''; }
     status.textContent = error.message || '권한 또는 데이터베이스 상태를 확인해 주세요.';
