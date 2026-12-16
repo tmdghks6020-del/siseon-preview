@@ -86,10 +86,11 @@ test('community comment review redacts common direct identifiers before provider
   assert.doesNotMatch(redacted, /010-1234-5678|02 123 4567|900101-1234567|person@example\.com|@member_22|https:\/\//);
   const safePayload = redactTextFieldsForAi({ title: '안건 person@example.com', facts: ['010-1234-5678'], voteOptions: ['@member_22'], metadata: { url: 'https://example.com/profile', count: 3 } });
   assert.deepEqual(safePayload, { title: '안건 [이메일]', facts: ['[전화번호]'], voteOptions: ['[계정표시]'], metadata: { url: '[링크]', count: 3 } });
-  assert.match(contentAdmin, /prompt:JSON\.stringify\(\{title:redactPublicTextForAi\(title\),body:redactPublicTextForAi\(body\),comments:comments\.map\(\(text,i\)=>\(\{id:i\+1,text:redactPublicTextForAi\(text\)\}\)\)\}\)/);
-  assert.match(contentAdmin, /taskName:'community_comment_review'/);
+  const communityReview = contentAdmin.slice(contentAdmin.indexOf('async function reviewCommunityTopic('),contentAdmin.indexOf('async function generateTopics('));
+  assert.equal(communityReview.includes('runAi('),false);
+  assert.match(communityReview,/manual_review_required/);
   const rewrite = contentAdmin.slice(contentAdmin.indexOf("if (action === 'topics-rewrite')"), contentAdmin.indexOf("if (action === 'topics-save')"));
-  assert.match(rewrite, /prompt:\s*JSON\.stringify\(redactTextFieldsForAi\(original\)\)/);
+  assert.doesNotMatch(rewrite, /await runAi\(/);
   assert.match(contentAdmin, /PRODUCTION_TEXT_ORDER = \['groq', 'cloudflare', 'openrouter'\]/);
 });
 
@@ -196,14 +197,10 @@ test('admin text routes and beta generation prefer the currently reliable provid
   assert.match(betaRunner, /load:loadAi,validate,order,/);
 });
 
-test('topic rewrite follows the shared free-tier-first fallback and validates before accepting a provider', () => {
+test('pending topic rewrite does not send unpublished data to a provider', () => {
   const action = contentAdmin.slice(contentAdmin.indexOf("if (action === 'topics-rewrite')"), contentAdmin.indexOf("if (action === 'topics-save')"));
-  assert.match(action, /const \{\s*parsed\s*,\s*provider\s*,\s*model\s*\}\s*=\s*await runAi\(/);
-  assert.match(action, /taskName:'topic_rewrite'/);
-  assert.match(action, /for \(const \[field, maximum\] of \[\['intro', 3000\], \['forText', 1400\], \['againstText', 1400\]\]/);
-  assert.match(action, /typeof value\?\.\[field\] !== 'string'[\s\S]*value\[field\]\.length > maximum/);
-  assert.doesNotMatch(action, /loadAi\('openrouter'\)|requestAi\('openrouter'/);
-  assert.match(action, /provider, model/);
+  assert.doesNotMatch(action, /await runAi\(|requestAi\(/);
+  assert.match(action, /return fail\(/);
 });
 
 test('topic scheduler can generate candidates but never approves one without a human', () => {
@@ -279,6 +276,7 @@ test('production social draft requires usable text for every channel', async () 
   const generate = contentAdmin.slice(start, end)
     .replace('input: Record<string, unknown>', 'input')
     .replace('publicInput?: Record<string, unknown> | null', 'publicInput')
+    .replace(' as Record<string, unknown>', '')
     .replace('progress?: (event:any)=>void', 'progress')
     .replace('value:any', 'value')
     .replace('value: unknown', 'value');
@@ -286,10 +284,11 @@ test('production social draft requires usable text for every channel', async () 
   for (const badDraft of [{ title: {}, body: '본문' }, { title: '제목', body: '  ' }, null]) {
     const parsed = Object.fromEntries(platforms.map(platform => [platform, { title: '제목', body: '본문' }]));
     parsed.instagram = badDraft;
-    await assert.rejects(runInNewContext(generate + '\ngenerate({})', {
+    await assert.rejects(runInNewContext(generate + '\ngenerate({}, {title:"공개 가상 자료"})', {
       platforms,
       PRODUCTION_TEXT_ORDER: [], HYDROGEN_TEXT_ORDER: [], HYDROGEN_PRODUCTION_ENABLED: false,
       promptFor: () => 'fixture',
+      redactTextFieldsForAi: value => value,
       runAi: async (_, validate) => { validate(parsed); return { parsed }; }
     }), /플랫폼 초안 누락/);
   }
@@ -571,7 +570,6 @@ test('production text routes record fixed task labels for admin and beta generat
   assert.match(contentAdmin, /taskName:'social_draft'/);
   assert.match(contentAdmin, /taskName:'topic_generation'/);
   assert.match(contentAdmin, /taskName:'topic_news_screen'/);
-  assert.match(contentAdmin, /taskName:'community_comment_review'/);
   assert.match(betaRunner, /from '\.\.\/\_shared\/ai-telemetry\.ts'/);
   assert.match(betaRunner, /taskName:'beta_bot_content'/);
   assert.match(betaRunner, /recordAiUsage\(service,\s*\{provider,model,\.\.\.telemetry\}\)/);

@@ -44,7 +44,8 @@ test('pending editorial text never supplies external card AI context',()=>{
   const route=backend.slice(backend.indexOf("if (action === 'topics-card-summary'"),backend.indexOf("if (action === 'promo-background'"));
   assert.match(route,/verifiedPublicCardSource\(candidate\.source_url\)/);
   assert.match(route,/redactTextFieldsForAi\(publicSource\)/);
-  assert.match(route,/visualBrief:publicBrief/);
+  assert.doesNotMatch(route,/visualBrief:publicBrief/);
+  assert.match(route,/if \(!publicSource\) return fail\(/);
   assert.doesNotMatch(route,/redactTextFieldsForAi\(\{title:candidate/);
   assert.match(route,/cardSummaryProvider:publicSource\?'gemini':'local'/);
 });
