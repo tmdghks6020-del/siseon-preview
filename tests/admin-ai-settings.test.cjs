@@ -139,9 +139,18 @@ test('API settings show every provider and the actual production routes', () => 
   assert.match(testPage, /이 페이지 결과만으로 운영 모델의 품질 순위를 판단하지 마세요/);
 });
 
+test('AI provider cards show data handling notes and official links', () => {
+  for (const provider of ['openai','gemini','groq','cloudflare','openrouter','exaone']) {
+    const entry = automation.match(new RegExp(`${provider}: \\{[^\\n]*privacy: '[^']+', privacyUrl: 'https://[^']+'`));
+    assert.ok(entry, `${provider} has a data handling note and reference`);
+  }
+  assert.match(automation, /<strong>입력 데이터 처리<\/strong>/);
+  assert.match(automation, /target="_blank" rel="noopener noreferrer"/);
+  assert.match(automation, /실제 계정 설정·요금제·OpenRouter 경유 모델 제공자의 정책에 따라 달라질 수 있으니 공식 안내와 계정 설정을 확인하세요/);
+});
 test('AI runtime-state helpers are served with a cache-busted admin operations script', () => {
   assert.match(indexHtml, /admin-operations\.js\?v=audit-csv-20261215/);
-  assert.match(indexHtml, /content-automation\.js\?v=ai-role-settings-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-privacy-20261216/);
   assert.match(automation, /id="aiUsageSummaryAlert" class="ai-usage-alert" role="alert" hidden/);
   assert.match(automation, /function renderAiUsageFailureWarning\(rows, days=30\)/);
   assert.match(automation, /summary\.attempts >= 3 && summary\.successes \/ summary\.attempts < 0\.8/);
@@ -674,7 +683,7 @@ test('AI usage settings panel exposes bounded periods and labels connection test
   assert.match(apiSettings, /마지막 연결 시험 성공/);
   assert.match(apiSettings, /data-ai-usage-days.*addEventListener/);
   assert.match(apiSettings, /void loadAiUsageSummary\(30\)/);
-  assert.match(indexHtml, /content-automation\.js\?v=ai-role-settings-20261215/);
+  assert.match(indexHtml, /content-automation\.js\?v=ai-provider-privacy-20261216/);
 });
 
 test('social image generation and review direct provider calls are wrapped for telemetry', () => {
