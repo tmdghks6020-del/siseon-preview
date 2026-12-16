@@ -1905,7 +1905,7 @@ function renderIssueContent() {
   const argumentCards = (items, side, title) => `<article class="argument-card ${side}"><h3><span>${side === 'for' ? '+' : '−'}</span> ${escapeHtml(title)}</h3><div class="argument-body"><ol class="argument-points">${items.flatMap(([heading, text]) => splitReadablePoints(text).map((point) => ({ heading, point }))).map(({ heading, point }) => `<li>${heading && heading !== '주요 논거' ? `<b>${escapeHtml(heading)}</b>` : ''}<p>${escapeHtml(point)}</p></li>`).join('')}</ol><small>각 항목은 토론용 관점이며, 사실은 출처에서 확인해 주세요.</small></div></article>`;
   const detail = document.querySelector('#issueView .issue-content');
   detail.innerHTML = `
-    <div class="issue-meta"><span class="category">${escapeHtml(issue.category)}</span><span>${activeIssueIsArchived ? `${activeIssueIsReadOnly ? '지난 투표 · 읽기 전용' : '지난 투표 · 댓글 가능'}${archivedDate ? ` · 보관 ${archivedDate}` : ''}` : `투표 마감 ${formatPollDeadline(issue)}`}</span><span>·</span><span>읽는 시간 3분</span></div>
+    <div class="issue-meta"><span class="category">${escapeHtml(issue.category || '오늘의 토론')}</span><span>${activeIssueIsArchived ? `${activeIssueIsReadOnly ? '지난 투표 · 읽기 전용' : '지난 투표 · 댓글 가능'}${archivedDate ? ` · 보관 ${archivedDate}` : ''}` : `투표 마감 ${formatPollDeadline(issue)}`}</span><span>·</span><span>읽는 시간 3분</span></div>
     <h1>${escapeHtml(issue.title)}</h1>${renderReadableParagraphs(issue.intro, 'issue-intro')}
     <section class="facts-card"><div class="card-eyebrow">${issue.isHypothetical ? '가상 상황 · 선택의 조건' : '안건 안내'}</div><h2>배경</h2><ul>${facts}</ul></section>
     <h2 class="subhead">선택 전에 읽어볼 이유</h2>${issue.aiPerspectives ? '<p>AI 작성 관점 · 운영자 검토</p>' : ''}<div class="arguments">${argumentCards(issue.forArguments, 'for', options[0] || '첫 번째 관점')}${argumentCards(issue.againstArguments, 'against', options[1] || '두 번째 관점')}</div>
@@ -2072,7 +2072,7 @@ function renderPollCards() {
     const headline = topicId === storyPilotTopicId ? '공직 참여를\n제한해야 할까?' : issue.title;
     card.className = 'poll-card poll-card-story';
     card.dataset.issueId = id;
-    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body poll-story-body"><div class="poll-meta"><span class="category">${escapeHtml(issue.category)}</span><span>핵심 선택</span></div><h3 class="poll-home-title">${escapeHtml(headline).replace(/\n/g, '<br>')}</h3>${renderReadableParagraphs(window.SISEON_ADMIN_OPERATIONS.summarizePollIntro(issue.intro), 'poll-summary')}<p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
+    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body poll-story-body"><div class="quick-context"><div class="poll-meta"><span class="category">${escapeHtml(issue.category || '오늘의 토론')}</span><span>핵심 선택</span></div><h3 class="poll-home-title">${escapeHtml(headline).replace(/\n/g, '<br>')}</h3>${renderReadableParagraphs(window.SISEON_ADMIN_OPERATIONS.summarizePollIntro(issue.intro), 'poll-summary')}</div><div class="quick-options"><p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p></div><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
     return card;
   }));
   if (countBadge) countBadge.textContent = `${entries.length}개`;
@@ -2108,6 +2108,24 @@ function homeThumbnailPath(coverPath) {
   return `story-thumbnails/${fileName}`;
 }
 
+function homePhotoMessage(topic,index,total) {
+ const short=(value,n)=>{
+   const text=String(value||'').replace(/\s+/g,' ').trim();
+   return Array.from(text).length>n ? Array.from(text).slice(0,n-1).join('').trimEnd()+'…' : text;
+ };
+ const [a,b]=topic.voteOptions||[];
+ const context=short(topic.cardSummary||topic.intro||topic.title,62);
+ if(!index)return ['오늘의 질문',short(topic.title,60)];
+ if(index===total-1)return ['당신의 선택','어떤 이유가 더 설득력 있나요?'];
+ if(total===3 && a && b && topic.voteOptions.length===2){
+   return ['두 가지 관점',short(topic.cardFor||a,28)+'\n'+short(topic.cardAgainst||b,28)];
+ }
+ if(total===3)return ['핵심 쟁점',context];
+ if(total===5 && index===1)return ['쟁점의 배경',context];
+ const first=index===(total===5?2:1);
+ return [short((first?a:b)||'핵심 쟁점',22),short((first?topic.cardFor:topic.cardAgainst)||context,62)];
+}
+
 function renderHomeFeature(entry) {
  const title=document.querySelector('#homeTitle'), kicker=document.querySelector('#homeFeatureKicker'), summary=document.querySelector('#homeFeatureSummary'), cta=document.querySelector('#homeFeatureCta'), image=document.querySelector('#homeFeatureImage'), caption=document.querySelector('#homeFeatureImageCaption');
  if(!title||!kicker||!summary||!cta||!image)return;
@@ -2128,6 +2146,18 @@ function renderHomeFeature(entry) {
    }
  }
  const photos=entry?.[1]?.cardImages?.slice(0,5);
+ image.querySelector('.feature-message')?.remove();
+ const message=document.createElement('div');
+ message.className='feature-message';
+ message.setAttribute('aria-live','polite');
+ const showMessage=index=>{
+   const [label,copy]=homePhotoMessage(entry[1],index,photos.length);
+   const tag=document.createElement('small'),line=document.createElement('strong');
+   tag.textContent=label;
+   line.textContent=copy;
+   message.replaceChildren(tag,line);
+ };
+ if(photos?.length){image.append(message);showMessage(0);}
  if(photos?.length>1){
    const controls=document.createElement('div');
    controls.className='feature-controls';
@@ -2142,7 +2172,7 @@ function renderHomeFeature(entry) {
      button.setAttribute('aria-label',step<0?'이전 사진':'다음 사진');
      button.onclick=()=>{
        current=(current+step+photos.length)%photos.length;
-       image.querySelector('img').src=photos[current];
+       image.querySelector('img').src=photos[current]; showMessage(current);
        count.textContent=(current+1)+' / '+photos.length;
      };
      controls.append(button);

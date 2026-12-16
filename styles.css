@@ -673,3 +673,38 @@ body footer .footer-support button:hover{background:#4939da}
 body footer a:hover{color:white;text-decoration:underline}
 body footer :focus-visible{outline:3px solid #c8c5ff;outline-offset:4px}
 @media(max-width:760px){body:has(#homeView:not(.hidden)) footer{padding-bottom:calc(72px + env(safe-area-inset-bottom))}}
+
+#homeFeatureImage .feature-message{
+ position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;
+ background:linear-gradient(180deg,transparent 15%,rgba(9,11,36,.18) 34%,rgba(9,11,36,.94) 100%);
+ padding:24px 6% 54px;color:white;pointer-events:none;text-shadow:0 1px 5px #08092388
+}
+.feature-message small{font-size:14px;font-weight:700;color:#d9d8ff;margin-bottom:6px}
+.feature-message strong{white-space:pre-line;word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance;font-size:clamp(20px,1.9vw,28px);line-height:1.38;letter-spacing:-.035em}
+#homeFeatureImage .feature-controls{z-index:2}
+#homeView #homeFeatureImage .home-image-caption:not(.hidden){background:#121330aa;color:white}
+@media(max-width:760px){
+ #homeView #homeFeatureImage:has(.feature-message){aspect-ratio:auto;min-height:clamp(240px,64vw,330px)}
+ #homeFeatureImage .feature-message{position:relative;padding:68px 18px 44px;background:linear-gradient(180deg,transparent,#090b24b8 55%,#090b24ee)}
+ .feature-message small{font-size:12px}
+ .feature-message strong{font-size:18px}
+}
+
+#homeView .home-issue-desk #polls{width:100%;max-width:none;margin:36px auto 0}
+#homeView #polls .poll-home-title{font-size:clamp(21px,2vw,28px);line-height:1.4;word-break:keep-all;overflow-wrap:anywhere}
+#homeView #polls .poll-top{background:white}
+#homeView #polls .poll-story-status{font-size:12px;min-height:0}
+#homeView #polls .poll-story-question{font-size:14px}
+#homeView #polls .poll-footer{border:0;padding:0}
+#homeView #polls .poll-footer .primary-button{font-size:14px}
+@media(min-width:850px){
+ #homeView #polls .poll-story-body{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px 5%;align-content:start}
+ #homeView #polls .quick-options{grid-area:1/2/3/3}
+ #homeView #polls .poll-story-question,#homeView #polls .poll-footer{margin:0 0 10px}
+}
+@media(max-width:760px){
+ #homeView .home-issue-desk #polls{margin-top:24px}
+ #homeView #polls .section-heading{flex-wrap:wrap;gap:4px}
+ #homeView #polls .poll-home-title{font-size:19px}
+ #homeView #homeFeatureImage .feature-message{min-height:inherit}
+}
