@@ -105,6 +105,7 @@
 
   async function loadReportedTargets(client, reports, openPosts, issuePosts) {
     const targets = new Map();
+    targets.incomplete = false;
     const remember = (type, row) => targets.set(type + ':' + row.id, {
       owner: row.author_id, nickname: row.author_nickname, title: row.title, status: row.status, topicId: row.topic_id
     });
@@ -117,8 +118,10 @@
         const columns = 'id,author_id,author_nickname,title,status' + (type === 'issue_post' ? ',topic_id' : '');
         try {
           const result = await client.from(table).select(columns).in('id', ids);
-          if (!result.error) for (const row of result.data || []) remember(type, row);
-        } catch {}
+          if (result.error || !Array.isArray(result.data)) targets.incomplete = true;
+          else for (const row of result.data) remember(type, row);
+        } catch { targets.incomplete = true; }
+        if (ids.some(id => !targets.get(type + ':' + id)?.owner)) targets.incomplete = true;
       }
     }
     return targets;

@@ -1259,7 +1259,8 @@ async function refreshAdminOperations() {
   memberTotalCount=queries[0].count ?? members.length;
   const targetMap=await window.SISEON_ADMIN_OPERATIONS.loadReportedTargets(memberAuth,reports,talk,posts);
   if(!isCurrent())return;
-  adminOperations.members=members.map(x=>mapAdminMember(x,suspensionExpirySchemaReady,reports.filter(r=>targetMap.get(r.target_type+':'+r.target_id)?.owner===x.user_id).length));
+  adminOperations.reportTargetsIncomplete = targetMap.incomplete;
+  adminOperations.members=members.map(x=>mapAdminMember(x,suspensionExpirySchemaReady,targetMap.incomplete ? null : reports.filter(r=>targetMap.get(r.target_type+':'+r.target_id)?.owner===x.user_id).length));
   adminOperations.reports=reports.map(x=>mapAdminReport(x,targetMap));
   adminOperations.inquiries=inquiries.map(x=>mapSupportRecord('inquiries',x));
   adminOperations.partnerships=partners.map(x=>mapSupportRecord('partnerships',x));
@@ -3086,7 +3087,7 @@ function ensureMemberPage(query, status, page) {
         if (isVerifiedAdmin && currentAdminPage === 'members') renderMembersTable();
         return;
       } else {
-        memberPageState.rows = result.data.map(row => mapAdminMember(row, expiryReady, adminOperations.reports.filter(report => report.memberId === row.user_id).length));
+        memberPageState.rows = result.data.map(row => mapAdminMember(row, expiryReady, adminOperations.reportTargetsIncomplete ? null : adminOperations.reports.filter(report => report.memberId === row.user_id).length));
         memberPageState.total = result.count;
       }
     } catch {
@@ -3120,7 +3121,7 @@ function renderMembersTable() {
     const canRestore=['7일 정지','정지 기간 만료','정지(기한 미설정)'].includes(member.status);
     const statusDetail=member.suspendedUntil&&member.status==='7일 정지'?`<small>해제 예정 ${new Date(member.suspendedUntil).toLocaleString('ko-KR')}</small>`:'';
     const expiryReady=adminOperations.suspensionExpirySchemaReady!==false;
-    return `<tr><td><strong>${escapeAdminHtml(member.nickname)}</strong><small>${escapeAdminHtml(member.id)}</small></td><td>${escapeAdminHtml(member.joined)}</td><td><span class="admin-status ${good?'status-good':blocked?'status-blocked':'status-warn'}">${escapeAdminHtml(member.status)}</span>${statusDetail}</td><td>${member.reports}건</td><td><select class="member-role-select" data-member-role="${escapeAdminHtml(member.id)}" aria-label="${escapeAdminHtml(member.nickname)} 권한"><option ${!member.role || member.role === '일반 회원' ? 'selected' : ''}>일반 회원</option><option ${member.role === '신뢰 회원' ? 'selected' : ''}>신뢰 회원</option></select></td><td class="row-actions"><button data-admin-action="warn-member" data-id="${member.id}">경고</button><button data-admin-action="suspend-member" data-id="${member.id}" ${expiryReady?'':'disabled title="데이터베이스 적용 후 사용할 수 있습니다"'}>7일 정지</button>${canRestore ? `<button data-admin-action="restore-member" data-id="${member.id}">정지 해제</button>` : ''}</td></tr>`;
+    return `<tr><td><strong>${escapeAdminHtml(member.nickname)}</strong><small>${escapeAdminHtml(member.id)}</small></td><td>${escapeAdminHtml(member.joined)}</td><td><span class="admin-status ${good?'status-good':blocked?'status-blocked':'status-warn'}">${escapeAdminHtml(member.status)}</span>${statusDetail}</td><td>${member.reports === null ? '확인 불가' : member.reports + '건'}</td><td><select class="member-role-select" data-member-role="${escapeAdminHtml(member.id)}" aria-label="${escapeAdminHtml(member.nickname)} 권한"><option ${!member.role || member.role === '일반 회원' ? 'selected' : ''}>일반 회원</option><option ${member.role === '신뢰 회원' ? 'selected' : ''}>신뢰 회원</option></select></td><td class="row-actions"><button data-admin-action="warn-member" data-id="${member.id}">경고</button><button data-admin-action="suspend-member" data-id="${member.id}" ${expiryReady?'':'disabled title="데이터베이스 적용 후 사용할 수 있습니다"'}>7일 정지</button>${canRestore ? `<button data-admin-action="restore-member" data-id="${member.id}">정지 해제</button>` : ''}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="table-empty">검색 결과가 없습니다.</td></tr>';
   const pagination = document.querySelector('#memberPagination');
   if (pagination) pagination.innerHTML = adminListPaginationMarkup('members', view, '회원 목록');
