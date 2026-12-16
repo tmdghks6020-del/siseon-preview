@@ -19,8 +19,11 @@ function scoreRecords(records,prices={}){
     if(!row.error) try {
       const output=typeof row.output==='string'?JSON.parse(row.output):row.output;
       if(fixture.role==='news_review') {
-        if(!Array.isArray(output?.topics)||output.topics.some(t=>t.id!==1||typeof t.decision!=='string'||!t.decision.trim())) throw Error('Invalid news result');
+        if(!Array.isArray(output?.topics)||output.topics.length>1||output.topics.some(t=>t?.id!==1||typeof t.decision!=='string'||!t.decision.trim())) throw Error('Invalid news result');
       } else validateApiRoleTestOutput(fixture.role,output);
+      // A structurally valid empty list can still miss the expected decision in
+      // these fixed synthetic cases. Evaluate against each case's expectation.
+      if(fixture.minTopics && (!Array.isArray(output?.topics)||output.topics.length<fixture.minTopics)) throw Error('Missing expected topics');
       valid=true;
     } catch { /* Invalid output is counted, never repaired. */ }
     const review={};

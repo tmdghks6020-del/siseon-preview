@@ -18,3 +18,13 @@ test('duplicate results and invalid measurements are rejected',()=>{
   assert.throws(()=>scoreRecords([{...row,inputTokens:-1}]),/token/);
   assert.throws(()=>scoreRecords([{...row,review:{balance:6}}]),/Review/);
 });
+
+test('empty topics cannot pass cases with an explicit expected decision',()=>{
+  const result=scoreRecords([
+    {caseId:'news-library',model:'fixture',output:{topics:[]}},
+    {caseId:'news-bus',model:'fixture',output:{topics:[{id:1,decision:'교통위원회가 배차를 검토한다'}]}},
+    {caseId:'topic-library',model:'fixture',output:{topics:[]}}
+  ]);
+  assert.equal(result.groups.find(g=>g.role==='news_review').valid,1);
+  assert.equal(result.groups.find(g=>g.role==='topic_selection').valid,0);
+});
