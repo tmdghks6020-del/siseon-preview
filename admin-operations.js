@@ -85,6 +85,19 @@
     return (Array.isArray(rows) ? rows : []).filter((item) => !['답변 완료', '완료'].includes(item?.status)).length;
   }
 
+  function summarizeSuggestionInterests(members, interests, expiryReady, now = Date.now()) {
+    if (members?.error || interests?.error || members?.truncated || interests?.truncated ||
+        !Array.isArray(members?.data) || !Array.isArray(interests?.data)) return null;
+    const eligible = new Set(members.data.filter(row => ['active', 'warned'].includes(row.status) ||
+      (expiryReady && row.status === 'suspended' && row.suspended_until && Date.parse(row.suspended_until) <= now))
+      .map(row => row.user_id));
+    const counts = new Map();
+    for (const row of interests.data) if (eligible.has(row.user_id)) {
+      counts.set(row.suggestion_id, (counts.get(row.suggestion_id) || 0) + 1);
+    }
+    return counts;
+  }
+
   async function loadMemberStatusCounts(client, expiryReady, now = new Date()) {
     const countStatus = (status, currentOnly = false) => {
       let query = client.from('member_profiles').select('user_id', { count: 'exact', head: true }).eq('status', status);
@@ -246,7 +259,7 @@
     return '"'+safe.replace(/"/g,'""')+'"';
   }
 
-  const api = { formatAuditCsvCell, persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, loadAdminQueueCounts, loadOlderAuditSource, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
+  const api = { summarizeSuggestionInterests, formatAuditCsvCell, persistBeforeCommit, persistAdminAuditAction, setAuditWarning, hasAuditWarning, setAdminBadgeCount, loadAdminQueueCounts, loadOlderAuditSource, countOutstandingSupport, loadMemberStatusCounts, formatAdminCount, loadReportedTargets, loadAdminMemberPage, integrationRuntimeState, summarizeIntegrationStates, appendUniqueById, filterAndPaginateRows, normalizeAdminComments, summarizePollIntro, fetchPagedRows, adminPostVisibilityAction };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.SISEON_ADMIN_OPERATIONS = api;
 })(typeof window !== 'undefined' ? window : globalThis);

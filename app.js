@@ -1240,20 +1240,20 @@ async function refreshAdminOperations() {
   const suggestionMemberCounts=new Map();
   let suggestionMemberCountsAvailable=suggestions.length===0;
   if(suggestions.length){
-    const [{data:eligibleMembers,error:memberError},{data:interestRows,error:interestError}]=await Promise.all([
+    const [eligibleMembers,interestRows]=await Promise.all([
       suspensionExpirySchemaReady
         ? paged(()=>memberAuth.from('member_profiles').select('user_id,status,suspended_until').in('status',['active','warned','suspended']),10000)
         : paged(()=>memberAuth.from('member_profiles').select('user_id,status').in('status',['active','warned']),10000),
       paged(()=>memberAuth.from('topic_suggestion_interests').select('suggestion_id,user_id').in('suggestion_id',suggestions.map(x=>x.id)),10000)
     ]);
     if(!isCurrent())return;
-    if(eligibleMembers.error||interestRows.error) console.warn('제안 실제 회원 반응 집계 실패:',eligibleMembers.error?.message||interestRows.error?.message);
-    else {
+    const counts=window.SISEON_ADMIN_OPERATIONS.summarizeSuggestionInterests(eligibleMembers,interestRows,suspensionExpirySchemaReady);
+    if(!counts) {
+      console.warn('제안 실제 회원 반응 집계를 완전히 확인하지 못했습니다.');
+      if(eligibleMembers.truncated||interestRows.truncated)adminOperations.truncatedSources.push('주제 제안 반응 집계');
+    } else {
       suggestionMemberCountsAvailable=true;
-      const eligibleIds=new Set((eligibleMembers.data||[]).filter(x=>['active','warned'].includes(x.status)||(suspensionExpirySchemaReady&&x.status==='suspended'&&x.suspended_until&&Date.parse(x.suspended_until)<=Date.now())).map(x=>x.user_id));
-      for(const row of interestRows.data||[]) if(eligibleIds.has(row.user_id)) suggestionMemberCounts.set(row.suggestion_id,(suggestionMemberCounts.get(row.suggestion_id)||0)+1);
-      if(eligibleMembers.truncated)adminOperations.truncatedSources.push('활동 회원 반응 집계');
-      if(interestRows.truncated)adminOperations.truncatedSources.push('주제 제안 반응 집계');
+      for(const [id,count] of counts) suggestionMemberCounts.set(id,count);
     }
   }
   memberTotalCount=queries[0].count ?? members.length;
