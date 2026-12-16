@@ -714,3 +714,86 @@ body footer :focus-visible{outline:3px solid #c8c5ff;outline-offset:4px}
 .quick-reasons li{margin:6px 0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .quick-reasons b{color:#3525cc;margin-right:5px}
 .quick-reasons li+li b{color:#97450f}
+
+/* Public discussion, boards and account */
+:is(#issueView,#openTalkView,#topicSuggestionsView,#memberView){
+ --story-paper:#fff;--story-panel:#f4f5ff;--story-ink:#141529;--story-muted:#555b72;--story-accent:#3929ed;
+ color:#141529;background:#fff;overflow-wrap:anywhere;accent-color:#3929ed
+}
+:is(#issueView,#openTalkView,#topicSuggestionsView) .issue-nav{background:#fff;border-color:#e6e7ef;color:#141529}
+:is(#issueView,#openTalkView,#topicSuggestionsView) .issue-nav :is(button,a,strong,i){color:#3325ce}
+:is(#issueView,#openTalkView,#topicSuggestionsView,#memberView) :is(button,a,input,select,textarea,summary):focus-visible{outline:3px solid #574aff;outline-offset:3px}
+:is(#issueView,#openTalkView,#topicSuggestionsView,#memberView) :is(.issue-content,.community-page-content){width:100%;max-width:920px;margin:0 auto;padding:clamp(24px,4vw,52px) clamp(18px,4vw,40px) 72px}
+:is(#issueView,#openTalkView,#topicSuggestionsView,#memberView) h1{
+ font-family:inherit;font-weight:800;font-size:clamp(27px,3.2vw,40px);letter-spacing:-.05em;line-height:1.32;word-break:keep-all;color:#141529;margin:12px 0
+}
+:is(#issueView,#openTalkView,#topicSuggestionsView) :is(.section-kicker,.card-eyebrow,.category,.community-list-heading span,.discussion-kind-tag){
+ color:#3929d9;background:#eeedff;border-radius:8px;padding:5px 10px;font-size:13px;font-weight:750;letter-spacing:0
+}
+:is(#issueView,#openTalkView,#topicSuggestionsView) :is(.issue-intro,.announcement-lead,.open-talk-detail-body,.suggestion-detail-rationale,.argument-body p,.facts-card li,.discussion-post p){color:#464d65;font-size:16px;line-height:1.85}
+:is(#issueView,#openTalkView,#topicSuggestionsView) :is(.primary-button,.community-board-search button[type=submit],.community-board-tools nav button[aria-current=page],.tabs button.active){background:#3624e9;color:white;border-color:#3624e9;border-radius:10px;min-height:44px}
+#issueView .issue-story-layout{--story-paper:#fff;--story-panel:#f4f5ff;--story-ink:#141529;--story-muted:#555b72;--story-accent:#3929ed;background:white;color:#141529}
+#issueView .issue-content>h1:after{display:none}
+#issueView .story-pilot-photo{border-radius:16px;overflow:hidden}
+#issueView .story-pilot-reading{background:#f6f7ff;border:1px solid #e1e3f5;padding:clamp(16px,3vw,28px)}
+#issueView .story-pilot-reading section+section{border-color:#dedff2}
+#issueView .story-pilot-reading h2{font-family:inherit;color:#1e2142;letter-spacing:-.035em}
+#issueView .story-pilot-controls button{background:white;color:#3624d8;border-color:#d9daf0}
+#issueView .story-pilot-dots i{background:#dedff3}
+#issueView .story-pilot-dots i.current{background:#3624e9}
+#issueView :is(.facts-card,.argument-card,.vote-card,.discussion,#postVoteResults,.story-before-vote>h2){
+ color:#171933;background:white;border:1px solid #e3e5f1;border-radius:16px;box-shadow:none;padding:clamp(16px,2.5vw,26px)
+}
+#issueView :is(.facts-card,.vote-card,.story-before-vote>h2){background:#f6f7ff}
+#issueView :is(.vote-card h2,.facts-card h2,.subhead,.discussion-title h2,.argument-card h3){color:#161833;font-size:clamp(19px,2vw,23px);line-height:1.45}
+#issueView :is(.vote-card>p,.facts-card p,.issue-meta,.discussion-post-meta,.vote-message){color:#565d75;font-size:14px}
+#issueView .vote-options button{min-height:52px;border:1px solid #dadaec;background:white;color:#222544;font-size:16px;border-radius:12px;white-space:normal}
+#issueView .vote-options button:is(:hover:not(:disabled),.selected,[aria-pressed=true]){border-color:#3826eb;color:#3021c5;background:#eaeaff;box-shadow:inset 0 0 0 1px #3826eb}
+#issueView .argument-card.for h3 span{background:#edeaff;color:#3929d9}
+#issueView .argument-card.against h3 span{background:#fff0e8;color:#963d12}
+#issueView .discussion-post{background:white;border-color:#e6e7ef}
+:is(#openTalkView,#topicSuggestionsView) :is(.open-talk-list-row,.topic-suggestion-row,.community-compose-card,.open-talk-detail-card,.topic-suggestion-detail-card){
+ border:1px solid #e2e4ef;border-radius:15px;padding:clamp(15px,2vw,22px);background:white;color:#151730;box-shadow:none;margin:0 0 12px
+}
+:is(#openTalkView,#topicSuggestionsView) :is(.open-talk-list-row,.topic-suggestion-row):is(:hover,:focus-within){background:#fafaff;border-color:#b3affb}
+:is(#openTalkView,#topicSuggestionsView) :is(.open-talk-title-button,.topic-suggestion-title){font-size:17px;line-height:1.55;font-weight:750;color:#171934;text-align:left;overflow-wrap:anywhere}
+:is(#openTalkView,#topicSuggestionsView) :is(.open-talk-row-foot,.open-talk-meta,.community-empty,.community-form-footer small,.home-suggestion-row-meta,.open-talk-title-button span,.topic-suggestion-title span){color:#60677e;font-size:13px}
+:is(#openTalkView,#topicSuggestionsView) :is(.suggestion-balance p,.suggestion-example-note){background:#f4f5ff;color:#414760;border-color:#e4e4fa}
+:is(#openTalkView,#topicSuggestionsView) :is(.suggestion-balance b,.suggestion-footer button,.open-talk-comment-form button,.open-talk-report,.home-suggestion-interest){background:#f4f5ff;color:#3324ce;border-color:#dcddf5}
+:is(#openTalkView,#topicSuggestionsView) :is(input:not([type=checkbox]),select,textarea,.community-board-tools button:not(.primary-button):not([aria-current=page]):not([type=submit])){
+ border:1px solid #dcdfee;border-radius:10px;background:white;color:#2b3050;min-height:44px;max-width:100%;font:inherit;padding:10px 12px
+}
+:is(#openTalkView,#topicSuggestionsView) .community-board-tools button[aria-current=page]{background:#3624e9;color:#fff}
+#memberView{max-width:810px;margin:32px auto 72px}
+#memberView .member-back,#memberView .member-row span{color:#3728da;font-weight:700}
+#memberView .member-card{border:1px solid #e2e4ef;border-radius:16px;box-shadow:0 4px 18px #1d1a5106;padding:clamp(18px,3vw,28px)}
+#memberView .member-card:has(.member-avatar){background:linear-gradient(115deg,#efefff,#fafaff);border-color:#dcdcfb}
+#memberView .member-avatar{background:#3727e4;color:white;border-radius:50%;float:left;margin:0 16px 16px 0}
+#memberView .member-avatar+h2{margin:0 0 2px}
+#memberView .member-avatar~p{margin:0 0 18px;color:#555c77}
+#memberView :is(.member-row,.member-details,.member-activity,.member-record,.member-details>div){clear:both;border-color:#e3e5f1}
+#memberView :is(.member-caption,.member-record small){color:#5b627b}
+#memberView .member-details button{background:#eeedff;color:#3324ce;border-color:#dddafa;min-height:44px}
+#memberView .member-toggle input{accent-color:#3929ed;flex:none}
+#memberView .member-row:hover{color:#3826de}
+#memberView [data-member=withdraw],#memberView [data-member=withdraw] span{color:#b02c41}
+@media(max-width:700px){
+ #memberView{margin:14px auto 44px;padding:0 16px}
+ #memberView .member-details>div{flex-wrap:wrap}
+ #memberView .member-details dd{margin-left:auto}
+ #issueView .arguments,#issueView .vote-options{grid-template-columns:minmax(0,1fr)}
+ #issueView .issue-meta,#issueView .discussion-title{flex-wrap:wrap;gap:8px}
+ :is(#openTalkView,#topicSuggestionsView) .community-board-search{display:grid;grid-template-columns:auto minmax(0,1fr)}
+ :is(#openTalkView,#topicSuggestionsView) .community-board-search input{min-width:0;width:100%}
+ :is(#openTalkView,#topicSuggestionsView) :is(input,select,textarea){font-size:16px}
+}
+:is(#issueView,#openTalkView,#topicSuggestionsView) :is(.card-eyebrow,.section-kicker){display:inline-flex;width:fit-content}
+:is(#openTalkView,#topicSuggestionsView) .community-list-heading span:empty{display:none}
+:is(#openTalkView,#topicSuggestionsView,#memberView) .primary-button{font-size:14px;padding-inline:18px}
+#issueView .argument-card h3{background:#f5f6ff}
+@media(max-width:700px){
+ :is(#openTalkView,#topicSuggestionsView) .community-board-search{grid-template-columns: minmax(78px,28%) minmax(0,1fr) auto}
+ :is(#openTalkView,#topicSuggestionsView) .community-board-search select{min-width:0;width:100%;padding-inline:5px}
+ :is(#openTalkView,#topicSuggestionsView) .community-board-search [data-board-clear]{grid-column:1/-1}
+ :is(#openTalkView,#topicSuggestionsView) .community-board-write button{width:100%;justify-content:center}
+}
