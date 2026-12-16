@@ -2088,7 +2088,7 @@ function renderHomeIssueLinks(entries) {
   const list = document.querySelector('#homeIssueLinks');
   if (!list) return;
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[character]);
-  const rows = entries.slice(0, 4);
+  const rows = entries.length > 1 ? entries.slice(1, 4) : entries.slice(0, 1);
   if (!rows.length || publishedTopicsLoadState !== 'loaded') {
     list.innerHTML = `<p class="home-issue-empty">${publishedTopicsLoadState === 'loaded' ? '아직 진행 중인 투표가 없습니다.' : '진행 중인 질문을 불러오고 있어요.'}</p>`;
     return;
@@ -2111,6 +2111,45 @@ function homeThumbnailPath(coverPath) {
 function renderHomeFeature(entry) {
  const title=document.querySelector('#homeTitle'), kicker=document.querySelector('#homeFeatureKicker'), summary=document.querySelector('#homeFeatureSummary'), cta=document.querySelector('#homeFeatureCta'), image=document.querySelector('#homeFeatureImage'), caption=document.querySelector('#homeFeatureImageCaption');
  if(!title||!kicker||!summary||!cta||!image)return;
+ image.querySelector('.feature-controls')?.remove();
+ const choices=document.querySelector('#featureChoices');
+ if(choices) {
+   choices.replaceChildren();
+   if(entry) {
+     const [key,topic]=entry;
+     for(const option of topic.voteOptions?.length ? topic.voteOptions : ['찬성','반대']){
+       const link=document.createElement('a');
+       link.href='?issue='+encodeURIComponent(key);
+       link.textContent=option;
+       link.setAttribute('aria-label',option+' 등 선택지와 이유 읽기');
+       link.onclick=e=>{if(!e.ctrlKey&&!e.metaKey){e.preventDefault();openIssue(key);}};
+       choices.append(link);
+     }
+   }
+ }
+ const photos=entry?.[1]?.cardImages?.slice(0,5);
+ if(photos?.length>1){
+   const controls=document.createElement('div');
+   controls.className='feature-controls';
+   let current=0;
+   const count=document.createElement('span');
+   count.setAttribute('aria-live','polite');
+   count.textContent='1 / '+photos.length;
+   for(const step of [-1,1]){
+     const button=document.createElement('button');
+     button.type='button';
+     button.textContent=step<0?'‹':'›';
+     button.setAttribute('aria-label',step<0?'이전 사진':'다음 사진');
+     button.onclick=()=>{
+       current=(current+step+photos.length)%photos.length;
+       image.querySelector('img').src=photos[current];
+       count.textContent=(current+1)+' / '+photos.length;
+     };
+     controls.append(button);
+     if(step<0)controls.append(count);
+   }
+   image.append(controls);
+ }
  const setCaption=(text='')=>{if(!caption)return;caption.textContent=text;caption.classList.toggle('hidden',!text);};
  if(!entry){title.innerHTML='하나의 질문,<br /><em>서로 다른 선택.</em>';kicker.textContent='다른 생각이 모이는 곳, 시선';summary.innerHTML='상황을 읽고 내 선택을 남겨요.<br />다른 사람은 왜 다르게 생각하는지도 살펴보세요.';cta.href='#polls';cta.removeAttribute('data-open-issue');cta.innerHTML='오늘의 질문 보기 <span aria-hidden="true">↓</span>';const img=image.querySelector('img');if(img){img.src='assets/siseon-discussion.webp';img.alt='서로 다른 색의 선택지 카드와 양쪽에서 뻗은 손';}image.dataset.topicImage='concept';setCaption('시선의 공통 상징 이미지');return;}
  const [id,issue]=entry,topicId=getPersistedTopicUuid(id);
@@ -2358,7 +2397,7 @@ document.querySelector('#homeIssueLinks')?.addEventListener('click', (event) => 
   if (!card) return;
   selectedHomeIssueId = issueId;
   document.querySelectorAll('#homeIssueLinks .home-issue-row').forEach(item => item.setAttribute('aria-pressed', String(item === row)));
-  document.querySelector('#homeExploreTitle')?.scrollIntoView({behavior:'smooth',block:'center'});
+  document.querySelector('#polls')?.scrollIntoView({behavior:'smooth',block:'center'});
   const gap = Number.parseFloat(getComputedStyle(pollTrack).columnGap) || 0;
   const stride = card.getBoundingClientRect().width + gap;
   const index = [...pollTrack.querySelectorAll('.poll-card')].indexOf(card);

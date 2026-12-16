@@ -580,3 +580,72 @@ button:disabled{cursor:not-allowed;opacity:.58}
 .promo-generation-progress [data-state="failed"]{color:#a33d31}
 .promo-generation-progress [data-state="succeeded"]{color:#286342}
 .promo-generation-progress [data-state="skipped"]{color:#796c63}
+
+/* Indigo public interface */
+body:not(:has(#adminView:not(.hidden))){
+ --ink:#141529;--muted:#61667a;--line:#e6e7ef;--paper:#fff;--brand-dark:#3124df;--brand-accent:#3929ef;--brand-highlight:#dfdeff;
+ background:white;color:var(--ink)
+}
+body .topbar{background:#fffffff5;border-color:#e9eaf2}
+body .topbar .brand,body .desktop-nav .nav-active,#homeView .home-mobile-nav [aria-current=page]{color:#3424e7}
+.topbar .brand-mark{filter:hue-rotate(112deg) saturate(3) brightness(1.25)}
+body .desktop-nav{color:#202135}
+body .desktop-nav a[data-nav-key=suggestions]{height:40px;align-self:center;border:1px solid #4939ec;border-radius:10px;padding:0 14px;color:#3929df}
+#homeView #home{display:grid;grid-template-columns:1.1fr 1fr;gap:clamp(24px,4vw,56px);min-height:0;background:white;margin:32px auto;border:0;border-radius:0;box-shadow:none;overflow:visible;align-items:stretch}
+#homeView #home .home-intro-copy{padding:10px 0;min-width:0;align-self:center;color:#141529;text-shadow:none}
+#homeView #homeFeatureImage{position:relative;inset:auto;grid-area:1/1;z-index:0;overflow:hidden;border-radius:18px;min-height:370px;background:#eeeefe;pointer-events:auto}
+#homeView #homeFeatureImage:after,#homeView #homeFeatureImage:before,#homeView .home-journey,#homeView #home .home-secondary-action{display:none}
+#homeFeatureImage img{object-fit:cover}
+#homeView #homeFeatureKicker{background:#eeedff;color:#3626db;border:0;border-radius:8px;font-size:14px;font-weight:800;padding:5px 11px}
+#homeView #homeTitle,#homeView #homeTitle em{margin:14px 0 0;font-size:clamp(28px,3vw,42px);line-height:1.28;letter-spacing:-.055em;color:#101125;word-break:keep-all;overflow-wrap:anywhere;text-shadow:none}
+#homeView #homeFeatureSummary{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#606378;font-size:16px;line-height:1.65;margin:12px 0 18px;text-shadow:none}
+#featureChoices{display:grid;gap:10px}
+#featureChoices a{display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid #daddea;border-radius:12px;font-size:17px;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
+#featureChoices a:before{content:"";flex:none;width:17px;height:17px;border-radius:50%;border:2px solid #a4a8bb}
+#featureChoices a:is(:hover,:focus-visible){color:#3424df;border-color:#3424df;background:#f6f5ff}
+#homeView #homeFeatureCta{display:flex;width:100%;justify-content:center;align-items:center;background:#3624e9;color:white;min-height:54px;border:0;border-radius:12px;box-shadow:none;font-size:17px;font-weight:800}
+#homeView #homeFeatureCta:hover{background:#2415bf}
+.feature-controls{display:flex;align-items:center;position:absolute;left:12px;top:12px;background:#101125bf;border-radius:24px;color:white;font-size:13px}
+.feature-controls button{background:none;border:0;color:white;width:44px;height:44px;font-size:24px}
+#homeView .home-issue-desk{display:block;padding:0;width:min(1160px,calc(100% - 48px));border-top:1px solid #e6e7ef;margin:30px auto}
+#homeView .home-issue-desk>.content-section{margin:30px auto}
+#homeView .home-issue-desk .section-heading{align-items:center}
+#homeView .home-issue-desk .section-kicker,#homeView .home-issue-desk .section-heading p{display:none}
+#homeView .section-heading h2,#homeView .home-board-group-heading h3,#homeView .poll-home-title{color:#141529}
+#homeView .section-heading .text-link{color:#3929db;background:none;border:0;white-space:nowrap}
+#homeIssueLinks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+#homeIssueLinks .home-issue-row{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:0;border:1px solid #e3e5ee;border-radius:15px;overflow:hidden;background:white;color:#141529}
+#homeIssueLinks .home-issue-row:hover{border-color:#6056ed;box-shadow:0 5px 20px #25227212}
+#homeIssueLinks .home-issue-row>:first-child{width:100%;height:auto;aspect-ratio:2;object-fit:cover;border-radius:0;background:linear-gradient(120deg,#dfdcff,#b4d6ff)}
+#homeIssueLinks .home-issue-row>span:nth-child(2){padding:16px}
+#homeIssueLinks strong{font-size:17px;word-break:keep-all;overflow-wrap:anywhere}
+#homeIssueLinks small{font-size:12px;color:#656980}
+#homeIssueLinks .home-issue-row>span:last-child{display:none}
+#homeView .home-issue-desk #polls{max-width:800px;padding:22px;border:1px solid #e6e7ef;border-radius:18px;scroll-margin-top:90px}
+#homeView #polls .poll-story-options button:not(:disabled){background:#f5f5ff;color:#272051;border-color:#dedcfb}
+#homeView .home-mobile-nav{background:white;border-color:#e6e7ef}
+@media(max-width:760px){
+ #homeView #home{grid-template-columns:minmax(0,1fr);gap:18px;margin:16px auto;width:calc(100% - 32px)}
+ #homeView #homeFeatureImage{min-height:0;aspect-ratio:1.88;border-radius:14px}
+ #homeView #home .home-intro-copy{padding:0}
+ #homeView #homeTitle{font-size:clamp(25px,6.7vw,32px);margin-top:10px}
+ #homeView #homeFeatureSummary{font-size:14px;margin:9px 0 14px}
+ #featureChoices a{font-size:15px;padding:11px 14px}
+ #homeView .home-issue-desk{width:calc(100% - 32px);margin:24px auto}
+ #homeView .home-issue-desk .section-heading h2{font-size:19px}
+ #homeIssueLinks{grid-template-columns:1fr;gap:0}
+ #homeIssueLinks .home-issue-row{display:grid;grid-template-columns:94px minmax(0,1fr) 12px;align-items:center;gap:12px;border:0;border-bottom:1px solid #eeeef4;padding:12px 0;border-radius:0}
+ #homeIssueLinks .home-issue-row>:first-child{aspect-ratio:1.46;border-radius:9px}
+ #homeIssueLinks .home-issue-row>span:nth-child(2){padding:0}
+ #homeIssueLinks strong{font-size:15px}
+ #homeIssueLinks .home-issue-row>span:last-child{display:block;color:#636681}
+ #homeView .home-issue-desk #polls{padding:12px}
+}
+body .topbar .desktop-nav .nav-active,body .topbar .login-button,#homeView .home-mobile-nav a[aria-current=page]{color:#3525e8}
+body .topbar .desktop-nav .nav-active:after,body .topbar .icon-button span,#homeFeatureKicker:before{background:#3525e8}
+#homeView #homeFeatureKicker{margin-bottom:0}
+#homeView #announcementTicker{background:#f6f7ff;border-color:#ececfa;color:#3c4056}
+#homeView #announcementTicker .ticker-label{color:#3829da;background:#e8e7ff}
+#homeView .home-mobile-nav a:not([aria-current=page]){color:#50556d}
+#homeView .home-issue-desk .poll-story-options button{font-size:15px}
+#homeView .home-issue-desk .poll-summary{font-size:15px}
