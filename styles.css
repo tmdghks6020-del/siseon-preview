@@ -708,3 +708,9 @@ body footer :focus-visible{outline:3px solid #c8c5ff;outline-offset:4px}
  #homeView #polls .poll-home-title{font-size:19px}
  #homeView #homeFeatureImage .feature-message{min-height:inherit}
 }
+#homeView #polls .quick-context .poll-summary{-webkit-line-clamp:4;line-height:1.65;color:#51576c}
+.quick-reasons{margin-top:16px;color:#292d49;font-size:14px;line-height:1.65}
+.quick-reasons ul{padding:0;margin:6px 0;list-style:none}
+.quick-reasons li{margin:6px 0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.quick-reasons b{color:#3525cc;margin-right:5px}
+.quick-reasons li+li b{color:#97450f}

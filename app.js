@@ -2072,7 +2072,7 @@ function renderPollCards() {
     const headline = topicId === storyPilotTopicId ? '공직 참여를\n제한해야 할까?' : issue.title;
     card.className = 'poll-card poll-card-story';
     card.dataset.issueId = id;
-    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body poll-story-body"><div class="quick-context"><div class="poll-meta"><span class="category">${escapeHtml(issue.category || '오늘의 토론')}</span><span>핵심 선택</span></div><h3 class="poll-home-title">${escapeHtml(headline).replace(/\n/g, '<br>')}</h3>${renderReadableParagraphs(window.SISEON_ADMIN_OPERATIONS.summarizePollIntro(issue.intro), 'poll-summary')}</div><div class="quick-options"><p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p></div><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
+    card.innerHTML = `<div class="poll-top"><span class="live-label"><i></i> 진행 중인 투표 <b>${String(index + 1).padStart(2, '0')} / ${entries.length}</b></span><span class="deadline" data-poll-deadline="${escapeHtml(id)}">${formatPollDeadline(issue)}</span></div><div class="poll-body poll-story-body"><div class="quick-context"><div class="poll-meta"><span class="category">${escapeHtml(issue.category || '오늘의 토론')}</span><span>핵심 선택</span></div><h3 class="poll-home-title">${escapeHtml(headline).replace(/\n/g, '<br>')}</h3>${renderQuickContext(issue,options)}</div><div class="quick-options"><p class="poll-story-question">당신이라면 어떤 선택을 할까요?</p><div class="poll-story-options" role="group" aria-label="투표 선택지">${options.map((option, optionIndex) => `<button type="button" class="${optionIndex === 0 ? 'for' : optionIndex === 1 ? 'against' : 'other'}" data-home-vote="${escapeHtml(option)}" data-issue-id="${escapeHtml(id)}">${escapeHtml(option)}</button>`).join('')}</div><p class="poll-story-status" aria-live="polite">로그인 후 메인에서 바로 투표할 수 있어요.</p></div><div class="poll-footer"><a class="primary-button" data-open-issue="${escapeHtml(id)}" href="?issue=${encodeURIComponent(id)}">배경과 양쪽 이유 보기 <span>→</span></a></div></div>`;
     return card;
   }));
   if (countBadge) countBadge.textContent = `${entries.length}개`;
@@ -2106,6 +2106,16 @@ function renderHomeIssueLinks(entries) {
 function homeThumbnailPath(coverPath) {
   const fileName = coverPath.split('/').pop().replace(/\.[^.]+$/, '.jpg');
   return `story-thumbnails/${fileName}`;
+}
+
+function renderQuickContext(issue,options) {
+  const intro=String(issue.intro||'').trim();
+  const background=intro.length>240 ? window.SISEON_ADMIN_OPERATIONS.summarizePollIntro(issue.intro) : intro;
+  const reasons=[issue.cardFor,issue.cardAgainst].map(value=>String(value||'').split(/\r?\n/).map(line=>line.replace(/^\s*(?:[-•]|\d+[.)])\s*/,'').trim()).find(Boolean));
+  const summary=renderReadableParagraphs(background,'poll-summary');
+  if(options.length!==2 || !reasons.every(Boolean))return summary;
+  const rows=reasons.map((reason,i)=>'<li><b>'+escapeSiteText(options[i])+'</b> '+escapeSiteText(reason)+'</li>').join('');
+  return summary+'<div class="quick-reasons"><strong>핵심 쟁점'+(issue.aiPerspectives?' · AI가 작성한 관점':'')+'</strong><ul>'+rows+'</ul></div>';
 }
 
 function homePhotoMessage(topic,index,total) {
