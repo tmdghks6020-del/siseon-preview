@@ -201,9 +201,17 @@
       const to = Math.min(from + pageSize, maxRows) - 1;
       const result = await fetchPage(from, to);
       if (result?.error) return { data: null, error: result.error, count, truncated: false };
+      if (!Array.isArray(result?.data)) {
+        return { data: null, error: new Error('목록 응답을 확인할 수 없습니다. 다시 조회해 주세요.'), count, truncated: false };
+      }
       if (count === null && Number.isFinite(result?.count)) count = result.count;
-      const page = Array.isArray(result?.data) ? result.data : [];
-      if (!page.length) return { data, error: null, count, truncated: false };
+      const page = result.data;
+      if (!page.length) {
+        if (count !== null && data.length < count) {
+          return { data: null, error: new Error('목록이 조회 중 변경되었거나 일부를 불러오지 못했습니다. 다시 조회해 주세요.'), count, truncated: false };
+        }
+        return { data, error: null, count, truncated: false };
+      }
       data.push(...page);
       if (count !== null && data.length >= count) return { data, error: null, count, truncated: false };
     }

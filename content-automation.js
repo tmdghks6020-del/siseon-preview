@@ -668,6 +668,9 @@ document.querySelector('#adminPageContent')?.addEventListener('submit', async (e
       ? { apiKey: formData.get('apiKey'), model: formData.get('model'), accountId: formData.get('accountId') }
       : { accessToken: formData.get('accessToken'), accountId: formData.get('accountId') };
     const status = document.querySelector(`[data-integration-message="${CSS.escape(provider)}"]`);
+    if (!window.confirm(['openai','gemini','groq','cloudflare','openrouter','exaone'].includes(provider)
+      ? '설정 저장 후 '+(provider==='openai'?'이미지 1장 생성':'AI 연결 시험')+'을 실제 실행합니다. 사용량과 요금이 발생할 수 있습니다. 진행할까요?'
+      : '설정 저장 후 해당 채널에 연결 확인 요청을 보냅니다. 진행할까요?')) return;
     const button = event.submitter; button.disabled = true; if (status) status.textContent = '암호화 저장 후 연결을 확인하고 있습니다.';
     try {
       await call('integration-save', { provider, credentials });
@@ -704,6 +707,9 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
     const { integrationAction: action, provider } = integrationButton.dataset;
     integrationButton.disabled = true;
     if(action==='fallback-test') {
+      if (!window.confirm('Groq, Cloudflare, OpenRouter 자동 전환 경로를 실제 호출합니다. 사용량과 요금이 발생할 수 있습니다. 진행할까요?')) {
+        integrationButton.disabled=false; return;
+      }
       const output=document.querySelector('#aiFallbackTestResult');
       if(output) output.textContent='연결된 AI를 우선순위대로 실제 호출하고 있습니다…';
       try {
@@ -724,6 +730,10 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
         await call('integration-disconnect', { provider });
         await renderApiSettings();
       } else if (action === 'test') {
+        if (['openai','gemini','groq','cloudflare','openrouter','exaone'].includes(provider) &&
+          !window.confirm(provider+'에 실제 연결 시험 요청을 보냅니다. '+(provider==='openai'?'이미지 생성 비용이 발생할 수 있습니다.':'사용량과 요금이 발생할 수 있습니다.')+' 진행할까요?')) {
+          integrationButton.disabled=false; return;
+        }
         const status = document.querySelector(`[data-integration-message="${CSS.escape(provider)}"]`);
         if (status) status.textContent = '저장된 연결 정보를 확인하고 있습니다.';
         try {
