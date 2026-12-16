@@ -649,3 +649,27 @@ body .topbar .desktop-nav .nav-active:after,body .topbar .icon-button span,#home
 #homeView .home-mobile-nav a:not([aria-current=page]){color:#50556d}
 #homeView .home-issue-desk .poll-story-options button{font-size:15px}
 #homeView .home-issue-desk .poll-summary{font-size:15px}
+
+/* Public lower sections and shared footer */
+#homeView :is(.text-link,.section-kicker,.home-board-actions a,.outline-button,.home-board-post-foot button,.archive-row small b),
+body .topbar .desktop-nav a:hover {color:#3525df}
+#homeView :is(.home-board-post,.home-board-toolbar,.home-board-comments,.home-board-list,.archive-row,.poll-footer,.home-board-categories button,.outline-button,.home-board-post-foot button){border-color:#e5e6f0}
+#homeView :is(.home-board-post-meta,.home-board-post-meta em,.home-board-post-foot,.home-no-comments,.archive-row small,.archive-row span,.archive-arrow,.section-heading p,.poll-story-question,.poll-story-status,.home-board-categories button){color:#60647c}
+#homeView :is(.home-board-group-heading h3 b,.archive-icon,.archive-row:hover,.home-board-post-foot button.interested,.home-board-actions a:hover,.outline-button:hover){background:#eeedff;color:#3525df}
+#homeView :is(.home-board-categories button.active,.home-board-number,.primary-button){background:#3624e9;border-color:#3624e9;color:white}
+#homeView #polls .poll-story-options button:disabled{background:#f2f3fa;color:#555971;border-color:#dddfee}
+#homeIssueLinks .home-issue-row[aria-pressed=true]{box-shadow:inset 0 0 0 2px #4939ec}
+#homeView #guidelines{background:linear-gradient(115deg,#eeedff,#f7f8ff);color:#18183d}
+#guidelines .topic-mark{color:#aaa5f9}
+#guidelines p,#guidelines .topic-side-note{color:#555977}
+#guidelines a,#guidelines .topic-side-note b{color:#3624d8;border-color:#a9a4fa}
+body footer{background:#19183e;color:#fafaff}
+body footer .brand-mark{filter:hue-rotate(112deg) saturate(3) brightness(1.25)}
+body footer :is(.brand,.footer-support strong,.footer-support button){color:white}
+body footer :is(.footer-brand p,.footer-links a,small){color:#d6d6ef}
+body footer .footer-support{background:#ffffff08;border-color:#ffffff30}
+body footer .footer-support button{border-color:#aaa6e4}
+body footer .footer-support button:hover{background:#4939da}
+body footer a:hover{color:white;text-decoration:underline}
+body footer :focus-visible{outline:3px solid #c8c5ff;outline-offset:4px}
+@media(max-width:760px){body:has(#homeView:not(.hidden)) footer{padding-bottom:calc(72px + env(safe-area-inset-bottom))}}
