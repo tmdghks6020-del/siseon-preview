@@ -528,7 +528,7 @@ async function init() {
         window.dispatchEvent(new CustomEvent('siseon-topic-candidates-loaded', { detail: { candidates: mapped, scheduled: scheduled || [], hidden: hiddenMapped } }));
         return mapped;
       },
-      async discover(keyword, topicField, mode, progress) { const data={keyword,topicField,mode}; return progress ? generateWithProgress(data,progress,'topics-discover') : call('topics-discover',data); },
+      async discover(keyword, topicField, mode, progress, includePrevious=false) { const data={keyword,topicField,mode,includePrevious}; return progress ? generateWithProgress(data,progress,'topics-discover') : call('topics-discover',data); },
       async cardAssets(action, payload) { return call(action, payload); },
       async rewrite(draft) {
         const { id, title, intro, facts, voteOptions, forText, againstText } = draft;

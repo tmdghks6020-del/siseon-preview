@@ -568,6 +568,50 @@ const newsFieldTerms: Record<string, string[]> = {
   "기타": []
 };
 
+type NewsKey={id:string;words:string[];stage:string};
+async function newsKey(title:string):Promise<NewsKey>{
+  const text=title.normalize('NFKC').toLowerCase().replace(/\[[^\]]*\]/g,' ');
+  const words=[...new Set((text.match(/[가-힣a-z0-9]+/g)||[]).map(w=>w.replace(/(에서|으로|까지|에는|은|는|을|를|이|가|에|도|의|과|와)$/,'')).filter(w=>w.length>=2&&!/^(관련|논란|오늘|기자|단독|속보|대한|위한|한다|결국|우려)$/.test(w)))].slice(0,18);
+  const digest=async (s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))).slice(0,12),n=>n.toString(16).padStart(2,'0')).join('');
+  const [id,...tokens]=await Promise.all([text.replace(/[^가-힣a-z0-9]/g,''),...words].map(digest));
+  return {id,words:tokens,stage:text.match(/최종 확정|최종확정|가결|부결|통과|철회|시행|무산|파기환송|선고|폐지 확정|합의 타결/)?.[0]||''};
+}
+function sameNews(next:NewsKey,prior:NewsKey){
+  if(next.id===prior.id)return true;
+  if(next.stage && next.stage!==prior.stage)return false;
+  const overlap=next.words.filter(w=>prior.words.includes(w)).length;
+  return overlap>=3 && overlap>=Math.min(next.words.length,prior.words.length)*0.65;
+}
+async function newsHistory(){
+  const {data,error}=await service.rpc('service_news_seen',{p_items:null,p_include:false});
+  if(error)throw new Error('수집 이력을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.');
+  const history:NewsKey[]=data||[];
+  const since=(days:number)=>new Date(Date.now()-days*86400000).toISOString();
+  for(let offset=0;;offset+=500){
+    const {data:rows,error:readError}=await service.from('topic_candidates')
+      .select('id,title,keys:data_signals->newsKeys')
+      .or('created_at.gte.'+since(7)+',and(status.eq.rejected,decided_at.gte.'+since(7)+'),published_at.gte.'+since(30))
+      .order('id').range(offset,offset+499);
+    if(readError)throw new Error('기존 안건을 확인하지 못했습니다.');
+    for(const row of rows||[]){
+      if(row.title) history.push(await newsKey(row.title));
+      if(Array.isArray(row.keys)) for(const k of row.keys){
+        if(k && typeof k==='object' && !Array.isArray(k) && typeof k.id==='string' && Array.isArray(k.words) && typeof k.stage==='string')
+          history.push({id:k.id,words:k.words.filter((w):w is string=>typeof w==='string'),stage:k.stage});
+      }
+    }
+    if(!rows||rows.length<500)break;
+  }
+  return history;
+}
+async function recordNews(articles:any[],include:boolean){
+  if(!articles.length)return articles;
+  const keys=await Promise.all(articles.map(a=>newsKey(a.title)));
+  const {data,error}=await service.rpc('service_news_seen',{p_items:keys,p_include:include});
+  if(error||!Array.isArray(data))throw new Error('수집 이력 저장 실패 · 다시 수집해 주세요.');
+  return articles.filter((a,i)=>data.includes(keys[i].id));
+}
+
 function debatePool(rows: {article:any;score:number}[]) {
   const pool:any[]=[];
   const seen=new Set<string>();
@@ -595,7 +639,7 @@ function debatePool(rows: {article:any;score:number}[]) {
   return pool;
 }
 
-async function collectTopicNews(keyword = '', field = '전체 분야') {
+async function collectTopicNews(keyword = '', field = '전체 분야', history:NewsKey[] = []) {
   const results = await Promise.allSettled(topicNewsFeeds.map(async ([source, url]) => {
     const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -627,7 +671,15 @@ async function collectTopicNews(keyword = '', field = '전체 분야') {
   if (fieldTerms.length && !ranked.some(item => item.score > 0)) {
     warnings.push(`최근 24시간 내 ${field} 관련 기사가 RSS에서 확인되지 않아 다른 분야의 최신 기사를 표시합니다.`);
   }
-  const articles=debatePool(ranked);
+  const eligible=[];
+  let excluded=0;
+  for(const row of ranked){
+    const key=await newsKey(row.article.title);
+    if(history.some(old=>sameNews(key,old))){ excluded++;continue; }
+    eligible.push(row);
+  }
+  if(excluded)warnings.push('이전 주제와 겹치는 기사 '+excluded+'건 제외');
+  const articles=debatePool(eligible);
   if(!articles.length) warnings.push('최근 24시간 안에 선택과 갈등이 드러나는 기사가 없습니다. 검색 조건을 넓혀 주세요.');
   return {articles,warnings};
 }
@@ -683,8 +735,8 @@ function topicProgressResponse(enabled:boolean, perform:(progress?: (event:any)=
   return new Response(stream,{headers:{...cors,'content-type':'application/x-ndjson; charset=utf-8','cache-control':'no-store'}});
 }
 
-async function screenNewsTopics(keyword: string, field: string, progress?: (event:any)=>void) {
-  const result = await collectTopicNews(keyword, field);
+async function screenNewsTopics(keyword: string, field: string, progress?: (event:any)=>void, history:NewsKey[]=[]) {
+  const result = await collectTopicNews(keyword, field, history);
   if (!result.articles.length) return result;
   const input = result.articles.map((article, index) => ({
     id:index + 1, title:article.title, summary:article.description.slice(0,180)
@@ -867,6 +919,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
   }
   const batchId = `topic-${crypto.randomUUID()}`;
   const now = Date.now();
+  const newsKeys=await Promise.all(headlineBrief.map(article=>newsKey(article.title)));
   const rows = parsed.candidates.map((item: any, index: number) => {
     if (typeof item.isHypothetical !== 'boolean' || typeof item.editorialReview !== 'string' || !item.editorialReview.trim()) throw new Error(`후보 ${index + 1}의 편집 지침 검토 기록이 부족합니다. 다시 생성해 주세요.`);
     if (item.isHypothetical && (!String(item.title).startsWith('[가상 사례]') || !String(item.intro).split(/[.!?\n]/)[0].includes('가상'))) throw new Error(`후보 ${index + 1}의 가상 사례 표시가 누락되었습니다.`);
@@ -888,7 +941,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
       source: coverageSources.map((article: any) => article.source).filter(Boolean).join(' · ') || clean(leadArticle.source, 500), source_date: sourceDate, source_url: leadArticle.url,
       for_text: clean(item.forText, 1400), against_text: clean(item.againstText, 1400),
       search_keywords: (Array.isArray(item.searchKeywords) ? item.searchKeywords : []).map((term: unknown) => clean(term, 80)).filter(Boolean).slice(0, 5),
-      data_signals: { imageKeywords: readImageKeywords(item.imageKeywords), aiProvider: generation.provider, aiModel: generation.model, aiAttempts: generation.attempts, webSearch: generation.webSearch, guidelineVersion: TOPIC_GUIDELINES_VERSION, isHypothetical: item.isHypothetical, editorialReview: clean(item.editorialReview, 2500), generatedAt: new Date().toISOString(), selectedField, generationMode:mode, topicKeyword:keyword, discoveryQueries:queries, discoveryWarnings, manualReviewRequired:mode !== 'news' || needsHumanReview(item) || item.isHypothetical, source: mode === 'news' ? 'Bing News 분야별 검색' : mode === 'fun' ? '가상 상황' : '관리자 제공 소재', relatedHeadlines: coverageSources, coverageSources, primarySources, webSearchCitations: citations.slice(0, 10) },
+      data_signals: { newsKeys:item.headlineRefs.map((ref:number)=>newsKeys[ref-1]), imageKeywords: readImageKeywords(item.imageKeywords), aiProvider: generation.provider, aiModel: generation.model, aiAttempts: generation.attempts, webSearch: generation.webSearch, guidelineVersion: TOPIC_GUIDELINES_VERSION, isHypothetical: item.isHypothetical, editorialReview: clean(item.editorialReview, 2500), generatedAt: new Date().toISOString(), selectedField, generationMode:mode, topicKeyword:keyword, discoveryQueries:queries, discoveryWarnings, manualReviewRequired:mode !== 'news' || needsHumanReview(item) || item.isHypothetical, source: mode === 'news' ? 'Bing News 분야별 검색' : mode === 'fun' ? '가상 상황' : '관리자 제공 소재', relatedHeadlines: coverageSources, coverageSources, primarySources, webSearchCitations: citations.slice(0, 10) },
       created_by: actorId
     };
   });
@@ -1131,7 +1184,12 @@ async function handle(request: Request) {
           })));
           return {...result, articles};
         }
-        return screenNewsTopics(clean(body.keyword,160), clean(body.topicField,60), progress);
+        const include=body.includePrevious===true;
+        const history=include?[]:await newsHistory();
+        const result=await screenNewsTopics(clean(body.keyword,160), clean(body.topicField,60), progress,history);
+        const articles=await recordNews(result.articles,include);
+        if(!articles.length&&!include) result.warnings.push('이전 수집 주제 포함을 선택하거나 나중에 다시 수집해 주세요.');
+        return {...result,articles};
       });
     }
     if (action === 'topics-generate') {

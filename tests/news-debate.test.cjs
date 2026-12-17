@@ -13,3 +13,11 @@ test('only questions with two distinct arguments survive screening',async()=>{
  const {screenNewsTopics}=build(async()=>({articles:rows.map(()=>({title:'버스 요금 인상',description:''})),warnings:[]}),async()=>({parsed:{topics:[good,{...good,id:2,right:good.left},{...good,id:3,left:''},{...good,id:4,decision:'버스 요금 발표했다.'},{...good,id:5,anchor:'보육',decision:'일반 보육을 선택할까?'}]}}),String,true,[]);
  assert.equal((await screenNewsTopics('','')).articles.length,1);
 });
+test('news fingerprints compare duplicates across publishers and allow new stages',async()=>{
+ const {newsKey,sameNews}=Function(require('node:module').stripTypeScriptTypes(part('type NewsKey','async function newsHistory'))+';return {newsKey,sameNews}')();
+ const a=await newsKey('[단독] 서울 시내버스 요금 인상 논란');
+ assert.ok(sameNews(await newsKey('서울 시내버스 요금 인상 반발'),a));
+ assert.ok(!sameNews(await newsKey('서울 시내버스 요금 인상 철회'),a));
+ assert.ok(!sameNews(await newsKey('서울 지하철 요금 동결'),a));
+ assert.ok(!JSON.stringify(a).includes('서울'));
+});

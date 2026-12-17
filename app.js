@@ -2811,7 +2811,7 @@ document.querySelector('#discoverTopicNews')?.addEventListener('click', async ev
   const progress=topicProgressDisplay(document.querySelector('#topicDiscoverProgress'),mode==='community'?'커뮤니티 소재 수집 중…':'공개 RSS 수집 중 · 이후 AI 검토');
   status.textContent = mode === 'community' ? '실시간 베스트에서 토론 소재를 찾고 공개 댓글을 검토하고 있습니다…' : '국내 언론사의 최근 보도에서 판단할 만한 소재를 찾고 있습니다…';
   try {
-    const result = await window.SISEON_TOPIC_ADMIN.discover(document.querySelector('#topicGenerationKeyword').value, document.querySelector('#topicGenerationField').value, mode, event=>progress.attempt(event));
+    const result = await window.SISEON_TOPIC_ADMIN.discover(document.querySelector('#topicGenerationKeyword').value, document.querySelector('#topicGenerationField').value, mode, event=>progress.attempt(event), mode==='news' && document.querySelector('#includePreviousNews').checked);
     progress.finish(true,mode==='community'?'소재 수집 완료':'수집 완료');
     if (mode !== document.querySelector('#topicGenerationMode').value) return;
     discoveredNews = result.articles || [];
@@ -4736,6 +4736,8 @@ document.querySelector('#addVoteOptionButton').addEventListener('click',()=>{
 });
 document.querySelector('#topicGenerationMode').addEventListener('change',event=>{
   for(const el of document.querySelectorAll('.topic-ai-progress')) el.textContent='';
+  for(const id of ['newsHistoryOption','newsHistoryHint']) document.getElementById(id).classList.toggle('hidden',event.target.value!=='news');
+  document.querySelector('#includePreviousNews').checked=false;
   const material = event.target.value === 'material';
   const manual = event.target.value === 'manual';
   const news = ['news','community'].includes(event.target.value);
