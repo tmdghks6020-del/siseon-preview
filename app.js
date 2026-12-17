@@ -2651,9 +2651,10 @@ async function runTopicCardAssets(kind) {
   if (!id || !api?.cardAssets) return;
   const count = Number(document.querySelector('#topicImageCount').value);
   const publicBrief = document.querySelector('#topicPublicBrief').value.trim();
+  if (kind === 'images' && !publicBrief) { status.textContent = '공개 전송용 사진 설명을 입력해 주세요.'; document.querySelector('#topicPublicBrief').focus(); return; }
   const message = kind === 'images'
-    ? count + '장의 OpenAI 이미지를 생성합니다. 이미지마다 API 비용이 발생합니다. 요약이 없으면 Gemini 요약도 생성합니다. 기존 사진을 교체할까요?'
-    : 'Gemini로 저장된 안건의 요약을 생성할까요? 계정 요금제에 따라 비용이 발생할 수 있습니다.';
+    ? count + '장의 OpenAI 이미지를 입력한 사진 설명으로 생성합니다. 이미지마다 API 비용이 발생합니다. 요약이 없으면 Gemini 요약도 생성합니다. 기존 사진을 교체할까요?'
+    : publicBrief ? '입력한 사진 설명을 Gemini에 전송해 요약할까요? 계정 요금제에 따라 비용이 발생할 수 있습니다.' : '저장된 안건 설명을 외부 전송 없이 짧게 정리할까요?';
   if (!window.confirm(message)) return;
   topicAssetBusy = true;
   const buttons = ['#topicSummaryButton','#topicImagesButton'].map(s=>document.querySelector(s));
@@ -2663,7 +2664,7 @@ async function runTopicCardAssets(kind) {
     const initial = editorialState.pending.find(item=>item.id===id);
     if (kind === 'images' && !initial?.dataSignals?.cardSummary) {
       status.textContent = '요약 생성 중입니다.';
-      const result = await api.cardAssets('topics-card-summary',{id});
+      const result = await api.cardAssets('topics-card-summary',{id,publicBrief});
       if (initial) initial.dataSignals = result.dataSignals;
       if (!isVerifiedAdmin || activeDraftId !== id) return;
       renderTopicCardAssets(initial);

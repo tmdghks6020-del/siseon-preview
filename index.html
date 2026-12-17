@@ -328,9 +328,9 @@
                   <fieldset class="topic-source-editor" id="topicCardAssets"><legend>안건 사진과 요약</legend>
                     <p>저장된 안건을 기준으로 사진을 생성합니다. 수정한 내용은 먼저 저장해 주세요. 첫 사진은 메인에 표시하고 전체 사진은 안건과 홍보 카드에 사용합니다.</p>
                     <label for="topicImageCount">사진 수</label><select id="topicImageCount"><option value="3">3장</option><option value="4">4장</option><option value="5">5장</option></select>
-                    <label for="topicPublicBrief">공개 전송용 사진 설명 <small>RSS에서 확인되지 않은 안건에만 필요합니다. 개인정보·비공개 내용은 입력하지 마세요.</small></label>
+                    <label for="topicPublicBrief">공개 전송용 사진 설명 <small>사진 생성 시 필수입니다. 개인정보·비공개 내용은 입력하지 마세요.</small></label>
                     <input id="topicPublicBrief" maxlength="300" placeholder="예: 공공 회의실의 빈 의자와 책상" />
-                    <p>공개 RSS가 확인되면 Gemini가 기사 요약을 작성합니다. 확인되지 않으면 안건 설명을 로컬에서 짧게 정리합니다.</p>
+                    <p>입력한 설명으로 Gemini가 요약하고 OpenAI가 사진을 만듭니다. 설명을 비워 두면 안건 설명을 외부 전송 없이 요약할 수 있습니다.</p>
                     <div class="admin-actions"><button type="button" class="admin-secondary" id="topicSummaryButton">요약 생성</button><button type="button" class="admin-secondary" id="topicImagesButton">OpenAI 사진 생성</button></div>
                     <p id="topicAssetsStatus" role="status" aria-live="polite"></p><label for="topicCardSummary">메인 요약 <small>수정 후 안건 저장</small></label><textarea id="topicCardSummary" name="cardSummary" maxlength="160" rows="3"></textarea><div id="topicCardImages" class="topic-card-images"></div>
                   </fieldset>
@@ -533,7 +533,7 @@
   <script src="supabase-config.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="admin-operations.js?v=audit-csv-20261215-suggestion-count-20261216"></script>
-  <script src="app.js?v=promo-layout-20261215-suggestion-count-20261216-indigo6-progress6"></script>
+  <script src="app.js?v=promo-layout-20261215-suggestion-count-20261216-indigo6-progress6-photo-brief-20261217"></script>
   <script type="module" src="content-automation.js?v=ai-fixed-model-fields-20261216-role-save-topic-progress6"></script>
 <style>
 .admin-demo-notice { display: block; }

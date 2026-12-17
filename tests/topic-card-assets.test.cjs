@@ -42,10 +42,12 @@ test('topic assets are stored on pending candidates and published through a limi
 
 test('pending editorial text never supplies external card AI context',()=>{
   const route=backend.slice(backend.indexOf("if (action === 'topics-card-summary'"),backend.indexOf("if (action === 'promo-background'"));
-  assert.match(route,/verifiedPublicCardSource\(candidate\.source_url\)/);
-  assert.match(route,/redactTextFieldsForAi\(publicSource\)/);
-  assert.doesNotMatch(route,/visualBrief:publicBrief/);
-  assert.match(route,/if \(!publicSource\) return fail\(/);
-  assert.doesNotMatch(route,/redactTextFieldsForAi\(\{title:candidate/);
-  assert.match(route,/cardSummaryProvider:publicSource\?'gemini':'local'/);
+  assert.doesNotMatch(route,/verifiedPublicCardSource|source_url|publicSource/);
+  assert.match(route,/cardSummaryProvider:publicBrief\?'gemini':'local'/);
+  const image=route.slice(route.indexOf('if (!publicBrief)'),route.indexOf('uploadedPath = \'topics/'));
+  assert.doesNotMatch(image,/candidate\.|signals\./);
+  const run=vm.runInNewContext('(async(publicBrief)=>{'+image+'return image;})',{
+    fail:(_,status)=>status,redactTextFieldsForAi:x=>x,generateSocialImage:async x=>x,scenes:['setting'],index:0
+  });
+  return Promise.all([run('').then(x=>assert.equal(x,400)),run('시험장').then(x=>assert.match(x,/시험장/))]);
 });
