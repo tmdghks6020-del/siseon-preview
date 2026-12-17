@@ -1916,7 +1916,7 @@ function renderIssueContent() {
   
   const standard = JSON.stringify(options) === JSON.stringify(['찬성','반대','판단 보류']);
   const facts = issue.facts.map((fact) => `<li>${escapeHtml(fact)}</li>`).join('');
-  const argumentCards = (items, side, title) => `<article class="argument-card ${side}"><h3><span>${side === 'for' ? '+' : '−'}</span> ${escapeHtml(title)}</h3><div class="argument-body"><ol class="argument-points">${items.flatMap(([heading, text]) => splitReadablePoints(text).map((point) => ({ heading, point }))).map(({ heading, point }) => `<li>${heading && heading !== '주요 논거' ? `<b>${escapeHtml(heading)}</b>` : ''}<p>${escapeHtml(point)}</p></li>`).join('')}</ol><small>각 항목은 토론용 관점이며, 사실은 출처에서 확인해 주세요.</small></div></article>`;
+  const argumentCards = (items, side, title) => `<article class="argument-card ${side}"><h3><span>${side === 'for' ? '+' : '−'}</span> ${escapeHtml(title)}</h3><div class="argument-body"><ol class="argument-points">${items.flatMap(([heading, text]) => splitReadablePoints(text).map((point) => ({ heading, point }))).map(({ heading, point }) => `<li>${heading && heading !== '주요 논거' ? `<b>${escapeHtml(heading)}</b>` : ''}<p>${escapeHtml(point)}</p></li>`).join('')}</ol><small>각 항목은 토론용 관점이며, 사실과 해석을 구분해 주세요.</small></div></article>`;
   const detail = document.querySelector('#issueView .issue-content');
   detail.innerHTML = `
     <div class="issue-meta"><span class="category">${escapeHtml(issue.category || '오늘의 토론')}</span><span>${activeIssueIsArchived ? `${activeIssueIsReadOnly ? '지난 투표 · 읽기 전용' : '지난 투표 · 댓글 가능'}${archivedDate ? ` · 보관 ${archivedDate}` : ''}` : `투표 마감 ${formatPollDeadline(issue)}`}</span><span>·</span><span>읽는 시간 3분</span></div>
@@ -2471,7 +2471,7 @@ document.querySelector('#archivePageList').addEventListener('click', (event) => 
 const adminView = document.querySelector('#adminView');
 const adminEntryButton = document.querySelector('#adminEntryButton');
 const editorialForm = document.querySelector('#editorialForm');
-const editorialFieldNames = ['category', 'title', 'intro', 'facts', 'imageKeywords', 'source', 'sourceDate', 'sourceUrl', 'forText', 'againstText'];
+const editorialFieldNames = ['category', 'title', 'intro', 'facts', 'imageKeywords', 'forText', 'againstText'];
 let isVerifiedAdmin = false;
 let adminDataRevision = 0;
 let requestedAdminPage = new URLSearchParams(window.location.search).get('adminPage') === 'announcements' ? 'announcements' : 'overview';
@@ -2510,7 +2510,7 @@ function currentDraftFromForm() {
     id: activeDraftId || editorialState.pending[0]?.id || `editorial-${Date.now()}`,
     category: values.category.trim(), title: values.title.trim(), intro: values.intro.trim(),
     facts: values.facts.split('\n').map((fact) => fact.trim()).filter(Boolean),
-    source: values.source.trim(), sourceDate: values.sourceDate.trim() || null, sourceUrl: values.sourceUrl.trim(),
+
     forText: values.forText.trim(), againstText: values.againstText.trim()
   };
 }
@@ -2521,7 +2521,7 @@ function updateAdminPreview() {
   document.querySelector('#previewCategory').textContent = draft.category || '카테고리';
   document.querySelector('#previewTitle').textContent = draft.title || '투표 제목';
   document.querySelector('#previewIntro').textContent = draft.intro || '주제 설명';
-  document.querySelector('#previewRecency').textContent = draft.trendingReason ? `최근 이슈 근거: ${draft.trendingReason}` : '최근 이슈 근거가 별도로 기록되지 않았습니다. 보도 날짜와 출처의 시의성을 확인해 주세요.';
+  document.querySelector('#previewRecency').textContent = draft.trendingReason ? `최근 이슈 근거: ${draft.trendingReason}` : '최근 이슈 근거가 별도로 기록되지 않았습니다. 상황의 시의성을 확인해 주세요.';
   document.querySelector('#previewFor').textContent = [draft.voteOptions[0], draft.forText].filter(Boolean).join(' · ');
   document.querySelector('#previewAgainst').textContent = [draft.voteOptions[1], draft.againstText].filter(Boolean).join(' · ');
   const facts = document.querySelector('#previewFacts');
@@ -2592,25 +2592,10 @@ function renderReviewQueue() {
     const batchLabel = draft.dataSignals?.generationMode === 'manual' ? '운영자 직접 작성 · 검토 필요' : batch.length ? `이번 생성 후보 ${batch.length}개 중 ${batchPosition}번` : 'AI 검토 안건';
     const recency = draft.trendingReason ? `<small>주제 선정 이유 · ${escapeAdminHtml(draft.trendingReason)}</small>` : '';
     const selectedField = (draft.dataSignals?.manualReviewRequired ? '<small>관리자 직접 승인 필요 · 자동 승인 제외</small>' : '') + (draft.selectedField ? `<small>후보 생성 분야 · ${escapeAdminHtml(draft.selectedField)}</small>` : '');
-    const sourceCandidates = [
-      ...(draft.sourceUrl ? [{ title: draft.source || '대표 기사', publisher: draft.source || '', publishedAt: draft.sourceDate || '', url: draft.sourceUrl, kind: '대표 기사' }] : []),
-      ...(Array.isArray(draft.dataSignals?.coverageSources) ? draft.dataSignals.coverageSources.map((source) => ({ ...source, kind: '수집 기사', publisher: source.source || source.publisher })) : []),
-      ...(Array.isArray(draft.dataSignals?.primarySources) ? draft.dataSignals.primarySources.map((source) => ({ ...source, kind: '원자료' })) : [])
-    ].filter((source) => safeHttpsUrl(source.url));
-    const seenSourceUrls = new Set();
-    const sourceRows = sourceCandidates.filter((source) => {
-      const url = safeHttpsUrl(source.url);
-      if (seenSourceUrls.has(url)) return false;
-      seenSourceUrls.add(url);
-      return true;
-    }).slice(0, 10);
-    const evidence = sourceRows.length
-      ? `<section class="review-source-list"><strong>검토 출처</strong><ul>${sourceRows.map((source) => `<li><span>${escapeAdminHtml(source.kind)}${source.publisher ? ` · ${escapeAdminHtml(source.publisher)}` : ''}${source.publishedAt ? ` · ${escapeAdminHtml(source.publishedAt)}` : ''}</span><a href="${escapeAdminHtml(safeHttpsUrl(source.url))}" target="_blank" rel="noopener noreferrer">${escapeAdminHtml(source.title || source.url)}</a>${source.supports ? `<small>${escapeAdminHtml(source.supports)}</small>` : ''}</li>`).join('')}</ul></section>`
-      : '<p class="review-source-warning">검증 가능한 출처 링크가 없습니다. 원자료를 확인하기 전에는 공개하지 마세요.</p>';
     const reviewNote = [draft.dataSignals?.aiProvider ? `생성 AI: ${draft.dataSignals.aiProvider} · ${draft.dataSignals.aiModel || ''}` : '', draft.dataSignals?.editorialReview].filter(Boolean).join('\n');
     const guidelineNote = draft.dataSignals?.guidelineVersion ? `<small>작성 지침 · ${escapeAdminHtml(draft.dataSignals.guidelineVersion)}</small>` : '<small>새 작성 지침 적용 전 후보</small>';
     const bingEvidence = `${guidelineNote}${reviewNote ? `<details><summary>AI 편집 검토 의견</summary><p style="white-space:pre-wrap">${escapeAdminHtml(reviewNote)}</p></details>` : ''}`;
-    return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} · 운영자 검토 필요</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<small class="topic-quality">${topicQuality(draft,sourceRows)}</small><details><summary>편집 정보</summary>${selectedField}${recency}${evidence}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? '검토 중' : '검토하기'} <span>→</span></button></article>`;
+    return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} · 운영자 검토 필요</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<small class="topic-quality">${topicQuality(draft)}</small><details><summary>편집 정보</summary>${selectedField}${recency}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? '검토 중' : '검토하기'} <span>→</span></button></article>`;
   }).join('') || `<div class="empty-draft">${matchingDrafts.length ? '이 페이지에 표시할 후보가 없습니다.' : searchQuery ? '검색 조건에 맞는 검토 후보가 없습니다.' : categoryDrafts.length ? '선택한 분야의 검토 대기 안건이 없습니다.' : '검토 대기 안건이 없습니다.'}</div>`;
   const scheduledMarkup = scheduledTopicQueue.length ? `<section class="scheduled-topic-queue"><h3>예약 공개 안건 ${scheduledTopicQueue.length}건</h3>${scheduledTopicQueue.map((topic) => `<article><strong>${escapeAdminHtml(topic.title)}</strong><span>${escapeAdminHtml(topic.category)} · ${new Date(topic.scheduled_for).toLocaleString('ko-KR')} 공개 예정</span></article>`).join('')}</section>` : '';
   queue.innerHTML = `${pendingMarkup}${scheduledMarkup}`;
@@ -2760,14 +2745,14 @@ editTopicSelection.addEventListener('click', () => {
 });
 
 const topicAiLabels={gemini:'Gemini',groq:'Groq',cloudflare:'Cloudflare',openrouter:'OpenRouter',openai:'OpenAI',exaone:'EXAONE'};
-function topicQuality(draft, sources) {
+function topicQuality(draft) {
   const missing=[];
   const clean=v=>String(v||'').trim();
   if(!clean(draft.title)) missing.push('질문');
   if(!clean(draft.intro)) missing.push('배경');
   if(!Array.isArray(draft.voteOptions)||new Set(draft.voteOptions.map(clean).filter(Boolean)).size<2) missing.push('서로 다른 선택지 2개');
   if(!clean(draft.forText)||!clean(draft.againstText)||clean(draft.forText)===clean(draft.againstText)) missing.push('양측 논거');
-  if(!sources.length && !draft.dataSignals?.isHypothetical && draft.dataSignals?.generationMode!=='manual') missing.push('출처 링크');
+
   return missing.length?'확인 필요 · '+missing.join(', '):'기본 항목 확인 · 사실과 균형은 직접 검토해 주세요';
 }
 function topicFailureHint(reason) {
@@ -2838,7 +2823,7 @@ document.querySelector('#discoverTopicNews')?.addEventListener('click', async ev
       return '<small>' + (review?.status === 'no_split' ? '공개 댓글에서 뚜렷한 대립을 확인하지 못했습니다.' : '공개 원문이나 댓글을 충분히 읽지 못했습니다.') + '</small>';
     };
     const rows = discoveredNews.map((item, index) =>
-      `<div class="topic-news-choice"><label><input type="checkbox" value="${index}"><span><strong>${escapeAdminHtml(item.title)}</strong><small>${escapeAdminHtml(item.source)}${mode === 'community' && item.description ? ' · ' + escapeAdminHtml(item.description) : ''}</small>${item.decision ? '<small>판단할 결정 · ' + escapeAdminHtml(item.decision) + '</small>' : ''}${commentPreview(item)}</span></label><a href="${escapeAdminHtml(item.url)}" target="_blank" rel="noopener noreferrer" aria-label="${escapeAdminHtml(item.title)} 원문">원문 ↗</a></div>`
+      `<div class="topic-news-choice"><label><input type="checkbox" value="${index}"><span><strong>${escapeAdminHtml(item.title)}</strong><small>${mode === 'community' && item.description ? ' · ' + escapeAdminHtml(item.description) : ''}</small>${item.decision ? '<small>판단할 결정 · ' + escapeAdminHtml(item.decision) + '</small>' : ''}${commentPreview(item)}</span></label></div>`
     );
     rssResults.innerHTML = rows.length
       ? rows.slice(0, 8).join('') + (rows.length > 8 ? `<details><summary>주제 ${rows.length - 8}개 더 보기</summary>${rows.slice(8).join('')}</details>` : '')
@@ -2889,7 +2874,7 @@ document.querySelector('#generateTopicCandidatesButton')?.addEventListener('clic
   const progress=topicProgressDisplay(document.querySelector('#topicGenerateProgress'),'요청 준비 중…');
   button.disabled = true; status.textContent = '선택한 방식으로 질문과 선택지를 만들고 있습니다…';
   try {
-    const result = await api.generate({ topicField, selectedNews, generationMode: document.querySelector('#topicGenerationMode').value, topicKeyword: document.querySelector('#topicGenerationKeyword').value, sourceText: document.querySelector('#topicGenerationSourceText').value, sourceUrl: document.querySelector('#topicGenerationSourceUrl').value, brief: document.querySelector('#topicGenerationBrief').value, existingTitles: activeIssueIds.map((id) => issues[id]?.title).filter(Boolean) },event=>progress.attempt(event));
+    const result = await api.generate({ topicField, selectedNews, generationMode: document.querySelector('#topicGenerationMode').value, topicKeyword: document.querySelector('#topicGenerationKeyword').value, sourceText: document.querySelector('#topicGenerationSourceText').value, brief: document.querySelector('#topicGenerationBrief').value, existingTitles: activeIssueIds.map((id) => issues[id]?.title).filter(Boolean) },event=>progress.attempt(event));
 
     if(!result.generatedCount){progress.finish(false,"추가된 후보 없음");status.textContent=result.discoveryWarnings?.join(" · ")||"중복 여부와 기사 내용을 확인해 주세요.";return;}
     if(result.refreshWarning){
@@ -3344,7 +3329,7 @@ function renderAdminPage(page = currentAdminPage) {
     const openReports = adminQueueCounts.reports ?? '—';
     const unanswered = adminQueueCounts.inquiries ?? '—';
     const openPartners = adminQueueCounts.partnerships ?? '—';
-    content.innerHTML = `${header('OPERATIONS OVERVIEW', '운영 대시보드', '오늘의 커뮤니티 현황과 우선 처리할 업무를 확인하세요.', '<span class="today-date">Supabase 운영 데이터</span>')}<div class="overview-metrics"><button class="overview-metric" data-admin-page="members"><span>총 회원수</span><strong>${memberTotalCount.toLocaleString('ko-KR')}<small>명</small></strong><em>인증 회원 프로필 집계</em><i>회원 관리 →</i></button><button class="overview-metric" data-admin-page="polls"><span>진행 중인 투표</span><strong>${activeIssueIds.length}<small>건</small></strong><em>30일 운영 · 승인 시 30개 유지</em><i>투표 관리 →</i></button><button class="overview-metric attention" data-admin-page="reviews"><span>검토할 AI 안건</span><strong>${editorialState.pending.length}<small>건</small></strong><em>관리자 승인 전에는 공개되지 않음</em><i>안건 검토 →</i></button><button class="overview-metric" data-admin-page="inquiries"><span>회원 문의 접수</span><strong>${adminListViews.inquiries.totalRows ?? '—'}<small>건</small></strong><em>미답변 ${unanswered}건</em><i>문의 확인 →</i></button><button class="overview-metric" data-admin-page="partnerships"><span>제휴 문의 접수</span><strong>${adminListViews.partnerships.totalRows ?? '—'}<small>건</small></strong><em>미완료 ${openPartners}건</em><i>제휴 검토 →</i></button><button class="overview-metric attention" data-admin-page="reports"><span>미검토 신고</span><strong>${openReports}<small>건</small></strong><em>모욕·혐오 표현 신고 포함</em><i>신고 처리 →</i></button></div><section class="admin-card" data-today-traffic style="margin-top:14px"><div class="admin-card-heading"><h2>오늘 방문자</h2><strong data-visit-total>—</strong></div><p class="admin-footnote">한국 시간 기준 · 익명 브라우저 식별자 기반 추정치입니다. 저장값 초기화나 자동화 호출로 실제 사람 수와 다를 수 있습니다.</p><h3>유입 경로</h3><div class="activity-list" data-visit-paths aria-live="polite">방문 통계를 불러오는 중입니다.</div></section><div class="overview-columns"><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">NEEDS ATTENTION</span><h2>먼저 확인할 업무</h2></div></div><button class="priority-link" data-admin-page="reviews"><span class="priority-mark">✦</span><span><strong>AI 추천 안건 검토</strong><small>${editorialState.pending.length}건 · 출처와 양측 관점을 확인하고 승인</small></span><b>→</b></button><button class="priority-link" data-admin-page="reports"><span class="priority-mark danger">⚑</span><span><strong>회원 신고 검토</strong><small>${openReports}건 · 모욕·혐오·도배 신고 대기</small></span><b>→</b></button><button class="priority-link" data-admin-page="inquiries"><span class="priority-mark">✉</span><span><strong>미답변 문의</strong><small>${unanswered}건 · 접수 순으로 확인</small></span><b>→</b></button><button class="priority-link" data-admin-page="partnerships"><span class="priority-mark">◇</span><span><strong>제휴 문의 확인</strong><small>${openPartners}건 · 협력 제안 검토</small></span><b>→</b></button></section><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">RECENT ACTIVITY</span><h2>최근 운영 기록</h2></div><button data-admin-page="audit">전체 보기 →</button></div><div class="activity-list">${auditRows(latestAudit)}</div></section></div>`;
+    content.innerHTML = `${header('OPERATIONS OVERVIEW', '운영 대시보드', '오늘의 커뮤니티 현황과 우선 처리할 업무를 확인하세요.', '<span class="today-date">Supabase 운영 데이터</span>')}<div class="overview-metrics"><button class="overview-metric" data-admin-page="members"><span>총 회원수</span><strong>${memberTotalCount.toLocaleString('ko-KR')}<small>명</small></strong><em>인증 회원 프로필 집계</em><i>회원 관리 →</i></button><button class="overview-metric" data-admin-page="polls"><span>진행 중인 투표</span><strong>${activeIssueIds.length}<small>건</small></strong><em>30일 운영 · 승인 시 30개 유지</em><i>투표 관리 →</i></button><button class="overview-metric attention" data-admin-page="reviews"><span>검토할 AI 안건</span><strong>${editorialState.pending.length}<small>건</small></strong><em>관리자 승인 전에는 공개되지 않음</em><i>안건 검토 →</i></button><button class="overview-metric" data-admin-page="inquiries"><span>회원 문의 접수</span><strong>${adminListViews.inquiries.totalRows ?? '—'}<small>건</small></strong><em>미답변 ${unanswered}건</em><i>문의 확인 →</i></button><button class="overview-metric" data-admin-page="partnerships"><span>제휴 문의 접수</span><strong>${adminListViews.partnerships.totalRows ?? '—'}<small>건</small></strong><em>미완료 ${openPartners}건</em><i>제휴 검토 →</i></button><button class="overview-metric attention" data-admin-page="reports"><span>미검토 신고</span><strong>${openReports}<small>건</small></strong><em>모욕·혐오 표현 신고 포함</em><i>신고 처리 →</i></button></div><section class="admin-card" data-today-traffic style="margin-top:14px"><div class="admin-card-heading"><h2>오늘 방문자</h2><strong data-visit-total>—</strong></div><p class="admin-footnote">한국 시간 기준 · 익명 브라우저 식별자 기반 추정치입니다. 저장값 초기화나 자동화 호출로 실제 사람 수와 다를 수 있습니다.</p><h3>유입 경로</h3><div class="activity-list" data-visit-paths aria-live="polite">방문 통계를 불러오는 중입니다.</div></section><div class="overview-columns"><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">NEEDS ATTENTION</span><h2>먼저 확인할 업무</h2></div></div><button class="priority-link" data-admin-page="reviews"><span class="priority-mark">✦</span><span><strong>AI 추천 안건 검토</strong><small>${editorialState.pending.length}건 · 사실과 양측 관점을 확인하고 승인</small></span><b>→</b></button><button class="priority-link" data-admin-page="reports"><span class="priority-mark danger">⚑</span><span><strong>회원 신고 검토</strong><small>${openReports}건 · 모욕·혐오·도배 신고 대기</small></span><b>→</b></button><button class="priority-link" data-admin-page="inquiries"><span class="priority-mark">✉</span><span><strong>미답변 문의</strong><small>${unanswered}건 · 접수 순으로 확인</small></span><b>→</b></button><button class="priority-link" data-admin-page="partnerships"><span class="priority-mark">◇</span><span><strong>제휴 문의 확인</strong><small>${openPartners}건 · 협력 제안 검토</small></span><b>→</b></button></section><section class="admin-card"><div class="admin-card-heading"><div><span class="section-kicker">RECENT ACTIVITY</span><h2>최근 운영 기록</h2></div><button data-admin-page="audit">전체 보기 →</button></div><div class="activity-list">${auditRows(latestAudit)}</div></section></div>`;
     void renderTodayTraffic(content.querySelector('[data-today-traffic]'));
   } else if (page === 'reviews') {
     document.querySelector('#adminPageContent').classList.add('hidden');
@@ -3353,16 +3338,16 @@ function renderAdminPage(page = currentAdminPage) {
   } else if (page === 'polls') {
     const activePollRows = activeIssueIds.map((id) => {
       const item = issues[id];
-      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>${formatPollDeadline(item)} 마감 · 진행 중</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status status-good">진행 중</span></td><td>${escapeAdminHtml(item.source)}</td><td><div class="row-actions"><button type="button" class="table-action" data-home-pin="${escapeAdminHtml(id)}" ${homePlacement ? '' : 'disabled'}>${!homePlacement ? '대표 설정 확인 필요' : homePlacement.pinned===item.topicUuid ? '메인 고정 해제' : '메인 대표 고정'}</button><button data-poll-promo-manage="${escapeAdminHtml(id)}" class="table-action">홍보 관리</button><button data-poll-management="hide" data-id="${escapeAdminHtml(id)}" class="table-action">임시 숨김</button><button data-poll-management="archive" data-id="${escapeAdminHtml(id)}" class="table-action">지난 투표로 이동</button><button data-poll-management="delete" data-id="${escapeAdminHtml(id)}" class="table-action danger-action" style="color:#a74d3a;border-color:#ead1ca">삭제</button></div><button type="button" class="table-action" data-beta-tally="${escapeAdminHtml(id)}">회원·AI 집계 보기</button><div class="poll-promo-status" role="status" data-beta-tally-result></div><div class="poll-promo-status" data-promo-status="${escapeAdminHtml(id)}">홍보 상태 확인 중</div></td></tr>`;
+      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>${formatPollDeadline(item)} 마감 · 진행 중</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status status-good">진행 중</span></td><td><div class="row-actions"><button type="button" class="table-action" data-home-pin="${escapeAdminHtml(id)}" ${homePlacement ? '' : 'disabled'}>${!homePlacement ? '대표 설정 확인 필요' : homePlacement.pinned===item.topicUuid ? '메인 고정 해제' : '메인 대표 고정'}</button><button data-poll-promo-manage="${escapeAdminHtml(id)}" class="table-action">홍보 관리</button><button data-poll-management="hide" data-id="${escapeAdminHtml(id)}" class="table-action">임시 숨김</button><button data-poll-management="archive" data-id="${escapeAdminHtml(id)}" class="table-action">지난 투표로 이동</button><button data-poll-management="delete" data-id="${escapeAdminHtml(id)}" class="table-action danger-action" style="color:#a74d3a;border-color:#ead1ca">삭제</button></div><button type="button" class="table-action" data-beta-tally="${escapeAdminHtml(id)}">회원·AI 집계 보기</button><div class="poll-promo-status" role="status" data-beta-tally-result></div><div class="poll-promo-status" data-promo-status="${escapeAdminHtml(id)}">홍보 상태 확인 중</div></td></tr>`;
     }).join('');
     const hiddenPollRows = hiddenTopicsForAdmin.map((item) => {
       const canRestore = Number.isFinite(Date.parse(item.expiresAt || '')) && Date.parse(item.expiresAt) > Date.now();
       const action = canRestore
         ? `<button data-poll-management="restore-hidden" data-id="topic-${escapeAdminHtml(item.id)}" class="table-action">투표 기간 중 공개 복구</button>`
         : '<button class="table-action" disabled>투표 기간 종료 · 검토 필요</button>';
-      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>임시 숨김 · ${item.hiddenAt ? new Date(item.hiddenAt).toLocaleString('ko-KR') : '시간 확인 중'} · 기존 마감 ${item.expiresAt ? new Date(item.expiresAt).toLocaleDateString('ko-KR') : '확인 중'}</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status">${canRestore ? '관리자 검토 중' : '투표 기간 종료'}</span></td><td>${escapeAdminHtml(item.source || '출처 확인 필요')}</td><td>${action}</td></tr>`;
+      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>임시 숨김 · ${item.hiddenAt ? new Date(item.hiddenAt).toLocaleString('ko-KR') : '시간 확인 중'} · 기존 마감 ${item.expiresAt ? new Date(item.expiresAt).toLocaleDateString('ko-KR') : '확인 중'}</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status">${canRestore ? '관리자 검토 중' : '투표 기간 종료'}</span></td><td>${action}</td></tr>`;
     }).join('');
-    content.innerHTML = `${header('POLL MANAGEMENT', '투표 관리', `진행 중인 안건 ${activeIssueIds.length}건 · 임시 숨김은 투표와 기존 데이터를 보존하고, 숨김 동안 신규 참여를 막습니다.`)}<div class="table-toolbar"><span>진행 중 <b>${activeIssueIds.length}</b>건</span><input id="pollSearch" placeholder="투표 제목 검색" aria-label="투표 검색" /></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>주제</th><th>분야</th><th>상태</th><th>출처</th><th>관리</th></tr></thead><tbody>${activePollRows || '<tr><td colspan="5">진행 중인 투표가 없습니다.</td></tr>'}</tbody></table></div><section class="admin-card" style="margin-top:18px"><div class="admin-card-heading"><div><span class="section-kicker">HIDDEN FOR REVIEW</span><h2>임시 숨김 · 관리자 검토</h2></div><strong>${hiddenTopicsForAdmin.length}</strong></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>주제</th><th>분야</th><th>상태</th><th>출처</th><th>관리</th></tr></thead><tbody>${hiddenPollRows || '<tr><td colspan="5">임시 숨김 안건이 없습니다.</td></tr>'}</tbody></table></div><p class="admin-footnote">숨김 중에는 공개 목록과 직접 링크에서 안건을 열 수 없고 신규 투표·토론 작성이 차단됩니다. 기존 투표·토론 데이터와 원래 마감 시각은 유지됩니다. 투표 기간이 끝나면 공개 복구 대신 종료 안건으로 재검토해야 합니다.</p></section><p class="admin-footnote">‘지난 투표로 이동’은 투표를 즉시 종료하고 결과를 보관함에 공개합니다. ‘삭제’는 사용자 화면과 검색용 사이트맵에서 내립니다. 승인된 Supabase 안건의 서버 변경은 운영 기록에 남습니다.</p>`;
+    content.innerHTML = `${header('POLL MANAGEMENT', '투표 관리', `진행 중인 안건 ${activeIssueIds.length}건 · 임시 숨김은 투표와 기존 데이터를 보존하고, 숨김 동안 신규 참여를 막습니다.`)}<div class="table-toolbar"><span>진행 중 <b>${activeIssueIds.length}</b>건</span><input id="pollSearch" placeholder="투표 제목 검색" aria-label="투표 검색" /></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>주제</th><th>분야</th><th>상태</th><th>관리</th></tr></thead><tbody>${activePollRows || '<tr><td colspan="4">진행 중인 투표가 없습니다.</td></tr>'}</tbody></table></div><section class="admin-card" style="margin-top:18px"><div class="admin-card-heading"><div><span class="section-kicker">HIDDEN FOR REVIEW</span><h2>임시 숨김 · 관리자 검토</h2></div><strong>${hiddenTopicsForAdmin.length}</strong></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>주제</th><th>분야</th><th>상태</th><th>관리</th></tr></thead><tbody>${hiddenPollRows || '<tr><td colspan="4">임시 숨김 안건이 없습니다.</td></tr>'}</tbody></table></div><p class="admin-footnote">숨김 중에는 공개 목록과 직접 링크에서 안건을 열 수 없고 신규 투표·토론 작성이 차단됩니다. 기존 투표·토론 데이터와 원래 마감 시각은 유지됩니다. 투표 기간이 끝나면 공개 복구 대신 종료 안건으로 재검토해야 합니다.</p></section><p class="admin-footnote">‘지난 투표로 이동’은 투표를 즉시 종료하고 결과를 보관함에 공개합니다. ‘삭제’는 사용자 화면과 검색용 사이트맵에서 내립니다. 승인된 Supabase 안건의 서버 변경은 운영 기록에 남습니다.</p>`;
     window.SISEON_CONTENT_AUTOMATION?.loadContents();
   } else if (page === 'archive') {
     content.innerHTML = `${header('PAST CONVERSATIONS', '지난 투표 보관함', '종료된 투표의 결과와 토론을 확인합니다. 보관 기간이 지난 투표는 읽기 전용으로 표시됩니다.')}<div class="archive-list admin-archive-list" id="adminArchiveList"></div>`;
@@ -3854,7 +3839,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
         const forView = (issue.forArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         const againstView = (issue.againstArguments || []).map(([heading,body]) => `${heading}: ${body}`).join('\n');
         try {
-          const result = await automation.generateForPoll({ issueId, title: issue.title, cardCount, cardImages:issue.cardImages || [], summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: issue.sourceUrl ? [issue.sourceUrl] : [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; }, onProgress);
+          const result = await automation.generateForPoll({ issueId, title: issue.title, cardCount, cardImages:issue.cardImages || [], summary: `${issue.intro}\n\n확인된 사실\n${facts}`, forView, againstView, sources: [] }, selected, () => { submit.textContent = '홍보 이미지를 만들고 있습니다…'; }, onProgress);
           if (result.imageErrors?.length) window.alert('글 초안은 저장했습니다. 이미지는 홍보 관리에서 다시 생성할 수 있습니다.\n' + result.imageErrors.join('\n'));
           dialog.close();
           if (history.state?.promoIssueId !== issueId) pushAppRoute('admin', {adminPage:'content-automation', promoIssueId:issueId});
@@ -3888,7 +3873,7 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     const suggestion = adminOperations.topicSuggestions.find((item) => item.id === topicAction.dataset.id);
     if (!suggestion || suggestion.status !== '검토 대기') return;
     if (topicAction.dataset.topicAction === 'send-to-editorial') {
-      const draft = { id: `community-${suggestion.id}`, category: suggestion.category, title: suggestion.title, intro: suggestion.rationale, facts: ['이용자 제안 내용입니다. 공개 전 공식 자료와 최신 현황을 확인해 주세요.', '찬반 관점과 출처의 신뢰성을 편집자가 별도로 검토해야 합니다.'], source: suggestion.sourceUrl ? '제안자가 제출한 출처 · 편집자 확인 필요' : '출처 추가 필요', sourceUrl: suggestion.sourceUrl || '', forText: suggestion.forText, againstText: suggestion.againstText };
+      const draft = { id: `community-${suggestion.id}`, category: suggestion.category, title: suggestion.title, intro: suggestion.rationale, facts: ['이용자 제안 내용입니다. 공개 전 공식 자료와 최신 현황을 확인해 주세요.', '찬반 관점과 사실관계를 편집자가 별도로 검토해야 합니다.'], forText: suggestion.forText, againstText: suggestion.againstText };
       const {error}=await memberAuth.from('topic_suggestions').update({status:'approved'}).eq('id',suggestion.id).select('id').single();
       if(error){showUserActionToast(`제안을 편집 검토로 전달하지 못했습니다: ${error.message}`);return;}
       if (!editorialState.pending.some((item) => item.id === draft.id)) editorialState.pending.unshift(draft);
@@ -4147,29 +4132,8 @@ document.querySelector('#rewriteDraftButton').addEventListener('click', async (e
   }
 });
 
-function validateAdminSourceUrl() {
-  const sourceUrl = String(editorialForm.elements.namedItem('sourceUrl')?.value || '').trim();
-  if (!sourceUrl) return true;
-  const field = editorialForm.elements.namedItem('sourceUrl');
-  const status = document.querySelector('#draftStatus');
-  if (sourceUrl) {
-    let valid = false;
-    try {
-      const url = new URL(sourceUrl);
-      const host = url.hostname.toLowerCase().replace(/\.$/, '');
-      valid = url.protocol === 'https:' && !url.username && !url.password && host.includes('.') && !host.includes(':') && !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && !/^(?:localhost|.*\.localhost|.*\.local|.*\.internal|.*\.test|(?:.*\.)?bing\.com)$/.test(host);
-    } catch { /* Invalid URL. */ }
-    if (!valid) {
-      status.textContent = '공개 출처의 HTTPS 링크를 확인해 주세요.';
-      field?.focus();
-      return false;
-    }
-  }
-  return true;
-}
-
 document.querySelector('#saveDraftButton').addEventListener('click', async () => {
-  if (!validateAdminSourceUrl()) return;
+
   const draft = saveCurrentDraft();
   if (!draft) return;
   if (!window.SISEON_TOPIC_ADMIN) { document.querySelector('#draftStatus').textContent = 'Supabase 안건 검토 연결을 확인해 주세요.'; return; }
@@ -4200,7 +4164,7 @@ document.querySelector('#rejectDraftButton').addEventListener('click', async () 
 });
 document.querySelector('#approveDraftButton').addEventListener('click', async (event) => {
   event.preventDefault();
-  if (!validateAdminSourceUrl()) return;
+
   document.querySelector('#draftStatus').textContent = '승인할 내용을 확인하고 있습니다…';
   const draft = currentDraftFromForm();
   const requiredFields = [
@@ -4251,7 +4215,7 @@ document.querySelector('#approveDraftButton').addEventListener('click', async (e
   renderAdminDashboard();
 });
 document.querySelector('#publishDraftNowButton').addEventListener('click', async () => {
-  if (!validateAdminSourceUrl()) return;
+
   const draft = currentDraftFromForm();
   const requiredFields = [
     ['카테고리', draft.category], ['투표 제목', draft.title], ['주제 설명', draft.intro],

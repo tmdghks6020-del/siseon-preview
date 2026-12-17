@@ -193,8 +193,7 @@ function renderContent(item) {
   const removed = item.platform === 'facebook' && item.status === 'published' && item.content?.facebookDeletedAt;
   const statusLabel = removed ? '게시물 삭제 완료' : ({ review_required: '검토 대기', approved: '승인 완료', rejected: '반려', queued: '게시 대기', publishing: '게시 중', published: '게시 완료', failed: '게시 실패' })[item.status] || item.status;
   const editable = !['published', 'publishing'].includes(item.status);
-  const sourceUrls = [...new Set([...(Array.isArray(item.sources) ? item.sources : []), item.publicTopicSource].filter(url => typeof url === 'string' && /^https:\/\//i.test(url)))];
-  const sourceLinks = sourceUrls.map(url => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a>`).join(' · ') || (item.publicSourceLookupFailed ? '공개 안건 출처 조회 실패 · 새로고침해 주세요' : '등록된 출처 없음');
+
   const jsonValue = JSON.stringify(platformContentShape(item), null, 2);
   const jobState = item.errorMessage ? `<p class="content-error">${esc(item.errorMessage)}</p>` : '';
   const imageUrl = /^https:\/\//i.test(item.content?.imageUrl || '') ? item.content.imageUrl : '';
@@ -242,7 +241,7 @@ function renderContent(item) {
   return `<article class="content-auto-card" data-content-card="${esc(item.id)}"><div class="content-auto-card-head"><div><span class="announcement-category">${esc(platformNames[item.platform] || item.platform)}</span><small>${esc(item.issueTitle || item.issueId || '')}</small></div><span class="admin-status ${['approved','queued','published'].includes(item.status) ? 'status-good' : item.status === 'failed' || item.status === 'rejected' ? 'status-blocked' : 'status-warn'}">${esc(statusLabel)}</span></div>
     <details${['facebook','instagram'].includes(item.platform) ? ' open' : ''}><summary>게시글 미리보기</summary>${preview}</details>
     ${editable ? `<label>플랫폼별 콘텐츠 JSON<textarea data-content-json="${esc(item.id)}" rows="12" spellcheck="false">${esc(jsonValue)}</textarea></label>` : ''}
-    ${reviewSummary}${photoSearch}${['facebook','instagram'].includes(item.platform) && ['review_required','failed'].includes(item.status) ? '<label>카드에 넣을 사진<input type="file" accept="image/jpeg,image/png,image/webp" data-poll-photo></label><p class="admin-footnote">사용할 수 있는 사진을 선택한 뒤 ‘투표 카드 만들기’를 누르세요. 사진 없이 만들면 시선 배경에 제목이 표시됩니다.</p>' : ''}<p class="admin-footnote">출처: ${sourceLinks}</p>${scheduleLabel}${jobState}${publishedLink}<div class="content-auto-actions">${buttons}</div></article>`;
+    ${reviewSummary}${photoSearch}${['facebook','instagram'].includes(item.platform) && ['review_required','failed'].includes(item.status) ? '<label>카드에 넣을 사진<input type="file" accept="image/jpeg,image/png,image/webp" data-poll-photo></label><p class="admin-footnote">사용할 수 있는 사진을 선택한 뒤 ‘투표 카드 만들기’를 누르세요. 사진 없이 만들면 시선 배경에 제목이 표시됩니다.</p>' : ''}${scheduleLabel}${jobState}${publishedLink}<div class="content-auto-actions">${buttons}</div></article>`;
 }
 const integrationMeta = {
   openai: { title: 'OpenAI', group: 'site', description: '홍보 이미지 생성에 사용합니다. Gemini 사진 검수가 실패할 때의 예비 검수 API입니다. 연결 테스트는 이미지 한 장을 생성합니다.', privacy: 'API 입력을 모델 학습에 쓰지 않습니다. 기본 악용 모니터링 로그는 최대 30일 보관될 수 있습니다.', privacyUrl: 'https://developers.openai.com/api/docs/guides/your-data', fields: [{ name: 'apiKey', label: 'OpenAI API 키', type: 'password', placeholder: '저장한 키는 다시 표시되지 않습니다.' }] },
@@ -549,8 +548,8 @@ async function init() {
       async save(draft) {
         await call('topics-save', {
           id: draft.id, imageKeywords: draft.imageKeywords, cardSummary: draft.cardSummary, voteOptions: draft.voteOptions, category: draft.category, title: draft.title, intro: draft.intro,
-          trendingReason: draft.trendingReason, facts: draft.facts, source: draft.source,
-          sourceDate: draft.sourceDate, sourceUrl: draft.sourceUrl, forText: draft.forText, againstText: draft.againstText
+          trendingReason: draft.trendingReason, facts: draft.facts,
+          forText: draft.forText, againstText: draft.againstText
         });
         return this.list();
       },
@@ -959,7 +958,7 @@ document.querySelector('#adminPageContent')?.addEventListener('click', async (ev
       if (!window.confirm('이 플랫폼 초안을 다시 생성할까요? 현재 수정본과 승인은 새 초안으로 바뀝니다.')) return;
       await call('regenerate', { id }); await loadContents();
     } else if (action === 'approve' || action === 'reject') {
-      const note = window.prompt(action === 'approve' ? '출처와 균형을 확인했습니다. 검토 메모를 남길 수 있습니다.' : '이 초안을 검토 목록에서 제외할까요? 반려 사유는 비워도 됩니다.', '');
+      const note = window.prompt(action === 'approve' ? '사실과 균형을 확인했습니다. 검토 메모를 남길 수 있습니다.' : '이 초안을 검토 목록에서 제외할까요? 반려 사유는 비워도 됩니다.', '');
       if (note === null) { button.disabled = false; return; }
       await call('review', { id, decision: action === 'approve' ? 'approve' : 'reject', note }); await loadContents();
     } else if (action === 'publish' || action === 'manual-publish') {

@@ -1,9 +1,10 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const src=fs.readFileSync('app.js','utf8');
 const {topicQuality,topicProgressDisplay}=Function(src.slice(src.indexOf('const topicAiLabels='),src.indexOf("document.querySelector('#discoverTopicNews')"))+';return {topicQuality,topicProgressDisplay}')();
-test('review flags empty content, duplicate choices and missing sources',()=>{
+test('review flags empty content, duplicate choices without requiring sources',()=>{
  const msg=topicQuality({voteOptions:['A',' A ']},[]);
- for(const key of ['질문','배경','선택지','논거','출처'])assert.ok(msg.includes(key));
+ assert.ok(!msg.includes("출처"));
+ for(const key of ['질문','배경','선택지','논거'])assert.ok(msg.includes(key));
 });
 test('fallback preserves timing and error without echoing input',()=>{
  const el={dataset:{}},ui=topicProgressDisplay(el,'대기');

@@ -42,7 +42,7 @@ async function requireAdmin(request: Request) {
 }
 
 function promptFor(input: Record<string, unknown>) {
-  return `시선이라는 찬반 토론 서비스의 플랫폼별 홍보 초안을 작성한다. 사실과 해석을 구분하고, 어느 한쪽을 지지하지 않으며, 근거 없는 수치나 출처를 만들지 않는다. 입력된 출처만 참고하고, 입력에 없는 자료나 출처를 추가하지 않는다. 자료가 부족하면 needsReview=true와 확인할 점을 쓴다. 플랫폼별 문체를 달리하고 투표 참여를 과장 없이 안내한다. 네이버 블로그 홈판용 초안은 제목 22~42자, 도입과 본문은 공백 포함 합계 750~1,050자로 작성한다. 제목에 판단할 상황과 선택이 드러나게 하고, 과장이나 낚시성 문구는 피한다. 도입은 독자가 자기 상황처럼 그려볼 수 있는 질문이나 짧은 장면으로 2~3문장 쓴다. body에는 [사진 1], [사진 2], [사진 3]을 각각 단독 줄에 정확히 한 번씩 순서대로 넣는다. 사진 바로 아래에는 Markdown 기호 없이 구체적인 소제목을 한 줄 쓰고, 그 아래에 여러 짧은 문단을 배치한다. 문단은 1~3문장으로 나누고 빈 줄을 둔다. 제목과 도입은 반복하지 않는다. 사진 1 아래: 누가 어떤 상황에서 무엇을 판단하게 되는지 보여준다. 그 결정이 왜 사람마다 다르게 느껴지는지 첫 번째 이유를 풀어 쓴다. 사진 속 물체와 장면을 그대로 설명하는 문장으로 채우지 않는다. 사진 2 아래: 판단을 바꾸는 구체적인 조건 2~3개를 통해 쟁점을 한 단계 깊게 설명한다. ‘제공 주체’, ‘시점’, ‘지급 조건’, ‘판단 변화’, ‘(가정)’ 같은 분류명이나 표식을 공개 문장에 쓰지 않는다. 조건은 항목 목록으로 나열하지 말고 ‘후보가 직접 보냈다면?’, ‘모든 조합원에게 같은 쿠폰이 갔다면?’처럼 상황을 자연스러운 질문과 문단으로 이어서 설명한다. 가정은 ‘만약’, ‘~라고 생각해 보세요’, ‘~했다면’처럼 문장 속에서 드러낸다. 같은 행동이어도 조건이 바뀌면 왜 다르게 판단할 수 있는지 밝힌다. 기사에 없는 조건을 예로 들 때는 문장 안에서 가정임을 밝힌다. 사진 3 아래: 두 선택을 각각 이름 붙여 한 문단씩 비슷한 분량으로 설명한다. 각 선택이 지키려는 가치와 실제 적용 기준을 적어 독자가 어느 쪽도 이해할 수 있게 한다. 개인 선택은 나라면 어떻게 할까, 공공 기준은 어떤 기준을 적용할까라는 질문으로 마무리한다. 마지막 줄은 시선에서 투표하거나 다른 의견을 확인하도록 자연스럽게 안내한다. 네이버 본문에서 프로필 링크를 언급하거나 임의의 URL을 만들지 않는다. 기사·안건에서 확인되는 정보만 실제 사건으로 서술한다. 생성 사진은 설명용 시각 자료이므로 포착되었다, 사진에서 확인된다 같은 문장을 쓰지 않는다. 행위자, 의도, 규정 위반, 무효 처리, 인과관계는 입력 근거가 확인되지 않으면 단정하지 않는다. 확인할 정보가 부족하면 두 가정 상황을 대비하되 실제 사건과 섞지 않는다. 사진이 가상 이미지라는 상단 안내 문구는 쓰지 않는다. imageBriefs에는 사진 순서에 맞춰 서로 다른 구체적 장면 세 개를 쓴다. 가로 구도, 자연스러운 색, 글자·숫자·로고 없는 이미지로 지시한다. 네이버 문체는 친구에게 쟁점을 설명하듯 자연스러운 한국어 해요체로 쓴다. 웃음이나 과장 없이 첫 문장에서 바로 상황에 들어간다. 소제목은 이 안건에만 쓸 수 있는 구체적인 질문으로 쓰고 ‘결정 상황’, ‘조건에 따른 판단 변화’, ‘선택의 두 갈래’, ‘옵션 A/B’ 같은 작업용 표현을 노출하지 않는다. 한 가지 조건을 바꾼 두 장면을 대비하고 왜 판단이 달라지는지 연결된 문단으로 설명한다. 독자 질문은 결말에 한 개만 남긴다. 강조할 핵심 문구는 글 전체에서 2~4곳만 **굵게** 표시한다. 자료에 없는 이해관계자, 제공 목적, 회수 절차, 위반 처벌, 투표 무효 조건이나 인과관계를 추가하지 않는다. 예시의 사실이나 소재를 다른 글에 옮기지 말고 문체와 대비 방식만 참고한다. 문체 예시: “투표를 며칠 앞두고 커피 쿠폰이 왔다고 생각해 보세요. 보낸 사람이 출마한 후보라면 어떻게 느낄까요? 이번엔 선거관리기구가 모든 조합원에게 같은 조건으로 보냈다고 가정해 볼게요. 쿠폰은 같지만, 조합원이 받아들이는 의미는 달라질 수 있어요.” Instagram 제목과 본문에는 사이트 유입 URL이나 외부 링크를 넣지 않는다. 참여 안내는 필요하면 프로필 링크에서 안건을 확인해 달라는 짧은 문장으로 쓴다. Facebook은 모바일 피드용으로 제목을 짧은 질문 한 줄, 본문을 300자 안팎으로 작성한다. 배경 1~2문장, 양측 관점 각 한 줄, 참여 문장 한 줄을 빈 줄로 나눈다. 제목을 본문에서 반복하지 않고 Markdown, URL, 확인되지 않은 수치는 본문에서 빼라. 각 플랫폼의 imageBrief는 검토된 사실과 안건에 명시된 조건만으로 작성한다. 구체적인 피사체와 실제 제품의 형태·재질·포장 구조를 묘사하되 안건에서 확인되지 않은 브랜드, 제품 세부 정보, 실제 장소·인물·증거물을 만들어내지 않는다. 가상 상황은 재현 장면으로만 묘사한다. 배경 이미지에는 실제 문자, 가짜 문자, 숫자, 제목, 로고를 절대 요청하지 않는다. 카드 문구는 이미지 지시와 분리한다. 생성 이미지를 직접 촬영한 사진이라고 설명하지 않는다.\n이슈: ${clean(input.title, 240)}\n요약: ${clean(input.summary, 4000)}\n찬성 관점: ${clean(input.forView, 2500)}\n반대 관점: ${clean(input.againstView, 2500)}\n참고 출처: ${(input.sources as string[]).join('\n')}\n반환 JSON: {"instagram":{"title":"","body":"","hashtags":[],"cardText":[],"imageBrief":"","needsReview":true,"reviewNotes":[]},"facebook":{"title":"","body":"","hashtags":[],"needsReview":true,"reviewNotes":[]},"naver_blog":{"title":"","intro":"","headings":[],"body":"","keywords":[],"tags":[],"thumbnailText":"","imageBrief":"","imageBriefs":["상황 장면","배경과 조건 장면","선택의 순간 장면"],"needsReview":true,"reviewNotes":[]}}`;
+  return `시선이라는 찬반 토론 서비스의 플랫폼별 홍보 초안을 작성한다. 사실과 해석을 구분하고, 어느 한쪽을 지지하지 않으며, 근거 없는 수치나 출처를 만들지 않는다. 홍보 본문에는 기사 링크와 매체 표기를 넣지 않는다. 입력된 출처만 참고하고, 입력에 없는 자료나 출처를 추가하지 않는다. 자료가 부족하면 needsReview=true와 확인할 점을 쓴다. 플랫폼별 문체를 달리하고 투표 참여를 과장 없이 안내한다. 네이버 블로그 홈판용 초안은 제목 22~42자, 도입과 본문은 공백 포함 합계 750~1,050자로 작성한다. 제목에 판단할 상황과 선택이 드러나게 하고, 과장이나 낚시성 문구는 피한다. 도입은 독자가 자기 상황처럼 그려볼 수 있는 질문이나 짧은 장면으로 2~3문장 쓴다. body에는 [사진 1], [사진 2], [사진 3]을 각각 단독 줄에 정확히 한 번씩 순서대로 넣는다. 사진 바로 아래에는 Markdown 기호 없이 구체적인 소제목을 한 줄 쓰고, 그 아래에 여러 짧은 문단을 배치한다. 문단은 1~3문장으로 나누고 빈 줄을 둔다. 제목과 도입은 반복하지 않는다. 사진 1 아래: 누가 어떤 상황에서 무엇을 판단하게 되는지 보여준다. 그 결정이 왜 사람마다 다르게 느껴지는지 첫 번째 이유를 풀어 쓴다. 사진 속 물체와 장면을 그대로 설명하는 문장으로 채우지 않는다. 사진 2 아래: 판단을 바꾸는 구체적인 조건 2~3개를 통해 쟁점을 한 단계 깊게 설명한다. ‘제공 주체’, ‘시점’, ‘지급 조건’, ‘판단 변화’, ‘(가정)’ 같은 분류명이나 표식을 공개 문장에 쓰지 않는다. 조건은 항목 목록으로 나열하지 말고 ‘후보가 직접 보냈다면?’, ‘모든 조합원에게 같은 쿠폰이 갔다면?’처럼 상황을 자연스러운 질문과 문단으로 이어서 설명한다. 가정은 ‘만약’, ‘~라고 생각해 보세요’, ‘~했다면’처럼 문장 속에서 드러낸다. 같은 행동이어도 조건이 바뀌면 왜 다르게 판단할 수 있는지 밝힌다. 기사에 없는 조건을 예로 들 때는 문장 안에서 가정임을 밝힌다. 사진 3 아래: 두 선택을 각각 이름 붙여 한 문단씩 비슷한 분량으로 설명한다. 각 선택이 지키려는 가치와 실제 적용 기준을 적어 독자가 어느 쪽도 이해할 수 있게 한다. 개인 선택은 나라면 어떻게 할까, 공공 기준은 어떤 기준을 적용할까라는 질문으로 마무리한다. 마지막 줄은 시선에서 투표하거나 다른 의견을 확인하도록 자연스럽게 안내한다. 네이버 본문에서 프로필 링크를 언급하거나 임의의 URL을 만들지 않는다. 기사·안건에서 확인되는 정보만 실제 사건으로 서술한다. 생성 사진은 설명용 시각 자료이므로 포착되었다, 사진에서 확인된다 같은 문장을 쓰지 않는다. 행위자, 의도, 규정 위반, 무효 처리, 인과관계는 입력 근거가 확인되지 않으면 단정하지 않는다. 확인할 정보가 부족하면 두 가정 상황을 대비하되 실제 사건과 섞지 않는다. 사진이 가상 이미지라는 상단 안내 문구는 쓰지 않는다. imageBriefs에는 사진 순서에 맞춰 서로 다른 구체적 장면 세 개를 쓴다. 가로 구도, 자연스러운 색, 글자·숫자·로고 없는 이미지로 지시한다. 네이버 문체는 친구에게 쟁점을 설명하듯 자연스러운 한국어 해요체로 쓴다. 웃음이나 과장 없이 첫 문장에서 바로 상황에 들어간다. 소제목은 이 안건에만 쓸 수 있는 구체적인 질문으로 쓰고 ‘결정 상황’, ‘조건에 따른 판단 변화’, ‘선택의 두 갈래’, ‘옵션 A/B’ 같은 작업용 표현을 노출하지 않는다. 한 가지 조건을 바꾼 두 장면을 대비하고 왜 판단이 달라지는지 연결된 문단으로 설명한다. 독자 질문은 결말에 한 개만 남긴다. 강조할 핵심 문구는 글 전체에서 2~4곳만 **굵게** 표시한다. 자료에 없는 이해관계자, 제공 목적, 회수 절차, 위반 처벌, 투표 무효 조건이나 인과관계를 추가하지 않는다. 예시의 사실이나 소재를 다른 글에 옮기지 말고 문체와 대비 방식만 참고한다. 문체 예시: “투표를 며칠 앞두고 커피 쿠폰이 왔다고 생각해 보세요. 보낸 사람이 출마한 후보라면 어떻게 느낄까요? 이번엔 선거관리기구가 모든 조합원에게 같은 조건으로 보냈다고 가정해 볼게요. 쿠폰은 같지만, 조합원이 받아들이는 의미는 달라질 수 있어요.” Instagram 제목과 본문에는 사이트 유입 URL이나 외부 링크를 넣지 않는다. 참여 안내는 필요하면 프로필 링크에서 안건을 확인해 달라는 짧은 문장으로 쓴다. Facebook은 모바일 피드용으로 제목을 짧은 질문 한 줄, 본문을 300자 안팎으로 작성한다. 배경 1~2문장, 양측 관점 각 한 줄, 참여 문장 한 줄을 빈 줄로 나눈다. 제목을 본문에서 반복하지 않고 Markdown, URL, 확인되지 않은 수치는 본문에서 빼라. 각 플랫폼의 imageBrief는 검토된 사실과 안건에 명시된 조건만으로 작성한다. 구체적인 피사체와 실제 제품의 형태·재질·포장 구조를 묘사하되 안건에서 확인되지 않은 브랜드, 제품 세부 정보, 실제 장소·인물·증거물을 만들어내지 않는다. 가상 상황은 재현 장면으로만 묘사한다. 배경 이미지에는 실제 문자, 가짜 문자, 숫자, 제목, 로고를 절대 요청하지 않는다. 카드 문구는 이미지 지시와 분리한다. 생성 이미지를 직접 촬영한 사진이라고 설명하지 않는다.\n이슈: ${clean(input.title, 240)}\n요약: ${clean(input.summary, 4000)}\n찬성 관점: ${clean(input.forView, 2500)}\n반대 관점: ${clean(input.againstView, 2500)}\n참고 출처: ${(input.sources as string[]).join('\n')}\n반환 JSON: {"instagram":{"title":"","body":"","hashtags":[],"cardText":[],"imageBrief":"","needsReview":true,"reviewNotes":[]},"facebook":{"title":"","body":"","hashtags":[],"needsReview":true,"reviewNotes":[]},"naver_blog":{"title":"","intro":"","headings":[],"body":"","keywords":[],"tags":[],"thumbnailText":"","imageBrief":"","imageBriefs":["상황 장면","배경과 조건 장면","선택의 순간 장면"],"needsReview":true,"reviewNotes":[]}}`;
 }
 
 function openAiImagePayload(prompt: string) {
@@ -798,7 +798,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
 - 생성 방식 지침이 우선한다. 재미 투표는 가정 조건을 2~3개 작성하고, 다른 방식은 확인된 사실 또는 확인 필요 항목을 2~3개 작성한다. 후보별 출처 이름·날짜·URL은 headlineRefs의 첫 기사를 서버가 입력 메타데이터에서 채우므로 JSON에서 만들지 않는다. 확인 불가능한 정보와 숫자는 제외한다.
 - 시사 모드에서는 앞의 결정 주체에 따른 질문 기준을 우선 적용한다. 다른 모드의 제목은 독자가 그 상황에 처했다면 무엇을 할지 묻는 한 문장으로 쓴다. 제목에 상황과 선택의 갈림길을 함께 담는다. 예: 퇴근 후 상사 카톡, 지금 답할까 내일 답할까? 사회 이슈는 생활 속 선택으로 풀되, 가정이나 불확실한 내용을 사실처럼 제시하지 않는다. 배경은 intro에 쉬운 말로 2~3문장 안에 정리한다.
 - AI 후보는 행동이 구체적으로 드러나는 선택지를 2~5개 낸다. 질문이 찬반형이면 두 개로, 선택형이면 필요한 만큼 구성한다. forText는 첫 번째, againstText는 두 번째 선택을 지지하는 이유다. 각 필드에 '- '로 시작하는 짧은 이유 2개를 줄바꿈으로 나누고, 양쪽에 비슷한 길이와 구체성을 적용한다. 상대를 비하하지 않고 선택마다 중요하게 보는 가치를 설명한다.
-- 홈의 사건 배경과 핵심 쟁점에 바로 쓸 수 있게 intro를 2~3문장(권장 80~160자)으로 작성한다. 첫 문장에 누가 어떤 상황에 놓였는지, 다음 문장에 무엇을 결정해야 하고 어떤 가치가 충돌하는지 적는다. 제목을 다시 묻거나 "논의가 필요하다"로 끝내지 않는다. 사건과 원인의 인과관계가 확인되지 않았다면 원인을 단정하지 않는다. 기사에 없는 수치나 여론, 피해·비용 규모를 만들지 않는다.
+- 기사 링크나 매체명을 본문에 넣지 말고 상황과 판단의 갈림길을 중심으로 쓴다. 홈의 사건 배경과 핵심 쟁점에 바로 쓸 수 있게 intro를 2~3문장(권장 80~160자)으로 작성한다. 첫 문장에 누가 어떤 상황에 놓였는지, 다음 문장에 무엇을 결정해야 하고 어떤 가치가 충돌하는지 적는다. 제목을 다시 묻거나 "논의가 필요하다"로 끝내지 않는다. 사건과 원인의 인과관계가 확인되지 않았다면 원인을 단정하지 않는다. 기사에 없는 수치나 여론, 피해·비용 규모를 만들지 않는다.
 - forText와 againstText의 첫 줄은 각각 홈에 단독으로 표시된다. 각 첫 줄은 해당 선택이 누구에게 왜 도움이 되는지 또는 어떤 부담을 줄일 수 있는지 한 문장으로 설명한다. 둘째 줄은 다른 구체적 근거나 조건을 덧붙인다. 각 줄은 30~55자를 권장하고 각 필드 합계는 45자 이상으로 쓴다. 의견과 예상 효과는 가능성으로 표현한다. 두 선택지의 순서를 뒤바꾸지 않는다.
 - 찬성·반대는 항목 수, 구체성, 길이를 비슷하게 맞춘다. 한쪽을 약하게 만들거나 AI가 결론을 정하지 않는다. 전문용어는 쉬운 말로 풀어 쓴다.
 - trendingReason에는 지금 다룰 이유 또는 재미의 요소와 선택의 고민을 적는다. 뉴스가 아닌 소재를 현재 뉴스라고 쓰지 않는다.
@@ -1003,7 +1003,7 @@ async function handle(request: Request) {
         id: row.id, vote_options: row.vote_options, ai_perspectives: Boolean(row.data_signals?.aiProvider), is_hypothetical: Boolean(row.data_signals?.isHypothetical), generation_mode: row.data_signals?.generationMode || 'news', category: row.category, title: row.title, intro: row.intro, facts: row.facts,
         card_summary: clean(row.data_signals?.cardSummary,160),
         card_images: (Array.isArray(row.data_signals?.cardImages) ? row.data_signals.cardImages : []).filter((url: unknown) => typeof url === 'string' && /^https:\/\/[^/]+\/storage\/v1\/object\/public\/siseon-social-assets\/topics\//.test(url)).slice(0,5),
-        source: row.source, source_date: row.source_date, source_url: row.source_url,
+
         for_text: row.for_text, against_text: row.against_text, decided_at: row.decided_at, scheduled_for: row.scheduled_for,
         published_at: row.published_at, expires_at: row.expires_at,
         status: row.status, archived_at: row.archived_at,
@@ -1155,7 +1155,7 @@ async function handle(request: Request) {
         }),
         ...(voteOptions ? {vote_options: voteOptions} : {}), category: clean(body.category, 60), title: clean(body.title, 240), intro: clean(body.intro, 3000),
         trending_reason: clean(body.trendingReason, 1800), facts: Array.isArray(body.facts) ? body.facts.map((fact: unknown) => clean(fact, 1400)).slice(0, 3) : [],
-        source: clean(body.source, 500), source_date: body.sourceDate, source_url: clean(body.sourceUrl, 1000),
+
         for_text: clean(body.forText, 1400), against_text: clean(body.againstText, 1400), updated_at: new Date().toISOString()
       }).eq('id', body.id).eq('status', 'pending').eq('updated_at',current.updated_at).select('id').maybeSingle();
       if (error || !data) throw error || new Error('안건이 변경되었습니다. 새로고침 후 다시 저장해 주세요.');
@@ -1754,23 +1754,10 @@ async function handle(request: Request) {
         if (jobsError) throw jobsError;
         jobs = data || [];
       }
-      const topicIds = [...new Set(rows.map((row: any) => normalizeTopicUuid(row.issue_id)).filter(Boolean))] as string[];
-      const publicSources = new Map<string,string>();
-      let publicSourceLookupFailed = false;
-      if (topicIds.length) {
-        const {data: topics, error: topicError} = await service.from('topic_candidates')
-          .select('id,source_url').in('id',topicIds).in('status',['approved','archived'])
-          .not('published_at','is',null).is('hidden_at',null);
-        publicSourceLookupFailed = Boolean(topicError);
-        for (const topic of topicError ? [] : topics || []) {
-          const url = parsePublisherHttps(clean(topic.source_url,1500));
-          if (url) publicSources.set(topic.id,url);
-        }
-      }
       const jobMap = new Map<string, any>();
       for (const job of jobs) if (!jobMap.has(job.content_id)) jobMap.set(job.content_id, job);
       return respond({
-        contents: rows.map((row: any) => ({ ...row, id: row.id, issueId: row.issue_id, issueTitle: row.issue_title, publicTopicSource: publicSources.get(normalizeTopicUuid(row.issue_id)) || null, publicSourceLookupFailed, approvedAt: row.approved_at, errorMessage: row.error_message, externalPostUrl: row.external_post_url, scheduledAt: jobMap.get(row.id)?.scheduled_at || null, jobStatus: jobMap.get(row.id)?.status || null, retryCount: jobMap.get(row.id)?.retry_count || 0 })),
+        contents: rows.map((row: any) => ({ ...row, id: row.id, issueId: row.issue_id, issueTitle: row.issue_title, approvedAt: row.approved_at, errorMessage: row.error_message, externalPostUrl: row.external_post_url, scheduledAt: jobMap.get(row.id)?.scheduled_at || null, jobStatus: jobMap.get(row.id)?.status || null, retryCount: jobMap.get(row.id)?.retry_count || 0 })),
         pageInfo: { page, pageSize, total: count ?? null, hasMore, start: rows.length ? start + 1 : 0, end: start + rows.length }
       });
     }
