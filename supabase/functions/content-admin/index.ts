@@ -629,7 +629,28 @@ async function verifiedPublicCardSource(rawUrl: unknown) {
 }
 
 
-async function screenNewsTopics(keyword: string, field: string) {
+function topicProgressResponse(enabled:boolean, perform:(progress?: (event:any)=>void)=>Promise<any>) {
+  if (!enabled) return perform().then(result => respond(result));
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      let connected = true;
+      const emit = (event:unknown) => {
+        if (!connected) return;
+        try { controller.enqueue(encoder.encode(JSON.stringify(event)+'\n')); } catch { connected=false; }
+      };
+      try {
+        const result = await perform(event => emit({type:'attempt', ...event}));
+        emit({type:'result',result});
+      } catch (error) {
+        emit({type:'error',message:(error as Error).message || '작업에 실패했습니다.'});
+      } finally { if (connected) controller.close(); }
+    }
+  });
+  return new Response(stream,{headers:{...cors,'content-type':'application/x-ndjson; charset=utf-8','cache-control':'no-store'}});
+}
+
+async function screenNewsTopics(keyword: string, field: string, progress?: (event:any)=>void) {
   const result = await collectTopicNews(keyword, field);
   if (!result.articles.length) return result;
   const input = result.articles.map((article, index) => ({
@@ -644,7 +665,7 @@ async function screenNewsTopics(keyword: string, field: string) {
     if (!Array.isArray(value.topics) || value.topics.some((item: any) =>
       !Number.isInteger(item?.id) || item.id < 1 || item.id > input.length ||
       typeof item.decision !== 'string' || !item.decision.trim())) throw new Error('시사 소재 검토 응답 형식 오류');
-  }, HYDROGEN_PRODUCTION_ENABLED ? ['gemini','groq'] : ['groq']);
+  }, HYDROGEN_PRODUCTION_ENABLED ? ['gemini','groq'] : ['groq'], progress);
   const decisions = new Map<number,string>(review.parsed.topics.map((item: any) => [item.id,clean(item.decision,160)]));
   const articles = result.articles.flatMap((article, index) => {
     const decision = decisions.get(index + 1);
@@ -696,7 +717,7 @@ async function collectCommunityTopics(keyword: string, field: string) {
 async function reviewCommunityTopic(_rawUrl: string, _title: string) {
   return {status:'manual_review_required'};
 }
-async function generateTopics(input: Record<string, any>, actorId: string) {
+async function generateTopics(input: Record<string, any>, actorId: string, progress?: (event:any)=>void) {
   // Only server-collected publisher material may leave the service. Keep
   // administrator directions and pending drafts out of provider prompts.
   if ((input.generationMode || 'news') !== 'news') {
@@ -789,7 +810,7 @@ async function generateTopics(input: Record<string, any>, actorId: string) {
     const normalized = normalizeTopicCandidates(value,{mode,selectedField,sourceCount:headlineBrief.length});
     value.candidates = mode === 'fun' ? normalized.candidates.slice(0, 1) : normalized.candidates;
     rejectedCandidates = normalized.rejected;
-  }, HYDROGEN_PRODUCTION_ENABLED && publicNewsOnly ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER);
+  }, HYDROGEN_PRODUCTION_ENABLED && publicNewsOnly ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER, progress);
   if (rejectedCandidates.length) discoveryWarnings.push(...rejectedCandidates.map(reason=>reason+' · 검토 후보에서 제외'));
   const {parsed,citations}=generation;
   {
@@ -1061,19 +1082,20 @@ async function handle(request: Request) {
       return respond({ candidates: data || [], scheduled: scheduled || [], hidden: hidden || [], guidelines: { version: TOPIC_GUIDELINES_VERSION, text: TOPIC_GUIDELINES } });
     }
     if (action === 'topics-discover') {
-      if (body.mode === 'community') {
-        const result = await collectCommunityTopics(clean(body.keyword,160), clean(body.topicField,60));
-        const articles = await Promise.all(result.articles.slice(0,8).map(async article => ({
-          ...article,
-          commentReview: await reviewCommunityTopic(article.url, article.title).catch(() => ({status:'unavailable'}))
-        })));
-        return respond({...result, articles});
-      }
-      return respond(await screenNewsTopics(clean(body.keyword, 160), clean(body.topicField, 60)));
+      return topicProgressResponse(body.progress === true, async progress => {
+        if (body.mode === 'community') {
+          const result = await collectCommunityTopics(clean(body.keyword,160), clean(body.topicField,60));
+          const articles = await Promise.all(result.articles.slice(0,8).map(async article => ({
+            ...article,
+            commentReview: await reviewCommunityTopic(article.url, article.title).catch(() => ({status:'unavailable'}))
+          })));
+          return {...result, articles};
+        }
+        return screenNewsTopics(clean(body.keyword,160), clean(body.topicField,60), progress);
+      });
     }
     if (action === 'topics-generate') {
-      const result = await generateTopics(body, actor.id);
-      return respond({ ok: true, ...result });
+      return topicProgressResponse(body.progress === true, async progress => ({ok:true, ...await generateTopics(body, actor.id, progress)}));
     }
     if (action === 'topics-create-manual') {
       const category = clean(body.category, 60);

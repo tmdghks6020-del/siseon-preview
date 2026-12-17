@@ -33,7 +33,7 @@ async function call(action, data = {}) {
   if (result?.error) throw new Error(result.error);
   return result;
 }
-async function generateWithProgress(data, onProgress) {
+async function generateWithProgress(data, onProgress, action = 'generate') {
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   if (sessionError || !sessionData.session?.access_token) throw new Error('운영자 로그인이 필요합니다.');
   const config = window.SISEON_SUPABASE_CONFIG;
@@ -41,7 +41,7 @@ async function generateWithProgress(data, onProgress) {
     method: 'POST',
     headers: { 'content-type': 'application/json', apikey: config.publishableKey,
       authorization: 'Bearer ' + sessionData.session.access_token },
-    body: JSON.stringify({ ...data, action: 'generate', progress: true })
+    body: JSON.stringify({ ...data, action, progress: true })
   });
   if (!response.ok) {
     const details = await response.json().catch(() => ({}));
@@ -529,7 +529,7 @@ async function init() {
         window.dispatchEvent(new CustomEvent('siseon-topic-candidates-loaded', { detail: { candidates: mapped, scheduled: scheduled || [], hidden: hiddenMapped } }));
         return mapped;
       },
-      async discover(keyword, topicField, mode) { return call('topics-discover', { keyword, topicField, mode }); },
+      async discover(keyword, topicField, mode, progress) { const data={keyword,topicField,mode}; return progress ? generateWithProgress(data,progress,'topics-discover') : call('topics-discover',data); },
       async cardAssets(action, payload) { return call(action, payload); },
       async rewrite(draft) {
         const { id, title, intro, facts, voteOptions, forText, againstText } = draft;
@@ -540,8 +540,8 @@ async function init() {
         await this.list();
         return result;
       },
-      async generate(payload) {
-        const result = await call('topics-generate', payload);
+      async generate(payload, progress) {
+        const result = progress ? await generateWithProgress(payload,progress,'topics-generate') : await call('topics-generate', payload);
         const candidates = await this.list();
         return { ...result, generatedCount: result.candidates?.length || 0, candidates };
       },

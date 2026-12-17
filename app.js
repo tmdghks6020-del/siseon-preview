@@ -2759,14 +2759,35 @@ editTopicSelection.addEventListener('click', () => {
   rssResults.querySelector('input:checked')?.focus();
 });
 
+const topicAiLabels={gemini:'Gemini',groq:'Groq',cloudflare:'Cloudflare',openrouter:'OpenRouter',openai:'OpenAI',exaone:'EXAONE'};
+function topicProgressDisplay(target, initial) {
+  const attempts=new Map();
+  target.textContent=initial;
+  target.dataset.state='running';
+  return {
+    attempt(event) {
+      const label=(topicAiLabels[event.provider] || event.provider)+(event.model?' · '+event.model:'');
+      const state={started:'생성 중…',failed:'실패',skipped:'건너뜀',succeeded:'응답 완료'}[event.status] || event.status;
+      attempts.set(event.provider,label+' '+state+(event.status==='skipped' && event.reason?' ('+event.reason+')':''));
+      target.textContent=[...attempts.values()].join(' → ');
+    },
+    finish(ok, message) {
+      target.dataset.state=ok?'complete':'failed';
+      target.textContent=[...attempts.values(),message || (ok?'완료':'실패')].join(' → ');
+    }
+  };
+}
+
 document.querySelector('#discoverTopicNews')?.addEventListener('click', async event => {
   const button = event.currentTarget;
   const status = document.querySelector('#topicGenerationStatus');
   button.disabled = true;
   const mode = document.querySelector('#topicGenerationMode').value;
+  const progress=topicProgressDisplay(document.querySelector('#topicDiscoverProgress'),mode==='community'?'커뮤니티 소재 수집 중…':'공개 RSS 수집 중 · 이후 AI 검토');
   status.textContent = mode === 'community' ? '실시간 베스트에서 토론 소재를 찾고 공개 댓글을 검토하고 있습니다…' : '국내 언론사의 최근 보도에서 판단할 만한 소재를 찾고 있습니다…';
   try {
-    const result = await window.SISEON_TOPIC_ADMIN.discover(document.querySelector('#topicGenerationKeyword').value, document.querySelector('#topicGenerationField').value, mode);
+    const result = await window.SISEON_TOPIC_ADMIN.discover(document.querySelector('#topicGenerationKeyword').value, document.querySelector('#topicGenerationField').value, mode, event=>progress.attempt(event));
+    progress.finish(true,mode==='community'?'소재 수집 완료':'수집 완료');
     if (mode !== document.querySelector('#topicGenerationMode').value) return;
     discoveredNews = result.articles || [];
     selectedTopicNews.clear();
@@ -2786,7 +2807,7 @@ document.querySelector('#discoverTopicNews')?.addEventListener('click', async ev
       ? rows.slice(0, 8).join('') + (rows.length > 8 ? `<details><summary>주제 ${rows.length - 8}개 더 보기</summary>${rows.slice(8).join('')}</details>` : '')
       : '<p>조건에 맞는 소재가 없습니다. 검색어를 바꾸거나 다른 분야로 다시 수집해 주세요.</p>';
     status.textContent =  `${mode === 'community' ? '토론 소재' : '최근 기사'} ${discoveredNews.length}건 · ${(result.warnings || []).join(' · ')}`;
-  } catch (error) { status.textContent = '수집 실패: ' + error.message; }
+  } catch (error) { progress.finish(false,'수집 실패'); status.textContent = '수집 실패: ' + error.message; }
   finally { button.disabled = false; }
 });
 
@@ -2828,12 +2849,15 @@ document.querySelector('#generateTopicCandidatesButton')?.addEventListener('clic
     direction: group.querySelector('[data-draft-direction]').value
   })) : undefined;
   const topicField = document.querySelector('#topicGenerationField').value;
+  const progress=topicProgressDisplay(document.querySelector('#topicGenerateProgress'),'요청 준비 중…');
   button.disabled = true; status.textContent = '선택한 방식으로 질문과 선택지를 만들고 있습니다…';
   try {
-    const result = await api.generate({ topicField, selectedNews, generationMode: document.querySelector('#topicGenerationMode').value, topicKeyword: document.querySelector('#topicGenerationKeyword').value, sourceText: document.querySelector('#topicGenerationSourceText').value, sourceUrl: document.querySelector('#topicGenerationSourceUrl').value, brief: document.querySelector('#topicGenerationBrief').value, existingTitles: activeIssueIds.map((id) => issues[id]?.title).filter(Boolean) });
+    const result = await api.generate({ topicField, selectedNews, generationMode: document.querySelector('#topicGenerationMode').value, topicKeyword: document.querySelector('#topicGenerationKeyword').value, sourceText: document.querySelector('#topicGenerationSourceText').value, sourceUrl: document.querySelector('#topicGenerationSourceUrl').value, brief: document.querySelector('#topicGenerationBrief').value, existingTitles: activeIssueIds.map((id) => issues[id]?.title).filter(Boolean) },event=>progress.attempt(event));
+    progress.finish(true,`완료 · 후보 ${result.generatedCount}개`);
     status.textContent = `후보 ${result.generatedCount}개를 추가했습니다. 질문·선택지·가상 표시와 참고 자료를 확인해 주세요.${result.discoveryWarnings?.length ? " 일부 검색에 실패하여 수집된 자료만 사용했습니다." : ""}`;
     renderReviewQueue();
   } catch (error) {
+    progress.finish(false,'생성 실패');
     status.textContent = `생성에 실패했습니다: ${error.message}`;
   } finally { button.disabled = false; }
 });

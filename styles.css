@@ -797,3 +797,18 @@ body footer :focus-visible{outline:3px solid #c8c5ff;outline-offset:4px}
  :is(#openTalkView,#topicSuggestionsView) .community-board-search [data-board-clear]{grid-column:1/-1}
  :is(#openTalkView,#topicSuggestionsView) .community-board-write button{width:100%;justify-content:center}
 }
+
+.topic-ai-progress:not(:empty) {
+  display: inline-block;
+  margin: 6px 0 6px 10px;
+  font-size: .85rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+  color: #5146b8;
+}
+.topic-ai-progress[data-state="complete"] { color: #276547; }
+.topic-ai-progress[data-state="failed"] { color: #a33429; }
+@media (max-width: 600px) {
+  .topic-ai-progress:not(:empty) { display: block; margin-left: 0; }
+}
