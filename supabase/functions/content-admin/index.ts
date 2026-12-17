@@ -665,7 +665,7 @@ async function screenNewsTopics(keyword: string, field: string, progress?: (even
     if (!Array.isArray(value.topics) || value.topics.some((item: any) =>
       !Number.isInteger(item?.id) || item.id < 1 || item.id > input.length ||
       typeof item.decision !== 'string' || !item.decision.trim())) throw new Error('시사 소재 검토 응답 형식 오류');
-  }, HYDROGEN_PRODUCTION_ENABLED ? ['gemini','groq'] : ['groq'], progress);
+  }, HYDROGEN_PRODUCTION_ENABLED ? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER, progress);
   const decisions = new Map<number,string>(review.parsed.topics.map((item: any) => [item.id,clean(item.decision,160)]));
   const articles = result.articles.flatMap((article, index) => {
     const decision = decisions.get(index + 1);
@@ -734,7 +734,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
       verifiedSelection.push({...source, url});
     }
   }
-  input = { generationMode:'news', topicField:input.topicField, topicKeyword:input.topicKeyword,
+  input = { generationMode:'news', topicField:input.topicField, topicKeyword:verifiedSelection ? undefined : input.topicKeyword,
     existingTitles:input.existingTitles, ...(verifiedSelection ? {selectedNews:verifiedSelection} : {}) };
   const selectedField = clean(input.topicField || '전체 분야', 60);
   if (selectedField !== '전체 분야' && !topicFields.includes(selectedField)) throw new Error('선택한 분야가 올바르지 않습니다.');
@@ -744,7 +744,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
   const keyword = clean(input.topicKeyword, 160);
   const suppliedText = clean(input.sourceText, 6000);
   const suppliedUrl = parsePublisherHttps(clean(input.sourceUrl, 1500));
-  const publicNewsOnly = HYDROGEN_PRODUCTION_ENABLED && mode === 'news' && !Array.isArray(input.selectedNews) &&
+  const publicNewsOnly = HYDROGEN_PRODUCTION_ENABLED && mode === 'news' && (!Array.isArray(input.selectedNews) || Boolean(verifiedSelection?.length)) &&
     !keyword && !suppliedText && !suppliedUrl && !clean(input.brief);
   if ((mode === 'material' || mode === 'community' && !Array.isArray(input.selectedNews)) && (!suppliedText || !suppliedUrl)) throw new Error('참고 링크(HTTPS)와 자료의 핵심 내용을 입력해 주세요. 링크만으로 원문을 읽지는 않습니다.');
   const queries = mode === 'news' ? ['국내 언론사 공개 RSS'] : [];

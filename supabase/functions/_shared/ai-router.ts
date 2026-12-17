@@ -33,7 +33,7 @@ function errorKind(error: AiFailure) {
   return 'provider_error';
 }
 export class AiFailure extends Error {
-  status: number; retryAfter: number; terminal: boolean;
+  httpStatus?: number; status: number; retryAfter: number; terminal: boolean;
   kind: string | null = null;
   usage: {inputTokens:number|null;outputTokens:number|null} | null;
   constructor(message: string, status=0, retryAfter=60, terminal=false, usage:{inputTokens:number|null;outputTokens:number|null}|null=null) {
@@ -132,7 +132,9 @@ export async function requestAi(provider: Provider, credentials: Credentials,
       const retry=response.headers.get('retry-after');
       const seconds=retry ? (Number.isFinite(Number(retry))?Number(retry):(Date.parse(retry)-Date.now())/1000) : 60;
       const status=response.ok?502:response.status;
-      throw new AiFailure(`${provider}: ${status===429?'사용 한도 초과':status===401||status===403?'키·권한 확인 필요':status===402?'결제 또는 잔액 확인 필요':status===404?'모델 또는 계정 확인 필요':'API 요청 실패'} (HTTP ${status})`,status,Math.min(86400,Math.max(30,Number.isFinite(seconds)?seconds:60)));
+      const failure=new AiFailure(`${provider}: ${status===429?'사용 한도 초과':status===401||status===403?'키·권한 확인 필요':status===402?'결제 또는 잔액 확인 필요':status===404?'모델 또는 계정 확인 필요':'API 요청 실패'} (HTTP ${status})`,status,Math.min(86400,Math.max(30,Number.isFinite(seconds)?seconds:60)));
+      failure.httpStatus=response.status;
+      throw failure;
     }
     let text=''; let citations:string[]=[];
     if(provider==='openai') {
@@ -200,14 +202,14 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
   load:(p:Provider)=>Promise<{credentials:Credentials|null;disabled?:boolean;cooldownUntil?:string|null}>;
   record:(p:Provider,error:AiFailure|null,model?:string,telemetry?:AiAttemptTelemetry)=>Promise<void>;
   fetcher?:typeof fetch; validate?:(value:any)=>void; order?:readonly Provider[];
-  progress?:(event:{provider:Provider;status:'started'|'failed'|'skipped'|'succeeded';reason?:string;model?:string})=>void;
+  progress?:(event:{provider:Provider;status:'started'|'failed'|'skipped'|'succeeded';reason?:string;model?:string;httpStatus?:number;retryAt?:string})=>void;
 }) {
   const attempts:{provider:Provider;status:string;message?:string}[]=[];
   for(const provider of options.order || AI_ORDER.filter(provider => provider !== 'openai')) {
     // Credential-store failures are not provider outages; don't hide DB failures.
     const config=await options.load(provider);
     if(config.disabled || !config.credentials?.apiKey) {options.progress?.({provider,status:'skipped',reason:'미연결'});attempts.push({provider,status:'미연결'});continue;}
-    if(config.cooldownUntil && Date.parse(config.cooldownUntil)>Date.now()) {options.progress?.({provider,status:'skipped',reason:'재시도 대기'});attempts.push({provider,status:'재시도 대기'});continue;}
+    if(config.cooldownUntil && Date.parse(config.cooldownUntil)>Date.now()) {options.progress?.({provider,status:'skipped',reason:'재시도 대기',retryAt:config.cooldownUntil});attempts.push({provider,status:'재시도 대기'});continue;}
     let result;
     options.progress?.({provider,status:'started',model:config.credentials.model || DEFAULT_MODELS[provider]});
     const attemptStartedAt = Date.now();
@@ -220,11 +222,13 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
       }
     } catch(error) {
       const failure=error instanceof AiFailure?error:new AiFailure(`${provider}: 생성 실패`,502);
+      const retryAt=new Date(Date.now()+failure.retryAfter*1000).toISOString();
+      if(provider==='gemini') console.warn('gemini_attempt_failed', JSON.stringify({task:usageTask(task.taskName),httpStatus:failure.httpStatus ?? null,kind:errorKind(failure),retryAt}));
       await options.record(provider,failure,config.credentials.model || DEFAULT_MODELS[provider],{
         task:usageTask(task.taskName),outcome:'failure',errorKind:errorKind(failure),latencyMs:Math.max(0,Date.now()-attemptStartedAt),
         inputTokens:failure.usage?.inputTokens ?? result?.usage?.inputTokens ?? null,outputTokens:failure.usage?.outputTokens ?? result?.usage?.outputTokens ?? null,isFallback:attempts.length>0
       });
-      options.progress?.({provider,status:'failed',reason:failure.message,model:config.credentials.model || DEFAULT_MODELS[provider]});
+      options.progress?.({provider,status:'failed',reason:failure.message,retryAt,httpStatus:failure.httpStatus,model:config.credentials.model || DEFAULT_MODELS[provider]});
       if(failure.terminal) throw failure;
       attempts.push({provider,status:'실패',message:failure.message});continue;
     }

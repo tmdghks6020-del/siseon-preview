@@ -2786,8 +2786,11 @@ function topicProgressDisplay(target, initial) {
     attempt(event) {
       const label=(topicAiLabels[event.provider]||event.provider)+(event.model?' · '+event.model:'');
       const item=attempts.get(event.provider)||{label,start:Date.now()};
-      if(event.status==='skipped')item.done=label+' 건너뜀 ('+event.reason+')';
-      if(event.status==='failed')item.done=item.label+' 실패 · '+elapsed(item.start)+' · '+topicFailureHint(event.reason);
+      const retry=event.retryAt && Number.isFinite(Date.parse(event.retryAt))?' · '+new Date(event.retryAt).toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul',hour12:false})+' 이후 재시도 가능(한국 시간)':'';
+      const code=event.httpStatus;
+      const hint=code===400?'요청 형식 확인':code===404?'모델 또는 계정 확인':code>=500?'공급자 서버 오류':topicFailureHint(event.reason);
+      if(event.status==='skipped')item.done=label+' 건너뜀 ('+event.reason+')'+retry;
+      if(event.status==='failed')item.done=item.label+' 실패 · '+elapsed(item.start)+' · '+(code?'HTTP '+code+' · ':'')+hint+retry;
       if(event.status==='succeeded')item.done=item.label+' 응답 완료 · '+elapsed(item.start);
       attempts.set(event.provider,item);
       draw();

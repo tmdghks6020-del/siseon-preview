@@ -38,7 +38,8 @@ test('Hydrogen failure falls back to Groq with separate usage records', async ()
 test('Hydrogen production routing is limited to verified public input paths', () => {
   assert.match(contentAdmin, /\.not\('published_at','is',null\)\.is\('hidden_at',null\)/);
   assert.match(contentAdmin, /HYDROGEN_PRODUCTION_ENABLED && publicInput \? HYDROGEN_TEXT_ORDER : PRODUCTION_TEXT_ORDER/);
-  assert.match(contentAdmin, /mode === 'news' && !Array\.isArray\(input\.selectedNews\)/);
+  assert.match(contentAdmin, /mode === 'news' && \(!Array\.isArray\(input\.selectedNews\)/);
+  assert.ok(contentAdmin.includes('|| Boolean(verifiedSelection?.length)'));
   assert.match(contentAdmin, /!keyword && !suppliedText && !suppliedUrl && !clean\(input\.brief\)/);
 });
 
@@ -735,4 +736,18 @@ test('AI usage warning flags repeated production failures but ignores isolated t
   assert.equal(render([{task:'beta_bot_content',provider:'openrouter',attempts:2,success_rate:0}],30), '');
   assert.equal(render([{task:'beta_bot_content',provider:'openrouter',attempts:3,success_rate:null}],30), '');
   assert.match(render([{task:'topic_generation',provider:'<provider>',attempts:3,success_rate:0}],30), /&lt;provider&gt;/);
+});
+test('Gemini HTTP failure exposes only status and retry window before Groq',async()=>{
+ const {routeAi}=await routerRuntime;
+ const events=[];
+ const result=await routeAi({prompt:'fixture',taskName:'topic_generation'},{
+  order:['gemini','groq'],load:async()=>({credentials:{apiKey:'fixture'}}),record:async()=>{},
+  progress:e=>events.push(e),fetcher:async url=>String(url).includes('googleapis')?
+    Response.json({error:'private-data'},{status:503,headers:{'retry-after':'90'}}):
+    Response.json({choices:[{message:{content:'{"ok":true}'}}]})
+ });
+ assert.equal(result.provider,'groq');
+ assert.equal(events[1].httpStatus,503);
+ assert.ok(Date.parse(events[1].retryAt)>Date.now()+80000);
+ assert.ok(!JSON.stringify(events).includes('private-data'));
 });
