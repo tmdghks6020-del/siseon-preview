@@ -9,7 +9,7 @@ test('balance publishers, deduplicate and exclude routine events',()=>{
  assert.equal(list.length,3);assert.ok(list.some(a=>a.source==='B'));
 });
 test('only questions with two distinct arguments survive screening',async()=>{
- const good={id:1,decision:'어떤 기준을 적용할까?',left:'시민들의 교통비 부담을 덜 수 있다.',right:'노선 운행을 유지할 재원을 마련할 수 있다.'};
- const {screenNewsTopics}=build(async()=>({articles:rows.map(x=>x.article),warnings:[]}),async()=>({parsed:{topics:[good,{...good,id:2,right:good.left},{...good,id:3,left:''},{...good,id:4,decision:'발표했다.'}]}}),String,true,[]);
+ const good={id:1,anchor:'버스',decision:'버스 요금을 인상할까?',left:'시민들의 교통비 부담을 덜 수 있다.',right:'노선 운행을 유지할 재원을 마련할 수 있다.'};
+ const {screenNewsTopics}=build(async()=>({articles:rows.map(()=>({title:'버스 요금 인상',description:''})),warnings:[]}),async()=>({parsed:{topics:[good,{...good,id:2,right:good.left},{...good,id:3,left:''},{...good,id:4,decision:'버스 요금 발표했다.'},{...good,id:5,anchor:'보육',decision:'일반 보육을 선택할까?'}]}}),String,true,[]);
  assert.equal((await screenNewsTopics('','')).articles.length,1);
 });
