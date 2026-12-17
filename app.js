@@ -2610,7 +2610,7 @@ function renderReviewQueue() {
     const reviewNote = [draft.dataSignals?.aiProvider ? `생성 AI: ${draft.dataSignals.aiProvider} · ${draft.dataSignals.aiModel || ''}` : '', draft.dataSignals?.editorialReview].filter(Boolean).join('\n');
     const guidelineNote = draft.dataSignals?.guidelineVersion ? `<small>작성 지침 · ${escapeAdminHtml(draft.dataSignals.guidelineVersion)}</small>` : '<small>새 작성 지침 적용 전 후보</small>';
     const bingEvidence = `${guidelineNote}${reviewNote ? `<details><summary>AI 편집 검토 의견</summary><p style="white-space:pre-wrap">${escapeAdminHtml(reviewNote)}</p></details>` : ''}`;
-    return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} · 운영자 검토 필요</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<details><summary>편집 정보</summary>${selectedField}${recency}${evidence}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? '검토 중' : '검토하기'} <span>→</span></button></article>`;
+    return `<article class="review-queue-item ${draft.id === activeDraftId ? 'selected' : ''}"><div><span class="ai-recommend-tag">${batchLabel} · 운영자 검토 필요</span><strong>${escapeAdminHtml(draft.title)}</strong><small>${escapeAdminHtml(draft.category)}</small>${draft.intro ? `<p style="white-space:pre-line;overflow-wrap:anywhere">${escapeAdminHtml(draft.intro)}</p>` : ''}${Array.isArray(draft.voteOptions) && draft.voteOptions.length ? `<ul>${draft.voteOptions.map(option => `<li>${escapeAdminHtml(option)}</li>`).join('')}</ul>` : ''}<small class="topic-quality">${topicQuality(draft,sourceRows)}</small><details><summary>편집 정보</summary>${selectedField}${recency}${evidence}${bingEvidence}</details></div><button type="button" data-review-draft="${escapeAdminHtml(draft.id)}">${draft.id === activeDraftId ? '검토 중' : '검토하기'} <span>→</span></button></article>`;
   }).join('') || `<div class="empty-draft">${matchingDrafts.length ? '이 페이지에 표시할 후보가 없습니다.' : searchQuery ? '검색 조건에 맞는 검토 후보가 없습니다.' : categoryDrafts.length ? '선택한 분야의 검토 대기 안건이 없습니다.' : '검토 대기 안건이 없습니다.'}</div>`;
   const scheduledMarkup = scheduledTopicQueue.length ? `<section class="scheduled-topic-queue"><h3>예약 공개 안건 ${scheduledTopicQueue.length}건</h3>${scheduledTopicQueue.map((topic) => `<article><strong>${escapeAdminHtml(topic.title)}</strong><span>${escapeAdminHtml(topic.category)} · ${new Date(topic.scheduled_for).toLocaleString('ko-KR')} 공개 예정</span></article>`).join('')}</section>` : '';
   queue.innerHTML = `${pendingMarkup}${scheduledMarkup}`;
@@ -2760,20 +2760,57 @@ editTopicSelection.addEventListener('click', () => {
 });
 
 const topicAiLabels={gemini:'Gemini',groq:'Groq',cloudflare:'Cloudflare',openrouter:'OpenRouter',openai:'OpenAI',exaone:'EXAONE'};
+function topicQuality(draft, sources) {
+  const missing=[];
+  const clean=v=>String(v||'').trim();
+  if(!clean(draft.title)) missing.push('질문');
+  if(!clean(draft.intro)) missing.push('배경');
+  if(!Array.isArray(draft.voteOptions)||new Set(draft.voteOptions.map(clean).filter(Boolean)).size<2) missing.push('서로 다른 선택지 2개');
+  if(!clean(draft.forText)||!clean(draft.againstText)||clean(draft.forText)===clean(draft.againstText)) missing.push('양측 논거');
+  if(!sources.length && !draft.dataSignals?.isHypothetical && draft.dataSignals?.generationMode!=='manual') missing.push('출처 링크');
+  return missing.length?'확인 필요 · '+missing.join(', '):'기본 항목 확인 · 사실과 균형은 직접 검토해 주세요';
+}
+function topicFailureHint(reason) {
+  if(/429|한도 초과/.test(reason))return '사용 한도 초과 · 잠시 후 재시도';
+  if(/401|403|권한|로그인/.test(reason))return '로그인과 API 권한 확인';
+  if(/시간 초과|네트워크/.test(reason))return '연결 또는 응답 시간 초과';
+  if(/형식|누락|검증|잘렸/.test(reason))return '응답 형식 또는 필수 항목 확인';
+  return '상세 안내 확인';
+}
+function topicRetry(target, label, action) {
+  const retry=document.createElement('button');
+  retry.type='button';retry.className='table-action';retry.textContent=label;
+  retry.onclick=async()=>{
+    retry.disabled=true;
+    try { await action(); } catch { retry.disabled=false;retry.textContent='목록 조회 실패 · 다시 확인'; }
+  };
+  target.append(' ',retry);
+}
 function topicProgressDisplay(target, initial) {
-  const attempts=new Map();
-  target.textContent=initial;
+  const attempts=new Map(), start=Date.now();
+  const discovery=target.id==='topicDiscoverProgress';
+  const elapsed=t=>((Date.now()-t)/1000).toFixed(1)+'초';
+  function draw(){
+    const rows=[...attempts.values()].map(x=>x.done||x.label+' '+(discovery?'주제 검토 중':'후보 생성 중')+' · '+elapsed(x.start));
+    target.textContent=rows.length?rows.join(' → '):initial+' · '+elapsed(start);
+  }
   target.dataset.state='running';
+  draw();
+  const timer=setInterval(draw,1000);
   return {
     attempt(event) {
-      const label=(topicAiLabels[event.provider] || event.provider)+(event.model?' · '+event.model:'');
-      const state={started:'생성 중…',failed:'실패',skipped:'건너뜀',succeeded:'응답 완료'}[event.status] || event.status;
-      attempts.set(event.provider,label+' '+state+(event.status==='skipped' && event.reason?' ('+event.reason+')':''));
-      target.textContent=[...attempts.values()].join(' → ');
+      const label=(topicAiLabels[event.provider]||event.provider)+(event.model?' · '+event.model:'');
+      const item=attempts.get(event.provider)||{label,start:Date.now()};
+      if(event.status==='skipped')item.done=label+' 건너뜀 ('+event.reason+')';
+      if(event.status==='failed')item.done=item.label+' 실패 · '+elapsed(item.start)+' · '+topicFailureHint(event.reason);
+      if(event.status==='succeeded')item.done=item.label+' 응답 완료 · '+elapsed(item.start);
+      attempts.set(event.provider,item);
+      draw();
     },
-    finish(ok, message) {
+    finish(ok,message) {
+      clearInterval(timer);
       target.dataset.state=ok?'complete':'failed';
-      target.textContent=[...attempts.values(),message || (ok?'완료':'실패')].join(' → ');
+      target.textContent=[...[...attempts.values()].map(x=>x.done||x.label+' 응답 미확인'),message+' · 총 '+elapsed(start)].join(' → ');
     }
   };
 }
@@ -2807,7 +2844,7 @@ document.querySelector('#discoverTopicNews')?.addEventListener('click', async ev
       ? rows.slice(0, 8).join('') + (rows.length > 8 ? `<details><summary>주제 ${rows.length - 8}개 더 보기</summary>${rows.slice(8).join('')}</details>` : '')
       : '<p>조건에 맞는 소재가 없습니다. 검색어를 바꾸거나 다른 분야로 다시 수집해 주세요.</p>';
     status.textContent =  `${mode === 'community' ? '토론 소재' : '최근 기사'} ${discoveredNews.length}건 · ${(result.warnings || []).join(' · ')}`;
-  } catch (error) { progress.finish(false,'수집 실패'); status.textContent = '수집 실패: ' + error.message; }
+  } catch (error) { progress.finish(false,'수집 실패 · '+topicFailureHint(error.message)+' · 수집 버튼으로 재시도'); status.textContent = '수집 실패: ' + error.message; topicRetry(document.querySelector('#topicDiscoverProgress'),'다시 수집',()=>button.click()); }
   finally { button.disabled = false; }
 });
 
@@ -2853,11 +2890,28 @@ document.querySelector('#generateTopicCandidatesButton')?.addEventListener('clic
   button.disabled = true; status.textContent = '선택한 방식으로 질문과 선택지를 만들고 있습니다…';
   try {
     const result = await api.generate({ topicField, selectedNews, generationMode: document.querySelector('#topicGenerationMode').value, topicKeyword: document.querySelector('#topicGenerationKeyword').value, sourceText: document.querySelector('#topicGenerationSourceText').value, sourceUrl: document.querySelector('#topicGenerationSourceUrl').value, brief: document.querySelector('#topicGenerationBrief').value, existingTitles: activeIssueIds.map((id) => issues[id]?.title).filter(Boolean) },event=>progress.attempt(event));
+
+    if(!result.generatedCount){progress.finish(false,"추가된 후보 없음");status.textContent=result.discoveryWarnings?.join(" · ")||"중복 여부와 기사 내용을 확인해 주세요.";return;}
+    if(result.refreshWarning){
+      progress.finish(true,'저장 완료 · 목록 갱신 실패');
+      status.textContent='후보가 저장됐습니다. 검토 목록만 다시 불러오세요.';
+      topicRetry(document.querySelector('#topicGenerateProgress'),'목록 새로고침',async()=>{
+        await api.list(); renderReviewQueue();
+        progress.finish(true,'저장 및 목록 갱신 완료');
+        status.textContent='검토 목록을 갱신했습니다.';
+      });
+      return;
+    }
     progress.finish(true,`완료 · 후보 ${result.generatedCount}개`);
     status.textContent = `후보 ${result.generatedCount}개를 추가했습니다. 질문·선택지·가상 표시와 참고 자료를 확인해 주세요.${result.discoveryWarnings?.length ? " 일부 검색에 실패하여 수집된 자료만 사용했습니다." : ""}`;
     renderReviewQueue();
   } catch (error) {
-    progress.finish(false,'생성 실패');
+    progress.finish(false,'생성 실패 · '+topicFailureHint(error.message));
+    topicRetry(document.querySelector('#topicGenerateProgress'),'목록 확인 후 재시도',async()=>{
+      await api.list();
+      if(confirm('검토 목록에 같은 후보가 없는지 확인하셨나요? 현재 입력으로 다시 생성합니다.')) button.click();
+      else document.querySelector('#topicGenerateProgress button')?.removeAttribute('disabled');
+    });
     status.textContent = `생성에 실패했습니다: ${error.message}`;
   } finally { button.disabled = false; }
 });
@@ -4714,6 +4768,7 @@ document.querySelector('#addVoteOptionButton').addEventListener('click',()=>{
   document.querySelector('#draftVoteOptions .topic-option-row:last-child input').focus();
 });
 document.querySelector('#topicGenerationMode').addEventListener('change',event=>{
+  for(const el of document.querySelectorAll('.topic-ai-progress')) el.textContent='';
   const material = event.target.value === 'material';
   const manual = event.target.value === 'manual';
   const news = ['news','community'].includes(event.target.value);

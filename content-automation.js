@@ -542,7 +542,8 @@ async function init() {
       },
       async generate(payload, progress) {
         const result = progress ? await generateWithProgress(payload,progress,'topics-generate') : await call('topics-generate', payload);
-        const candidates = await this.list();
+        let candidates;
+        try { candidates=await this.list(); } catch { return {...result,generatedCount:result.candidates?.length||0,refreshWarning:true}; }
         return { ...result, generatedCount: result.candidates?.length || 0, candidates };
       },
       async save(draft) {
