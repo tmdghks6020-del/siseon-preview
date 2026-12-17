@@ -751,3 +751,22 @@ test('Gemini HTTP failure exposes only status and retry window before Groq',asyn
  assert.ok(Date.parse(events[1].retryAt)>Date.now()+80000);
  assert.ok(!JSON.stringify(events).includes('private-data'));
 });
+test('Gemini wait limits apply only to news and candidates, preserving tighter deadlines',async()=>{
+ const {attemptTimeout,routeAi}=await routerRuntime;
+ const task={prompt:'fixture',taskName:'topic_news_screen',timeoutMs:60000};
+ assert.equal(attemptTimeout('gemini',task),15000);
+ assert.equal(attemptTimeout('gemini',{...task,taskName:'topic_generation'}),25000);
+ assert.equal(attemptTimeout('groq',task),60000);
+ assert.equal(attemptTimeout('gemini',{...task,taskName:'social_draft',timeoutMs:120000}),120000);
+ const events=[];
+ const result=await routeAi({...task,timeoutMs:10},{
+  order:['gemini','groq'],load:async()=>({credentials:{apiKey:'fixture'}}),
+  record:async()=>{},progress:e=>events.push(e),
+  fetcher:async(url,{signal})=>url.includes('googleapis')?
+    new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true})):
+    Response.json({choices:[{message:{content:'{"ok":true}'}}]})
+ });
+ assert.equal(result.provider,'groq');
+ assert.deepEqual(events.map(e=>e.status),['started','failed','started','succeeded']);
+ assert.match(events[1].reason,/시간 초과/);
+});

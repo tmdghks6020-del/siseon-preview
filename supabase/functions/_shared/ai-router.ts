@@ -198,6 +198,14 @@ export async function requestAi(provider: Provider, credentials: Credentials,
     throw new AiFailure(`${provider}: 네트워크 오류 또는 응답 시간 초과`,0,60,false,reportedUsage);
   } finally {clearTimeout(timer);}
 }
+export function attemptTimeout(provider:Provider, task:Parameters<typeof requestAi>[2]) {
+  if (provider === 'gemini') {
+    if (task.taskName === 'topic_news_screen') return Math.min(task.timeoutMs ?? 60000, 15000);
+    if (task.taskName === 'topic_generation') return Math.min(task.timeoutMs ?? 45000, 25000);
+  } else if (task.taskName === 'social_draft' && task.timeoutMs === 120000) return 60000;
+  return task.timeoutMs;
+}
+
 export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
   load:(p:Provider)=>Promise<{credentials:Credentials|null;disabled?:boolean;cooldownUntil?:string|null}>;
   record:(p:Provider,error:AiFailure|null,model?:string,telemetry?:AiAttemptTelemetry)=>Promise<void>;
@@ -214,7 +222,7 @@ export async function routeAi(task: Parameters<typeof requestAi>[2], options: {
     options.progress?.({provider,status:'started',model:config.credentials.model || DEFAULT_MODELS[provider]});
     const attemptStartedAt = Date.now();
     try {
-      result=await requestAi(provider,config.credentials,provider!=='gemini' && task.taskName==='social_draft' && task.timeoutMs===120000 ? {...task,timeoutMs:60000} : task,options.fetcher);
+      result=await requestAi(provider,config.credentials,{...task,timeoutMs:attemptTimeout(provider,task)},options.fetcher);
       try { options.validate?.(result.parsed); } catch (error) {
         const failure=new AiFailure(`${provider}: ${error instanceof Error ? error.message : '생성 결과 검증 실패'}`,502);
         failure.kind='validation_error';
