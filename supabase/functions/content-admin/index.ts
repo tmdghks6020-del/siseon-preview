@@ -1015,7 +1015,19 @@ async function handle(request: Request) {
       if (liveError || archiveError) throw liveError || archiveError;
       const archiveRows = (archived || []).slice(0, 100);
       const topics = [...(live || []), ...archiveRows].map(mapPublicTopic);
-      return respond({ topics, has_more_archived: (archived || []).length > 100 });
+      // Only IDs are returned. Preserve chronological order for the poll board.
+      const localCovers = new Set(['4479877f-d1a2-42f1-8477-832d1dd33b2b', '22dbb509-58c0-4702-aeb0-e01e83923251', 'cc760f1b-cf32-403a-9a9b-0435a9e5d274', 'd9d2ea66-4b9b-4d00-aebb-ded72cdf5f16', 'd5fb44f6-a6da-4933-a5ec-3049d1ddcd50', '5fef57f0-5238-4ce1-9a81-319d4cce9636', 'b790979c-3571-4804-8d66-38cb584689f0', '3ac2079c-bb3f-4c1d-9eef-713e1373f57e', '193b0974-2c69-4618-8a46-537d6bb03b2c', '0e09b51f-d119-4a1b-9552-5f332e17d712', 'd76c1429-c56c-45c0-85ed-f5092113588a', '79570e18-b8a9-4dce-9cac-14365aa0b968', 'b969bbf2-5a9f-4f3c-9fdf-27825785b993', '45369efa-dbdc-42f7-aeb2-6276a2429a8e', 'fa000787-852e-4f75-8641-f076f390a461', '6cead7ec-ec05-4885-a4db-a7ba970f5b0d', '6104a7e3-a722-4a00-8dd5-0f910dfd3a3b', '470e7e11-8d23-4c5b-b2a4-0e6f73072701', '1acc8330-a145-4d2a-977a-e6df161e76e7', 'ae11d1d3-49d1-4033-a052-83b9bc31a2de', '45a96ce9-fe40-4117-940c-1533d40e0811']);
+      let home: {slots:string[],pinned:string|null}|null = null;
+      try {
+        const active=topics.filter(t=>t.status==='approved');
+        const {data,error}=await service.rpc('service_home_slots',{
+          p_pool:active.map(t=>t.id),
+          p_photos:active.filter(t=>t.card_images.length || localCovers.has(t.id)).map(t=>t.id).sort()
+        });
+        if (!error && Array.isArray(data?.slots)) home=data;
+        else console.warn('Home ranking unavailable');
+      } catch { console.warn('Home ranking unavailable'); }
+      return respond({ topics, home, has_more_archived: (archived || []).length > 100 });
     } catch (error) {
       console.error('public topics error', (error as Error).message);
       return fail('공개 안건을 불러오지 못했습니다.', 500);

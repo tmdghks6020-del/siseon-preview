@@ -1080,7 +1080,7 @@ document.addEventListener('click', (event) => {
   renderPollCards(); renderPollBoard(); renderEditorialArchives();
   loadPublishedTopics({ retry: true }).then((topics) => {
     topics.forEach((issue) => { issues[issue.id] = issue; });
-    activeIssueIds = topics.filter((issue) => issue.status === 'approved').map((issue) => issue.id).slice(0, 30);
+    activeIssueIds = activeHomeIds(topics);
     renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
   }).catch((error) => {
     console.warn('공개 안건 다시 불러오기 실패:', error.message);
@@ -1357,6 +1357,18 @@ let publishedArchiveHasMore = false;
 let archivePageLoading = false;
 let archivePageError = false;
 let publishedTopicsLoadState = 'loading';
+let homePlacement=null;
+function activeHomeIds(topics) {
+  const active=topics.filter(t=>t.status==='approved');
+  const reserved=new Set(active.filter(t=>homePlacement?.slots.includes(t.topicUuid)).map(t=>t.id));
+  for(const t of active)if(reserved.size<30)reserved.add(t.id);
+  return active.filter(t=>reserved.has(t.id)).map(t=>t.id);
+}
+function homeOrder(entries,placement) {
+  const byId=new Map(entries.map(entry=>[entry[1].topicUuid,entry]));
+  const ranked=(placement?.slots||[]).map(id=>byId.get(id)).filter(Boolean);
+  return [...new Set([...ranked,...entries])];
+}
 function mapPublishedTopic(row) {
   const id = `topic-${row.id}`;
   return { id, cardImages:topicAssetUrls(row.card_images), cardSummary:row.card_summary || '', aiPerspectives:row.ai_perspectives === true, voteOptions:row.vote_options || ['찬성','반대','판단 보류'], isHypothetical:row.is_hypothetical, generationMode:row.generation_mode, category: row.category, title: row.title, intro: row.intro, facts: row.facts || [], source: row.source, sourceUrl: row.source_url,
@@ -1374,7 +1386,8 @@ function loadPublishedTopics({ retry = false } = {}) {
       body: JSON.stringify({ action: 'topics-public' })
     });
     if (!response.ok) throw new Error(`공개 안건을 불러오지 못했습니다. (HTTP ${response.status})`);
-    const { topics = [], has_more_archived: hasMoreArchived = false } = await response.json();
+    const { topics = [], home, has_more_archived: hasMoreArchived = false } = await response.json();
+    homePlacement=Array.isArray(home?.slots)?home:null;
     const mapped = topics.map(mapPublishedTopic);
     publishedArchiveTopics = mapped.filter((item) => item.status === 'archived');
     publishedArchiveHasMore = hasMoreArchived === true;
@@ -1408,6 +1421,7 @@ async function loadMoreArchivedTopics() {
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const { topics = [], has_more_archived: hasMoreArchived = false } = await response.json();
+
     const next = topics.map(mapPublishedTopic).filter((item) => item.status === 'archived');
     const merged = window.SISEON_ADMIN_OPERATIONS.appendUniqueById(publishedArchiveTopics, next);
     if (merged.length === publishedArchiveTopics.length && hasMoreArchived) throw new Error('archive cursor did not advance');
@@ -2056,8 +2070,9 @@ function renderPollCards() {
   if (!list) return;
   const entries = activeIssueIds.map((id) => [id, issues[id]]).filter(([, issue]) => Boolean(issue));
   selectedHomeIssueId = entries[0]?.[0] || '';
-  renderHomeIssueLinks(entries);
-  renderHomeFeature(entries[0] || null);
+  const featured=homeOrder(entries,homePlacement);
+  renderHomeIssueLinks(featured);
+  renderHomeFeature(featured[0] || null);
   if (!entries.length || publishedTopicsLoadState !== 'loaded') {
     list.replaceChildren(publicTopicsStateNode());
     if (countBadge) countBadge.textContent = publishedTopicsLoadState === 'loaded' ? '0개' : '';
@@ -2088,7 +2103,8 @@ function renderHomeIssueLinks(entries) {
   const list = document.querySelector('#homeIssueLinks');
   if (!list) return;
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[character]);
-  const rows = entries.length > 1 ? entries.slice(1, 4) : entries.slice(0, 1);
+  const rows = entries.slice(1, 4);
+  list.closest('section')?.toggleAttribute('hidden',entries.length===1);
   if (!rows.length || publishedTopicsLoadState !== 'loaded') {
     list.innerHTML = `<p class="home-issue-empty">${publishedTopicsLoadState === 'loaded' ? '아직 진행 중인 투표가 없습니다.' : '진행 중인 질문을 불러오고 있어요.'}</p>`;
     return;
@@ -2345,7 +2361,7 @@ async function managePollFromAdmin(issueId, managementAction, button) {
       try {
         const topics = await loadPublishedTopics();
         topics.forEach((item) => { issues[item.id] = item; });
-        activeIssueIds = topics.filter((item) => item.status === 'approved').map((item) => item.id).slice(0, 30);
+        activeIssueIds = activeHomeIds(topics);
       } catch (error) { refreshWarning = error.message || '공개 투표 목록 새로고침에 실패했습니다.'; }
       saveEditorialState();
       renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
@@ -3259,7 +3275,7 @@ function renderAdminPage(page = currentAdminPage) {
   } else if (page === 'polls') {
     const activePollRows = activeIssueIds.map((id) => {
       const item = issues[id];
-      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>${formatPollDeadline(item)} 마감 · 진행 중</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status status-good">진행 중</span></td><td>${escapeAdminHtml(item.source)}</td><td><div class="row-actions"><button data-poll-promo-manage="${escapeAdminHtml(id)}" class="table-action">홍보 관리</button><button data-poll-management="hide" data-id="${escapeAdminHtml(id)}" class="table-action">임시 숨김</button><button data-poll-management="archive" data-id="${escapeAdminHtml(id)}" class="table-action">지난 투표로 이동</button><button data-poll-management="delete" data-id="${escapeAdminHtml(id)}" class="table-action danger-action" style="color:#a74d3a;border-color:#ead1ca">삭제</button></div><button type="button" class="table-action" data-beta-tally="${escapeAdminHtml(id)}">회원·AI 집계 보기</button><div class="poll-promo-status" role="status" data-beta-tally-result></div><div class="poll-promo-status" data-promo-status="${escapeAdminHtml(id)}">홍보 상태 확인 중</div></td></tr>`;
+      return `<tr><td><strong>${escapeAdminHtml(item.title)}</strong><small>${formatPollDeadline(item)} 마감 · 진행 중</small></td><td>${escapeAdminHtml(item.category)}</td><td><span class="admin-status status-good">진행 중</span></td><td>${escapeAdminHtml(item.source)}</td><td><div class="row-actions"><button type="button" class="table-action" data-home-pin="${escapeAdminHtml(id)}" ${homePlacement ? '' : 'disabled'}>${!homePlacement ? '대표 설정 확인 필요' : homePlacement.pinned===item.topicUuid ? '메인 고정 해제' : '메인 대표 고정'}</button><button data-poll-promo-manage="${escapeAdminHtml(id)}" class="table-action">홍보 관리</button><button data-poll-management="hide" data-id="${escapeAdminHtml(id)}" class="table-action">임시 숨김</button><button data-poll-management="archive" data-id="${escapeAdminHtml(id)}" class="table-action">지난 투표로 이동</button><button data-poll-management="delete" data-id="${escapeAdminHtml(id)}" class="table-action danger-action" style="color:#a74d3a;border-color:#ead1ca">삭제</button></div><button type="button" class="table-action" data-beta-tally="${escapeAdminHtml(id)}">회원·AI 집계 보기</button><div class="poll-promo-status" role="status" data-beta-tally-result></div><div class="poll-promo-status" data-promo-status="${escapeAdminHtml(id)}">홍보 상태 확인 중</div></td></tr>`;
     }).join('');
     const hiddenPollRows = hiddenTopicsForAdmin.map((item) => {
       const canRestore = Number.isFinite(Date.parse(item.expiresAt || '')) && Date.parse(item.expiresAt) > Date.now();
@@ -3640,6 +3656,30 @@ document.querySelector('#adminPageContent').addEventListener('click', async (eve
     try { window.SISEON_ADMIN_OPERATIONS.setAuditWarning(window.sessionStorage, false); } catch {}
     adminOperations.auditWriteError = null;
     renderAdminPage('audit');
+    return;
+  }
+  const pin=event.target.closest('[data-home-pin]');
+  if(pin && homePlacement){
+    const topic=issues[pin.dataset.homePin]?.topicUuid;
+    if(!topic || pin.disabled)return;
+    const previous=homePlacement.pinned||null;
+    const next=topic===previous?null:topic;
+    if(!confirm(next?'이 안건을 메인 대표로 고정할까요? 기존 고정은 교체됩니다.':'고정을 해제하고 최신 안건을 표시할까요?'))return;
+    pin.disabled=true;
+    let saved=false;
+    try{
+      const {error}=await memberAuth.rpc('admin_pin_home',{p_topic:next,p_expected:previous});
+      if(error)throw error;
+      saved=true;
+      const topics=await loadPublishedTopics({retry:true});
+      topics.forEach(item=>{issues[item.id]=item;});
+      activeIssueIds = activeHomeIds(topics);
+      renderPollCards();renderPollBoard();renderEditorialArchives();syncPollCarousel();
+      if(currentAdminPage==='polls')renderAdminPage('polls');
+      showUserActionToast(homePlacement && (homePlacement.pinned||null)===next?'메인 대표 설정을 저장했습니다.':'저장 후 현재 대표 상태를 확인해 주세요.');
+    }catch(error){
+      showUserActionToast(saved?'저장됐지만 목록 갱신에 실패했습니다. 새로고침해 주세요.':error.message==='pin_changed'?'다른 관리자가 변경했습니다. 새로고침해 주세요.':'대표 설정에 실패했습니다. 안건 상태와 권한을 확인해 주세요.');
+    }finally{pin.disabled=false;}
     return;
   }
   const tallyButton = event.target.closest('[data-beta-tally]');
@@ -4168,7 +4208,7 @@ document.querySelector('#publishDraftNowButton').addEventListener('click', async
     publishedTopicsPromise = null;
     const topics = await loadPublishedTopics();
     topics.forEach((issue) => { issues[issue.id] = issue; });
-    activeIssueIds = topics.filter((issue) => issue.status === 'approved').map((issue) => issue.id).slice(0, 30);
+    activeIssueIds = activeHomeIds(topics);
     renderPollCards(); renderPollBoard(); renderEditorialArchives(); syncPollCarousel();
     document.querySelector('#draftStatus').textContent = `즉시 등록 완료 · “${draft.title}”이 지금 공개되었습니다. 같은 묶음의 다른 후보는 검토 대기에 남아 있습니다.`;
     document.querySelector('#draftStatus').classList.remove('hidden');
