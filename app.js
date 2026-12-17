@@ -2826,7 +2826,7 @@ document.querySelector('#discoverTopicNews')?.addEventListener('click', async ev
       return '<small>' + (review?.status === 'no_split' ? '공개 댓글에서 뚜렷한 대립을 확인하지 못했습니다.' : '공개 원문이나 댓글을 충분히 읽지 못했습니다.') + '</small>';
     };
     const rows = discoveredNews.map((item, index) =>
-      `<div class="topic-news-choice"><label><input type="checkbox" value="${index}"><span><strong>${escapeAdminHtml(item.title)}</strong><small>${mode === 'community' && item.description ? ' · ' + escapeAdminHtml(item.description) : ''}</small>${item.decision ? '<small>판단할 결정 · ' + escapeAdminHtml(item.decision) + '</small>' : ''}${commentPreview(item)}</span></label></div>`
+      `<div class="topic-news-choice"><label><input type="checkbox" value="${index}"><span><strong>${escapeAdminHtml(item.title)}</strong><small>${mode === 'community' && item.description ? ' · ' + escapeAdminHtml(item.description) : ''}</small>${item.decision ? '<small><b>토론 질문 · ' + escapeAdminHtml(item.decision) + '</b></small>' + (item.left && item.right ? '<small>① '+escapeAdminHtml(item.left)+'</small><small>② '+escapeAdminHtml(item.right)+'</small>' : '') : ''}${commentPreview(item)}</span></label></div>`
     );
     rssResults.innerHTML = rows.length
       ? rows.slice(0, 8).join('') + (rows.length > 8 ? `<details><summary>주제 ${rows.length - 8}개 더 보기</summary>${rows.slice(8).join('')}</details>` : '')
