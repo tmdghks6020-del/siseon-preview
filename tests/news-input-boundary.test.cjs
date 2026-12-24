@@ -14,11 +14,11 @@ function setup() {
     verifiedPublicCardSource: async url => url.endsWith('/verified') ? {title:'공개 기사',description:'공개 요약',source:'신문'} : null
   });
 }
-test('selected news is reconstructed from verified source and ignores client text', async () => {
+test('selected news keeps verified article facts and explicit editorial direction', async () => {
   const result = await setup()({generationMode:'news',sourceText:'비공개',brief:'비공개',topicKeyword:'검색',
     selectedNews:[{url:'https://publisher.example/verified',title:'비공개',direction:'비공개'}]},'actor');
   assert.equal(result.selectedNews[0].title,'공개 기사');
-  assert.equal(result.selectedNews[0].direction,undefined);
+  assert.equal(result.selectedNews[0].direction,'비공개');
   assert.equal(result.sourceText,undefined);
   assert.equal(result.brief,undefined);
 });

@@ -823,7 +823,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
       const url = parsePublisherHttps(clean(item?.url, 1500));
       const source = url ? await verifiedPublicCardSource(url) : null;
       if (!source) throw new Error('선택 기사의 공개 출처를 확인하지 못했습니다. 목록을 새로고침해 주세요.');
-      verifiedSelection.push({...source, url});
+      verifiedSelection.push({...source, url, draftTitle:clean(item?.draftTitle,240), direction:clean(item?.direction,600)});
     }
   }
   input = { generationMode:'news', topicField:input.topicField, topicKeyword:verifiedSelection ? undefined : input.topicKeyword,
@@ -847,7 +847,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
       headlines = input.selectedNews.slice(0, 5).map((article: any) => ({
         title: clean(article?.title, 240), url: parsePublisherHttps(clean(article?.url, 1500)),
         publishedAt: clean(article?.publishedAt, 90), source: clean(article?.source, 150),
-        description: clean(article?.description, 500)
+        description: clean(article?.description, 500), draftTitle:clean(article?.draftTitle,240), direction:clean(article?.direction,600)
       })).filter(article => article.title && article.url);
     } else {
       const collected = await collectTopicNews(keyword, selectedField);
@@ -875,7 +875,7 @@ async function generateTopics(input: Record<string, any>, actorId: string, progr
     [angles[i], angles[j]] = [angles[j], angles[i]];
   }
   const prompt = `관리자가 선택한 방식에 따라 토론 후보 ${mode === 'fun' ? '정확히 1개' : '1~5개'}를 만든다. ${mode === 'fun' ? '입력한 가상 상황에서 질문 하나만 만든다. 실제 사건처럼 표현하지 않는다.' : '선택한 기사 목록을 받은 경우 선택된 소재만 사용한다. 선택한 주제 수와 후보 수를 연동하지 않는다. 주제 하나를 선택해도 검토 가능한 서로 다른 질문을 최대 5개 만든다. 여러 주제면 후보가 한 주제에 몰리지 않도록 하고, 같은 주제에서는 단순한 제목 바꾸기 없이 질문의 선택이나 기준을 달리한다. 근거가 충분하면 5개를 만들고, 부족하면 억지로 채우지 않는다.'} 질문 관점 순서는 다음 순서를 참고하되 안건에 맞는 관점만 쓴다: ${JSON.stringify(angles)}. 생성 방식: ${mode}. ${modeInstruction}
-공개 기사 외의 관리자 입력은 참고하지 않는다.
+관리자가 3번에서 고친 draftTitle과 direction은 질문·양쪽 이유의 편집 초안이다. 사실 확인은 공개 기사에 한정하고, 검증된 사실과 맞지 않는 표현은 고친다.
 뉴스 발행일은 오늘로 한정하지 않지만 오래된 사건을 현재 사건처럼 쓰지 않는다. 근거가 충분한 주제가 적으면 억지로 수를 채우지 않는다.
 
 편집 기준:
