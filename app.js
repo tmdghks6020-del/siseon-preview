@@ -2819,7 +2819,7 @@ document.querySelector('#discoverTopicNews')?.addEventListener('click', async ev
   status.textContent = mode === 'community' ? '실시간 베스트에서 토론 소재를 찾고 공개 댓글을 검토하고 있습니다…' : '국내 언론사의 최근 보도에서 판단할 만한 소재를 찾고 있습니다…';
   try {
     const result = await window.SISEON_TOPIC_ADMIN.discover(document.querySelector('#topicGenerationKeyword').value, document.querySelector('#topicGenerationField').value, mode, event=>progress.attempt(event), mode==='news' && document.querySelector('#includePreviousNews').checked);
-    progress.finish(true,mode==='community'?'소재 수집 완료':'수집 완료');
+    progress.finish(Boolean(result.articles?.length), result.articles?.length ? (mode==='community'?'소재 수집 완료':'수집 완료 · '+result.articles.length+'건') : '선정된 주제 0건 · 아래 사유 확인');
     if (mode !== document.querySelector('#topicGenerationMode').value) return;
     discoveredNews = result.articles || [];
     selectedTopicNews.clear();
@@ -2837,7 +2837,7 @@ document.querySelector('#discoverTopicNews')?.addEventListener('click', async ev
     );
     rssResults.innerHTML = rows.length
       ? rows.slice(0, 8).join('') + (rows.length > 8 ? `<details><summary>주제 ${rows.length - 8}개 더 보기</summary>${rows.slice(8).join('')}</details>` : '')
-      : '<p>조건에 맞는 소재가 없습니다. 검색어를 바꾸거나 다른 분야로 다시 수집해 주세요.</p>';
+      : '<p>선정된 주제가 없습니다. ' + escapeAdminHtml((result.warnings || []).join(' · ') || '검색어를 바꾸거나 다른 분야로 다시 수집해 주세요.') + '</p>';
     status.textContent =  `${mode === 'community' ? '토론 소재' : '최근 기사'} ${discoveredNews.length}건 · ${(result.warnings || []).join(' · ')}`;
   } catch (error) { progress.finish(false,'수집 실패 · '+topicFailureHint(error.message)+' · 수집 버튼으로 재시도'); status.textContent = '수집 실패: ' + error.message; topicRetry(document.querySelector('#topicDiscoverProgress'),'다시 수집',()=>button.click()); }
   finally { button.disabled = false; }
@@ -5058,4 +5058,3 @@ async function showPublicSharedPoll(uuid) {
     }).join('')+'</ul>';
   } catch { content.textContent='안건을 불러오지 못했습니다. 새로고침해 주세요.'; }
 }
-
